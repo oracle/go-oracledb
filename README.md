@@ -12,7 +12,7 @@ Oracle Database Driver for Go is a native Go driver for Go's [database/sql](http
   - Protocols: TCP and TCPS
   - PL/SQL In/Out parameters (using `sql.Out`)
   - Statements with in parameters and out parameters (using `sql.Out`)
-  - Native dense VECTOR support using `github.com/oracle/go-oracledb/v26/oracle/datatype`
+  - Native dense and sparse VECTOR support using `github.com/oracle/go-oracledb/v26/oracle/datatype`
   - BLOB support using prefetch and returning `[]byte`
   - CLOB support using prefetch and returning `string`
   - Native Oracle [JSON support](documentation/json.md) via `github.com/oracle/go-oracledb/v26/oracle/datatype/json`
@@ -356,6 +356,12 @@ err = db.QueryRowContext(ctx,
 | `VECTOR(*, FLOAT32)` | `datatype.VectorFloat32` | `[]float32` |
 | `VECTOR(*, INT8)` | `datatype.VectorInt8` | `[]int8` |
 | `VECTOR(*, BINARY)` | `datatype.VectorBinary` | `[]byte` (packed bits) |
+
+Sparse vectors use `datatype.SparseVectorFloat64`, `datatype.SparseVectorFloat32`,
+`datatype.SparseVectorInt8`, or `datatype.SparseVectorBinary` for both binding
+and fetching. `Dimensions` is the full vector length and `Indices` are the
+zero-based positions of the nonzero entries. Numeric sparse vectors contain
+the corresponding `Values`; each sparse BINARY index represents a set bit.
 
 For a runnable example, see [examples/vector](./examples/vector/main.go).
 
