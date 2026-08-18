@@ -63,6 +63,8 @@ const (
 	vectorMagic = 0xDB
 	// vectorVersionDense is the dense VECTOR envelope version supported here.
 	vectorVersionDense = 0
+	// vectorVersionSparse identifies the sparse VECTOR envelope format.
+	vectorVersionSparse = 2
 	// vectorBaseHeaderLength is the header size without the optional norm field.
 	vectorBaseHeaderLength = 9
 	// vectorFloat64Length is the size of a FLOAT64 value.
@@ -84,7 +86,7 @@ const (
 	vectorFlagIEEE = 0x0008
 	// vectorFlagNormSource indicates a reserved norm field is present.
 	vectorFlagNormSource = 0x0010
-	// vectorFlagSparse identifies an unsupported sparse VECTOR.
+	// vectorFlagSparse identifies a sparse VECTOR.
 	vectorFlagSparse = 0x0020
 	// vectorFlagOptional indicates unsupported optional envelope flags.
 	vectorFlagOptional = 0x8000
@@ -200,6 +202,89 @@ func EncodeVectorBinary(v driver.Value) (driverCommon.B1Array, error) {
 	return out, nil
 }
 
+// EncodeSparseVectorFloat64 encodes a sparse FLOAT64 VECTOR.
+func EncodeSparseVectorFloat64(v driver.Value) (driverCommon.B1Array, error) {
+	values := v.(datatype.SparseVectorFloat64)
+	if err := validateSparseVector(values.Dimensions, values.Indices, len(values.Values)); err != nil {
+		return nil, err
+	}
+	out := makeSparseVectorBuffer(vectorTypeFloat64, values.Dimensions, len(values.Indices), len(values.Values)*vectorFloat64Length, vectorFlagNorm|vectorFlagNormSource)
+	offset := writeSparseVectorIndices(out, values.Indices)
+	for _, value := range values.Values {
+		putOracleBinaryDouble(out[offset:offset+vectorFloat64Length], value)
+		offset += vectorFloat64Length
+	}
+	return out, nil
+}
+
+// EncodeSparseVectorFloat32 encodes a sparse FLOAT32 VECTOR.
+func EncodeSparseVectorFloat32(v driver.Value) (driverCommon.B1Array, error) {
+	values := v.(datatype.SparseVectorFloat32)
+	if err := validateSparseVector(values.Dimensions, values.Indices, len(values.Values)); err != nil {
+		return nil, err
+	}
+	out := makeSparseVectorBuffer(vectorTypeFloat32, values.Dimensions, len(values.Indices), len(values.Values)*vectorFloat32Length, vectorFlagNorm|vectorFlagNormSource)
+	offset := writeSparseVectorIndices(out, values.Indices)
+	for _, value := range values.Values {
+		putOracleBinaryFloat(out[offset:offset+vectorFloat32Length], value)
+		offset += vectorFloat32Length
+	}
+	return out, nil
+}
+
+// EncodeSparseVectorInt8 encodes a sparse INT8 VECTOR.
+func EncodeSparseVectorInt8(v driver.Value) (driverCommon.B1Array, error) {
+	values := v.(datatype.SparseVectorInt8)
+	if err := validateSparseVector(values.Dimensions, values.Indices, len(values.Values)); err != nil {
+		return nil, err
+	}
+	out := makeSparseVectorBuffer(vectorTypeInt8, values.Dimensions, len(values.Indices), len(values.Values), vectorFlagNorm|vectorFlagNormSource)
+	offset := writeSparseVectorIndices(out, values.Indices)
+	for _, value := range values.Values {
+		out[offset] = byte(value)
+		offset++
+	}
+	return out, nil
+}
+
+// EncodeSparseVectorBinary encodes a sparse BINARY VECTOR.
+func EncodeSparseVectorBinary(v driver.Value) (driverCommon.B1Array, error) {
+	values := v.(datatype.SparseVectorBinary)
+	if err := validateSparseVector(values.Dimensions, values.Indices, len(values.Indices)); err != nil {
+		return nil, err
+	}
+	out := makeSparseVectorBuffer(vectorTypeBinary, values.Dimensions, len(values.Indices), 0, vectorFlagNormSource)
+	writeSparseVectorIndices(out, values.Indices)
+	return out, nil
+}
+
+func makeSparseVectorBuffer(typeCode byte, dimensions uint32, count, valueBytes int, flags uint16) driverCommon.B1Array {
+	out := make(driverCommon.B1Array, VectorHeaderLength+2+count*4+valueBytes)
+	writeVectorHeader(out, vectorVersionSparse, vectorFlagSparse|flags, typeCode, dimensions)
+	return out
+}
+
+func writeSparseVectorIndices(out driverCommon.B1Array, indices []uint32) int {
+	offset := VectorHeaderLength
+	binary.BigEndian.PutUint16(out[offset:offset+2], uint16(len(indices)))
+	offset += 2
+	for _, index := range indices {
+		binary.BigEndian.PutUint32(out[offset:offset+4], index)
+		offset += 4
+	}
+	return offset
+}
+
+func validateSparseVector(dimensions uint32, indices []uint32, valuesLength int) error {
+	if dimensions > maxVectorDimensions || len(indices) > maxVectorDimensions {
+		return common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonOutOfRange, "dimension-count")
+	}
+	if len(indices) != valuesLength {
+		return common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonInvalidLength, "indices==values")
+	}
+	return nil
+}
+
 // newVectorEnvelope allocates an encoded value and initializes its common header.
 func newVectorEnvelope(payloadBytes int, flags uint16, typeCode byte, dimensions uint32) driverCommon.B1Array {
 	common.Odl.Fine("Encoding VECTOR envelope", "type", typeCode, "dimensions", dimensions, "payloadLength", payloadBytes)
@@ -283,8 +368,17 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "optional-flags-unsupported")
 	}
 	if flags&vectorFlagSparse != 0 {
-		common.Odl.Warn("Sparse VECTOR is not supported", "flags", flags)
-		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "sparse-unsupported")
+		if version != vectorVersionSparse {
+			return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidValue, "sparse-version=2")
+		}
+		payloadOffset := reader.Position()
+		if flags&(vectorFlagNorm|vectorFlagNormSource) != 0 {
+			payloadOffset += vectorNormLength
+		}
+		if payloadOffset > len(data) {
+			return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, "sparse-header")
+		}
+		return decodeSparseVector(data[payloadOffset:], byte(typeCode), uint32(dimensionCount), uint16(flags))
 	}
 	if version != vectorVersionDense {
 		common.Odl.Warn("Unsupported VECTOR envelope version", "version", version)
@@ -326,6 +420,67 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 		return append([]byte(nil), payload...), nil
 	}
 	return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "type=2|3|4|5")
+}
+
+func decodeSparseVector(payload []byte, typeCode byte, dimensions uint32, flags uint16) (driver.Value, error) {
+	if dimensions > maxVectorDimensions {
+		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonOutOfRange, "dimension-count")
+	}
+	if len(payload) < 2 {
+		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, ">=2")
+	}
+	count := int(binary.BigEndian.Uint16(payload[:2]))
+	offset := 2 + count*4
+	if len(payload) < offset {
+		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, "sparse-indices")
+	}
+	indices := make([]uint32, count)
+	for i := range indices {
+		indices[i] = binary.BigEndian.Uint32(payload[2+i*4 : 2+(i+1)*4])
+	}
+	valueBytes, err := vectorSparseValueLength(typeCode, count)
+	if err != nil {
+		return nil, err
+	}
+	if len(payload) != offset+valueBytes {
+		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, "sparse-values")
+	}
+	values := payload[offset:]
+	switch typeCode {
+	case vectorTypeFloat64:
+		decoded, err := decodeVectorFloat64(values, uint32(count), flags)
+		if err != nil {
+			return nil, err
+		}
+		return datatype.SparseVectorFloat64{Dimensions: dimensions, Indices: indices, Values: decoded}, nil
+	case vectorTypeFloat32:
+		decoded, err := decodeVectorFloat32(values, uint32(count), flags)
+		if err != nil {
+			return nil, err
+		}
+		return datatype.SparseVectorFloat32{Dimensions: dimensions, Indices: indices, Values: decoded}, nil
+	case vectorTypeInt8:
+		return datatype.SparseVectorInt8{Dimensions: dimensions, Indices: indices, Values: decodeVectorInt8(values, uint32(count))}, nil
+	case vectorTypeBinary:
+		return datatype.SparseVectorBinary{Dimensions: dimensions, Indices: indices}, nil
+	default:
+		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "unknown-type")
+	}
+}
+
+func vectorSparseValueLength(typeCode byte, count int) (int, error) {
+	switch typeCode {
+	case vectorTypeFloat64:
+		return count * vectorFloat64Length, nil
+	case vectorTypeFloat32:
+		return count * vectorFloat32Length, nil
+	case vectorTypeInt8:
+		return count, nil
+	case vectorTypeBinary:
+		return 0, nil
+	default:
+		return 0, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "unknown-type")
+	}
 }
 
 /*
