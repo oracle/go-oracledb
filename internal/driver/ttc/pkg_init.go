@@ -870,6 +870,16 @@ func init() {
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorBinary(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorBinary)); err != nil {
 		common.Odl.Warn("Failed to register VectorBinary encoder", "error", err)
 	}
+	for vectorType, encoder := range map[reflect.Type]encoderFunc{
+		reflect.TypeFor[datatype.SparseVectorFloat64](): converters.EncodeSparseVectorFloat64,
+		reflect.TypeFor[datatype.SparseVectorFloat32](): converters.EncodeSparseVectorFloat32,
+		reflect.TypeFor[datatype.SparseVectorInt8]():    converters.EncodeSparseVectorInt8,
+		reflect.TypeFor[datatype.SparseVectorBinary]():  converters.EncodeSparseVectorBinary,
+	} {
+		if err := EncoderRegistry.Register(encoderKey{goType: vectorType}, MinTTCProtocolVersion, newVectorBindEncoder(encoder)); err != nil {
+			common.Odl.Warn("Failed to register sparse VECTOR encoder", "type", vectorType, "error", err)
+		}
+	}
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[converters.BinaryDoubleBind]()}, MinTTCProtocolVersion, newCLRBindEncoder(func(v driver.Value) (driverCommon.B1Array, error) {
 		return converters.EncodeBinaryDouble(float64(v.(converters.BinaryDoubleBind)))
 	})); err != nil {
@@ -1118,6 +1128,10 @@ func init() {
 		reflect.TypeOf(datatype.VectorFloat32(nil)),
 		reflect.TypeOf(datatype.VectorInt8(nil)),
 		reflect.TypeOf(datatype.VectorBinary(nil)),
+		reflect.TypeFor[datatype.SparseVectorFloat64](),
+		reflect.TypeFor[datatype.SparseVectorFloat32](),
+		reflect.TypeFor[datatype.SparseVectorInt8](),
+		reflect.TypeFor[datatype.SparseVectorBinary](),
 	} {
 		if err := BindOacRegistry.Register(vectorType, MinTTCProtocolVersion, bindOacType{
 			bindOacFunc: newTTIOacVectorBind,
