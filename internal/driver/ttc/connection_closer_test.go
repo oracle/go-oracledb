@@ -39,6 +39,7 @@
 package ttc
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -66,7 +67,26 @@ func TestConnectionCloser_Close(t *testing.T) {
 
 	// Clean error message so that connection close succeeds
 	mockStr.pullMsg = &mockOer{}
-	err := connection.Close()
+	// Keep a LOB operation pinned to verify Close waits before sending logoff.
+	session, err := connection.NewLOBSession()
+	if err != nil {
+		t.Fatalf("create LOB session: %v", err)
+	}
+	unpin, err := session.AcquireLOBLease()
+	if err != nil {
+		t.Fatalf("pin LOB lease: %v", err)
+	}
+	release := sync.OnceFunc(unpin)
+	defer release()
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- connection.Close() }()
+	waitForLobLeaseRevocation(t, shelf.lobState)
+	if session, err := connection.NewLOBSession(); session != nil || err == nil {
+		t.Fatal("connection offered a new LOB session while closing")
+	}
+
+	release()
+	err = <-closeDone
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
