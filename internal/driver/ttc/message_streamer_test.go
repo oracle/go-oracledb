@@ -126,6 +126,10 @@ func (m *mockMarshalOnlyMessage) GetMsgCode() common.MessageType {
 	return m.msgType
 }
 
+func (m *mockMarshalOnlyMessage) GetFuncCode() common.FunctionType {
+	return m.funcType
+}
+
 func (m *mockMarshalOnlyMessage) MarshalTo(ctx context.Context, engine common.Marshaller) error {
 	return engine.MarshalUB1(ctx, common.UB1(m.funcType))
 }
@@ -577,6 +581,42 @@ func TestMessageStreamer_SimplePush(t *testing.T) {
 	}
 	if msg.GetMsgCode() != TTIPRO {
 		t.Fatalf("Pull did not returned the expected message type")
+	}
+}
+
+// TestMessageStreamer_EmergencyFlushErrorStopsPush verifies overflow-flush
+// failure handling in Push.
+//
+// Setup:
+//   - Queue a message configured to fail during marshaling.
+//   - Fill the outgoing queue past its size limit.
+//   - Push one more message to trigger the emergency flush.
+//
+// Expectations:
+//   - The error returned by Push wraps the marshal error.
+//   - Push drains the outgoing queue without adding the triggering message.
+//
+// TTIPRO keeps the test focused on overflow handling, which precedes
+// LOB-specific function handling.
+func TestMessageStreamer_EmergencyFlushErrorStopsPush(t *testing.T) {
+	shelf := _prepareShelf()
+	streamer := NewMessageStreamer(shelf)
+	marshalErr := errors.New("overflow flush marshal failure")
+	first := NewMockTTIpro().(*mockMessage)
+	first.setMarshallFailure(marshalErr)
+	if err := streamer.Push(context.Background(), first); err != nil {
+		t.Fatalf("queue first message: %v", err)
+	}
+	for index := 1; index <= outgoingMessagesListMaxLength; index++ {
+		if err := streamer.Push(context.Background(), NewMockTTIpro()); err != nil {
+			t.Fatalf("queue message %d: %v", index, err)
+		}
+	}
+	if err := streamer.Push(context.Background(), NewMockTTIpro()); !errors.Is(err, marshalErr) {
+		t.Fatalf("Push error = %v, want overflow flush failure", err)
+	}
+	if got := streamer.outgoingMessages.Len(); got != 0 {
+		t.Fatalf("outgoing queue length = %d, want 0 after failed flush", got)
 	}
 }
 

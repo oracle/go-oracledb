@@ -237,7 +237,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 			// If an error occurs during cancellation, mark the connection as
 			// invalid so that it will be dropped form the pool
 			common.Odl.Debug("Statement cancellation failed, invalidate conection")
-			c._isValid = false
+			c.markInvalid()
 			e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
 			return c.shelf.LocalizeError(e)
 		}
@@ -246,7 +246,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 		if err != nil {
 			// If an error occurs while retrieving the response, mark the
 			// connection as invalid so that it will be dropped form the pool
-			c._isValid = false
+			c.markInvalid()
 			if errors.Is(err, cancelContext.Err()) {
 				common.Odl.Debug("The cancellation timed out before the result was received, connection invalidated")
 				// if the context was cancelled, return the original context
@@ -265,7 +265,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 			// after a cancel execution the TTIOER message should be an errror
 			// if it is not, return a protocol violation and invalidate the
 			// connection
-			c._isValid = false
+			c.markInvalid()
 			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, ctx.Err()))
 		}
 		// Return the error to the calling statement
@@ -274,7 +274,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	}
 	// cancellation was not attempted, force disconnect
 	common.Odl.Debug("Statement cancellation timeout is 0, do not try to cancel just invalidate the connection")
-	c._isValid = false
+	c.markInvalid()
 	// ungracefully close the connection
 	c.close(false)
 	return ctx.Err()
@@ -332,9 +332,12 @@ func (c *connection) _handleEndOfCallStatus(msg driverCommon.Message[driverCommo
 	// If the connectionShouldBeDropped flag was received in TTISTA or TTIOER, it means
 	// that the connection is being drained and it should be closed and not
 	// released to the connection pool
-	c._isValid = !msg.(connectionStatusProvider).isBeingDrained()
+	status := msg.(connectionStatusProvider)
+	if status.isBeingDrained() {
+		c.markInvalid()
+	}
 	// check for active transaction
-	transactionState := msg.(connectionStatusProvider).transactionState()
+	transactionState := status.transactionState()
 	currentTransaction := c.shelf.getTransaction()
 	switch transactionState {
 	case active:
@@ -395,10 +398,10 @@ func (c *connection) notify(event eventType, e eventData) {
 	switch event {
 	case streamerStaleEvent:
 		common.Odl.Fine("Connection.notify: streamer stale received")
-		c._isValid = false
+		c.markInvalid()
 	case streamerOverFlowEvent:
 		common.Odl.Fine("Connection.notify: streamer overflow received")
-		c._isValid = false
+		c.markInvalid()
 	case sessionPropertiesUpdateEvent:
 		common.Odl.Debug("Connection.notify: session properties changed")
 		c.handleSessionPropertyChange(e)
@@ -408,6 +411,15 @@ func (c *connection) notify(event eventType, e eventData) {
 	if wasValid == true && c._isValid == false {
 		c.shelf.getEventService().post(connectionInvalidatedEvent, nil)
 	}
+}
+
+// markInvalid marks the connection and its LOB state invalid.
+func (c *connection) markInvalid() {
+	if !c._isValid {
+		return
+	}
+	c._isValid = false
+	invalidateAndDiscardLobSession(c.shelf)
 }
 
 // CheckNamedValue handles binds that need driver-specific conversion.
