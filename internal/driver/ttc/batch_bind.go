@@ -7,8 +7,10 @@ package ttc
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"math"
+	"reflect"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -17,17 +19,23 @@ import (
 
 const batchContinueOnError driverCommon.UB4 = 0x080000
 
-// execBatch executes input-only array DML. Per-row results and RETURNING are
-// rejected until their response handling is implemented.
+// execBatch executes one array-DML request and collects its results.
 func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQLStatement, args []driver.NamedValue) (driver.Result, error) {
+	if len(args) > 0 {
+		if batch, ok := args[0].Value.(*driverCommon.Batch); ok && batch != nil {
+			if err := validateBatchReturning(string(query.query), query.binds, batch); err != nil {
+				return nil, err
+			}
+		}
+	}
 	plan, err := prepareBatchExecution(query.binds, args)
 	if err != nil {
 		return nil, err
 	}
-	if len(plan.returning) != 0 {
-		return nil, common.NewOracleError(oracleErrors.UnsupportedFeature, nil, "batch returning")
-	}
 	if len(plan.rows) == 0 {
+		if len(plan.returning) != 0 {
+			return nil, common.NewOracleError(oracleErrors.UnsupportedFeature, nil, "empty batch with returning")
+		}
 		if plan.results != nil {
 			*plan.results = []driverCommon.Result{}
 		}
@@ -46,7 +54,16 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 	e.al8i4 = append([]driverCommon.UB4(nil), previousAl8...)
 	defer func() { e.al8i4 = previousAl8 }()
 	e.al8i4[1] = driverCommon.UB4(len(plan.rows))
+	previousReturningOptions := e.opts & (noPLSQLMode | returnIOVVector)
+	defer func() { e.opts = (e.opts &^ (noPLSQLMode | returnIOVVector)) | previousReturningOptions }()
 	e.initExecRunner(plan.rows[0])
+	if len(plan.returning) != 0 {
+		e.batchReturning = make([]reflect.Value, len(plan.returning))
+		for i, dest := range plan.returning {
+			e.batchReturning[i] = reflect.MakeSlice(dest.destination.Elem().Type(), 0, 0)
+		}
+		defer func() { e.batchReturning = nil }()
+	}
 	e.initForTransaction()
 	request, err := e.createOAll8Message(query, oacs, true, executionMessageConfig{functionType: oAll8, currentRank: driverCommon.UB4(len(plan.rows))})
 	if err != nil {
@@ -91,6 +108,9 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 		}
 		*plan.results = outcomes
 	}
+	for i, dest := range plan.returning {
+		dest.destination.Elem().Set(e.batchReturning[i])
+	}
 	return result.result, nil
 }
 
@@ -101,6 +121,42 @@ func batchBindPayloadOrder(row []encodedBindValue, oacs []driverCommon.Marshalla
 		metadata[i] = row[i].metadata
 	}
 	return bindPayloadOrder(metadata, oacs, kind, maxBindByteSize)
+}
+
+// appendBatchReturningValues decodes each returned column into a temporary slice.
+func (e *statementExecutorExec) appendBatchReturningValues(rxd *tTIrxd) error {
+	if len(rxd.returningRows) != len(e.batchReturning) || len(e.outColumnContexts) != len(e.batchReturning) {
+		return common.NewOracleError(oracleErrors.ProtocolViolation, nil)
+	}
+	for col, values := range rxd.returningRows {
+		for _, payload := range values {
+			ctx := e.outColumnContexts[col]
+			ctx.LobContext = payload.lob
+			value, err := decodeOutColumn(e.shelf.GetCodecFactory(), ctx, payload)
+			if err != nil {
+				return err
+			}
+			element := reflect.New(e.batchReturning[col].Type().Elem())
+			if scanner, ok := element.Interface().(sql.Scanner); ok {
+				if err := scanner.Scan(value); err != nil {
+					return err
+				}
+			} else if value == nil {
+				return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil)
+			} else {
+				src, target := reflect.ValueOf(value), element.Elem()
+				if src.Type().AssignableTo(target.Type()) {
+					target.Set(src)
+				} else if src.Type().ConvertibleTo(target.Type()) {
+					target.Set(src.Convert(target.Type()))
+				} else {
+					return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil)
+				}
+			}
+			e.batchReturning[col] = reflect.Append(e.batchReturning[col], element.Elem())
+		}
+	}
+	return nil
 }
 
 // prepareBatchBinds keeps each value's own wrapper metadata while deriving one

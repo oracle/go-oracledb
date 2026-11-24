@@ -169,3 +169,176 @@ func TestBatchRowErrors(t *testing.T) {
 		t.Fatalf("connection reuse: count=%d err=%v", count, err)
 	}
 }
+
+// TestBatchReturning verifies zero, one and multiple returned rows per iteration.
+func TestBatchReturning(t *testing.T) {
+	db := openBatchTestDB(t)
+	ctx := context.Background()
+	table := createObjectName("batchret")
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (id NUMBER, grp NUMBER, name VARCHAR2(50))"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.ExecContext(context.Background(), "DROP TABLE "+table+" PURGE"); err != nil {
+			t.Errorf("drop %s: %v", table, err)
+		}
+	})
+	for _, row := range [][]any{{1, 1, "Ada"}, {2, 1, "Grace"}, {3, 2, "Edsger"}} {
+		if _, err := db.ExecContext(ctx, "INSERT INTO "+table+" (id, grp, name) VALUES (:1,:2,:3)", row...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []int64
+	var names []string
+	var results []Result
+	batch := &Batch{Values: [][]any{{int64(1)}, {int64(2)}, {int64(99)}}, Returning: []sql.Out{{Dest: &ids}, {Dest: &names}}}
+	stmt, err := db.PrepareContext(ctx, "UPDATE "+table+" SET name = name WHERE grp = :1 RETURNING id, name INTO :2, :3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stmt.Close()
+	result, err := stmt.ExecContext(ctx, batch, sql.Out{Dest: &results})
+	if err != nil {
+		t.Fatalf("batch returning: %v", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 3 {
+		t.Fatalf("aggregate count: %d, %v", n, err)
+	}
+	if len(results) != 3 || results[0].RowsAffected() != 2 || results[1].RowsAffected() != 1 || results[2].RowsAffected() != 0 {
+		t.Fatalf("unexpected outcomes: %v", results)
+	}
+	got := make(map[int64]string)
+	if len(ids) != 3 || len(names) != 3 {
+		t.Fatalf("ids %v names %v", ids, names)
+	}
+	for i, id := range ids {
+		got[id] = names[i]
+	}
+	if got[1] != "Ada" || got[2] != "Grace" || got[3] != "Edsger" {
+		t.Fatalf("unexpected returned data: %v", got)
+	}
+	batch.Values = [][]any{{int64(99)}}
+	if _, err := stmt.ExecContext(ctx, batch, sql.Out{Dest: &results}); err != nil {
+		t.Fatalf("second batch: %v", err)
+	}
+	if len(ids) != 0 || len(names) != 0 || len(results) != 1 || results[0].RowsAffected() != 0 {
+		t.Fatalf("stale output: ids=%v names=%v results=%v", ids, names, results)
+	}
+	batch.Values = [][]any{{int64(1)}, {int64(2)}}
+	_, err = db.ExecContext(ctx, "DELETE FROM "+table+" WHERE grp=:1 RETURNING id, name INTO :2, :3", batch, sql.Out{Dest: &results})
+	if err != nil {
+		t.Fatalf("delete returning: %v", err)
+	}
+	if len(ids) != 3 || len(names) != 3 || len(results) != 2 || results[0].RowsAffected() != 2 || results[1].RowsAffected() != 1 {
+		t.Fatalf("delete output: ids=%v names=%v results=%v", ids, names, results)
+	}
+}
+
+// TestBatchReturningRowErrors checks successful returning values survive row errors.
+func TestBatchReturningRowErrors(t *testing.T) {
+	db := openBatchTestDB(t)
+	ctx := context.Background()
+	table := createObjectName("batchreterr")
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (id NUMBER PRIMARY KEY, name VARCHAR2(50))"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.ExecContext(context.Background(), "DROP TABLE "+table+" PURGE"); err != nil {
+			t.Errorf("drop %s: %v", table, err)
+		}
+	})
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var ids []int64
+	var names []string
+	var results []Result
+	batch := &Batch{Values: [][]any{{int64(1), "Ada"}, {int64(1), "duplicate"}, {int64(2), "Grace"}}, Returning: []sql.Out{{Dest: &ids}, {Dest: &names}}}
+	_, err = conn.ExecContext(ctx, "INSERT INTO "+table+" (id, name) VALUES (:1,:2) RETURNING id, name INTO :3,:4", batch, sql.Out{Dest: &results})
+	if err != nil {
+		t.Fatalf("batch returning: %v", err)
+	}
+	if len(results) != 3 || results[0].Err() != nil || results[1].Err() == nil || results[2].Err() != nil {
+		t.Fatalf("unexpected results: %v", results)
+	}
+	if fmt.Sprint(ids) != "[1 2]" || fmt.Sprint(names) != "[Ada Grace]" {
+		t.Fatalf("unexpected returning values: %v %v", ids, names)
+	}
+	var count int
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("connection reuse: count=%d err=%v", count, err)
+	}
+}
+
+// TestBatchReturningNull verifies nullable scanner destinations retain SQL NULL.
+func TestBatchReturningNull(t *testing.T) {
+	db := openBatchTestDB(t)
+	ctx := context.Background()
+	table := createObjectName("batchretnull")
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (id NUMBER, name VARCHAR2(50))"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.ExecContext(context.Background(), "DROP TABLE "+table+" PURGE"); err != nil {
+			t.Errorf("drop %s: %v", table, err)
+		}
+	})
+	if _, err := db.ExecContext(ctx, "INSERT INTO "+table+" (id, name) VALUES (:1,:2)", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	var names []sql.NullString
+	batch := &Batch{Values: [][]any{{int64(1)}}, Returning: []sql.Out{{Dest: &names}}}
+	if _, err := db.ExecContext(ctx, "UPDATE "+table+" SET id=id WHERE id=:1 RETURNING name INTO :2", batch); err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 1 || names[0].Valid {
+		t.Fatalf("unexpected returned values: %v", names)
+	}
+}
+
+// TestBatchReturningValidation verifies mismatched output declarations do not execute DML.
+func TestBatchReturningValidation(t *testing.T) {
+	db := openBatchTestDB(t)
+	ctx := context.Background()
+	table := createObjectName("batchretvalid")
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (id NUMBER, name VARCHAR2(50))"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.ExecContext(context.Background(), "DROP TABLE "+table+" PURGE"); err != nil {
+			t.Errorf("drop %s: %v", table, err)
+		}
+	})
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var ids []int64
+	var names []string
+	cases := []struct {
+		query string
+		batch *Batch
+	}{
+		{"INSERT INTO " + table + " (id,name) VALUES (:1,:2)", &Batch{Values: [][]any{{int64(1)}}, Returning: []sql.Out{{Dest: &ids}}}},
+		{"INSERT INTO " + table + " (id,name) VALUES (:1,:2) RETURNING id INTO :3", &Batch{Values: [][]any{{int64(1), "Ada"}}}},
+		{"INSERT INTO " + table + " (id,name) VALUES (:1,:2) RETURNING id,name INTO :3,:4", &Batch{Values: [][]any{{int64(1), "Ada"}}, Returning: []sql.Out{{Dest: &ids}}}},
+		{"INSERT INTO " + table + " (id,name) VALUES (:1,:2) RETURNING id INTO :1", &Batch{Values: [][]any{{int64(1), "Ada"}}, Returning: []sql.Out{{Dest: &ids}}}},
+	}
+	for i, tc := range cases {
+		if _, err := conn.ExecContext(ctx, tc.query, tc.batch); err == nil {
+			t.Errorf("case %d: expected validation error", i)
+		}
+		var count int
+		if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("case %d: count=%d err=%v", i, count, err)
+		}
+	}
+	batch := &Batch{Values: [][]any{{sql.Named("id", int64(1)), sql.Named("name", "returning into")}}, Returning: []sql.Out{{Dest: &ids}, {Dest: &names}}}
+	_, err = conn.ExecContext(ctx, "INSERT INTO "+table+" (id,name) VALUES (:id,:name) /* RETURNING :bad INTO :bad */ RETURNING id,name INTO :out1,:out2", batch)
+	if err != nil || fmt.Sprint(ids) != "[1]" || fmt.Sprint(names) != "[returning into]" {
+		t.Fatalf("valid returning: ids=%v names=%v err=%v", ids, names, err)
+	}
+}

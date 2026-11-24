@@ -66,6 +66,42 @@ func TestBatchPlan(t *testing.T) {
 	}
 }
 
+// TestBatchReturningValidation checks output positions without confusing SQL
+// comments, string literals, bind names, or nested expressions for keywords.
+func TestBatchReturningValidation(t *testing.T) {
+	tests := []struct {
+		name, query  string
+		declarations int
+		valid        bool
+	}{
+		{"ordinary input", "UPDATE t SET v=:v WHERE id=:id", 0, true},
+		{"output on ordinary input", "UPDATE t SET v=:v WHERE id=:id", 1, false},
+		{"returning missing outputs", "UPDATE t SET v=:v RETURNING id INTO :out", 0, false},
+		{"correct", "UPDATE t SET v=:v RETURNING id, v INTO :out1, :out2", 2, true},
+		{"wrong count", "UPDATE t SET v=:v RETURNING id, v INTO :out1, :out2", 1, false},
+		{"reused input bind", "UPDATE t SET v=:v RETURNING id INTO :v", 1, false},
+		{"reused output bind", "UPDATE t SET v=:v RETURNING id, v INTO :out, :out", 2, false},
+		{"comments and literals", "UPDATE t SET v=q'[returning into :x]' WHERE id=:id /* RETURNING x INTO :bad */ RETURNING NVL(v, 'into :fake') INTO :out -- comment\n", 1, true},
+		{"bind name keyword", "UPDATE t SET v=:returning WHERE id=:id", 0, true},
+		{"quoted keyword", "UPDATE t SET \"RETURNING\"=:v WHERE id=:id", 0, true},
+		{"trailing comma", "UPDATE t SET v=:v RETURNING id INTO :out,", 1, false},
+		{"semicolon", "UPDATE t SET v=:v RETURNING id INTO :out; -- end", 1, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			binds, err := parsePlaceholders(tc.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			batch := &driverCommon.Batch{Returning: make([]sql.Out, tc.declarations)}
+			err = validateBatchReturning(tc.query, binds, batch)
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, err=%v", tc.valid, err)
+			}
+		})
+	}
+}
+
 // TestPrepareBatchBinds verifies shared OACs and per-value encoder metadata.
 func TestPrepareBatchBinds(t *testing.T) {
 	shelf := newShelf[driverCommon.MessageType]()

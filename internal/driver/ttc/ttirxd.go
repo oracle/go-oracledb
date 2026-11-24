@@ -79,6 +79,8 @@ type tTIrxd struct {
 	numberOfReturningPositions int
 	isPlSql                    bool // RXD carries a PL/SQL OUT-bind response.
 	isDmlReturning             bool
+	collectReturning           bool
+	returningRows              [][]columnPayload
 
 	// session character set
 	sessCharSet  driverCommon.UB2
@@ -279,6 +281,9 @@ func (rxd *tTIrxd) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 	// DML returning case
 	if rxd.numberOfReturningPositions > 0 && rxd.isDmlReturning {
 		rxd.row = make([]columnPayload, rxd.numberOfReturningPositions)
+		if rxd.collectReturning {
+			rxd.returningRows = make([][]columnPayload, rxd.numberOfReturningPositions)
+		}
 		for col := 0; col < rxd.numberOfReturningPositions; col++ {
 			numberOfRows, err := mar.UnmarshalUB4(ctx)
 			if err != nil {
@@ -289,6 +294,9 @@ func (rxd *tTIrxd) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 			for row := 0; row < int(numberOfRows); row++ {
 				if err := rxd._unmarshalScalarColumn(ctx, mar, col); err != nil {
 					return err
+				}
+				if rxd.collectReturning {
+					rxd.returningRows[col] = append(rxd.returningRows[col], rxd.row[col].clone())
 				}
 			}
 		}

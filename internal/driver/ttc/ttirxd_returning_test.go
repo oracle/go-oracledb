@@ -131,6 +131,22 @@ func newDMLReturningRXD(numberOfReturningPositions int) *tTIrxd {
 	return rxd
 }
 
+// TestTTIrxd_ReturningCollectsAllRows retains every value for batch RETURNING.
+func TestTTIrxd_ReturningCollectsAllRows(t *testing.T) {
+	wire := buildReturningWire([][]byte{[]byte("first"), nil, []byte("last")})
+	rxd := newDMLReturningRXD(1)
+	rxd.collectReturning = true
+	if err := rxd.UnmarshalFrom(context.Background(), createMarshaller(wire, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if len(rxd.returningRows) != 1 || len(rxd.returningRows[0]) != 3 {
+		t.Fatalf("unexpected returning rows: %#v", rxd.returningRows)
+	}
+	if string(rxd.returningRows[0][0].data.(common.B1Array)) != "first" || rxd.returningRows[0][1].data != nil || string(rxd.returningRows[0][2].data.(common.B1Array)) != "last" {
+		t.Fatalf("incorrect values: %#v", rxd.returningRows)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------

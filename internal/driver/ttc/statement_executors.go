@@ -284,6 +284,7 @@ type statementExecutorExec struct {
 	outColumnContexts   []columnContext  // Decoder contexts derived from bind OAC metadata for returned values.
 	batchErrors         map[int]error
 	batchRowCount       int
+	batchReturning      []reflect.Value
 }
 
 // runExecResult contains the statement cursor, execution result, and implicit
@@ -1361,6 +1362,7 @@ func (e *statementExecutorDML) createRXD(t *messageHeader) (driverCommon.Message
 	rxd := msg.(*tTIrxd)
 	rxd.setNumberofReturningArgs(len(e.outDestPtrs))
 	rxd.setDmlReturning()
+	rxd.collectReturning = e.batchReturning != nil
 	return rxd, nil
 }
 
@@ -1392,6 +1394,9 @@ Notes:
 func (e *statementExecutorExec) handleRXDRow(msg driverCommon.Message[driverCommon.MessageType]) error {
 	// TTIRXD carries the returned row values for OUT and DML RETURNING binds.
 	rxd := msg.(*tTIrxd)
+	if e.batchReturning != nil {
+		return e.appendBatchReturningValues(rxd)
+	}
 	codecFactory := e.shelf.GetCodecFactory()
 
 	for i, dest := range e.outDestPtrs {
