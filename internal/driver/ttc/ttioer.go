@@ -112,6 +112,8 @@ type tTIoer struct {
 	startErrorOffset           int
 	endErrorOffset             int
 	batchErrorOffsetArray      []int
+	batchErrorCodes            []driverCommon.UB4
+	batchErrorMessages         []string
 
 	// Length of error message (if any), this is an array because it is
 	// also used in extractRowData
@@ -126,6 +128,9 @@ type tTIoer struct {
 	// eocStatus end of call status
 	eocStatus *endOfCallStatus
 }
+
+// batchErrorInfo is promoted by the versioned OER implementations.
+func (o *tTIoer) batchErrorInfo() *tTIoer { return o }
 
 // String returns a human-readable representation of the TTIOER message.
 //
@@ -204,6 +209,8 @@ func (o *tTIoer) init() {
 	o.startErrorOffset = 0
 	o.endErrorOffset = 0
 	o.batchErrorOffsetArray = nil
+	o.batchErrorCodes = nil
+	o.batchErrorMessages = nil
 	o.oerrcd2 = 0
 	o.oercn2 = 0
 }
@@ -443,12 +450,14 @@ func (o *tTIoer) _unmarshalAttributeBody(ctx context.Context, mar driverCommon.M
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
 	}
 
-	// The next 3 fields are related to error batching.
-	// Error batching is about continuing the batch even if an
-	// error occurs.
-	// This is not supported in v1, so we just read and discard the values.
+	// The DALC length is an element count, not the byte length of the CLR:
+	// each TTC universal integer can occupy more than one byte.
 	var oerrar dynamicAllocatedArray
-	if err = oerrar.UnmarshalFrom(ctx, mar); err != nil {
+	codeCount, err := mar.UnmarshalUB4(ctx)
+	if err == nil && codeCount > 0 {
+		oerrar.value, _, err = mar.UnmarshalCLRColumnData(ctx)
+	}
+	if err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: oerrar unmarshal failed",
 			"error", err,
 		)
@@ -456,24 +465,56 @@ func (o *tTIoer) _unmarshalAttributeBody(ctx context.Context, mar driverCommon.M
 	}
 
 	var oerepa dynamicAllocatedArray
-	if err = oerepa.UnmarshalFrom(ctx, mar); err != nil {
+	offsetCount, err := mar.UnmarshalUB4(ctx)
+	if err == nil && offsetCount > 0 {
+		oerepa.value, _, err = mar.UnmarshalCLRColumnData(ctx)
+	}
+	if err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: oerepa unmarshal failed",
 			"error", err,
 		)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
 	}
-
-	if o.oerepa != nil && len(oerrar.value) > 0 {
-		common.Odl.Error("more than 1 error present, Processing batched error not supported currently")
+	if codeCount != 0 && codeCount != offsetCount {
+		return common.NewOracleError(oracleErrors.FailUnmarshal, fmt.Errorf("batch error array counts differ"), TTCMsgTypeDescription[o.GetMsgCode()])
+	}
+	if codeCount > 0 {
+		codes, err := decodeBatchNumbers(oerrar.value, int(codeCount), 2)
+		if err != nil {
+			return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
+		}
+		offsets, err := decodeBatchNumbers(oerepa.value, int(offsetCount), 4)
+		if err != nil {
+			return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
+		}
+		for i := range codes {
+			o.batchErrorCodes = append(o.batchErrorCodes, driverCommon.UB4(codes[i]))
+			o.batchErrorOffsetArray = append(o.batchErrorOffsetArray, int(offsets[i]))
+		}
 	}
 
-	// ignore oermarl for now
-	_, err = mar.UnmarshalUB4(ctx)
+	// A non-empty error-message array is prefixed by one TTC marker byte.
+	messageCount, err := mar.UnmarshalUB4(ctx)
 	if err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: oermarl unmarshal failed",
 			"error", err,
 		)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
+	}
+	if messageCount > 0 {
+		if _, err = mar.UnmarshalUB1(ctx); err != nil {
+			return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
+		}
+		values, err := newKeywordValueArray(messageCount)
+		if err != nil {
+			return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
+		}
+		if err = values.UnmarshalFrom(ctx, mar); err != nil {
+			return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
+		}
+		for _, value := range *values {
+			o.batchErrorMessages = append(o.batchErrorMessages, string(value.textValue.value))
+		}
 	}
 
 	if o.oerrcd2, err = mar.UnmarshalUB4(ctx); err != nil {
@@ -493,6 +534,33 @@ func (o *tTIoer) _unmarshalAttributeBody(ctx context.Context, mar driverCommon.M
 		common.Odl.Finest("TTIoer.UnmarshalAttributes: end", "struct", fmt.Sprintf("%+v", o))
 	}
 	return nil
+}
+
+// decodeBatchNumbers decodes TTC universal unsigned integers from a DALC.
+func decodeBatchNumbers(data []byte, count, maxBytes int) ([]uint64, error) {
+	if count < 0 || count > len(data) {
+		return nil, fmt.Errorf("invalid batch array count")
+	}
+	values := make([]uint64, count)
+	pos := 0
+	for i := range values {
+		if pos >= len(data) {
+			return nil, fmt.Errorf("missing batch array value")
+		}
+		n := int(data[pos])
+		pos++
+		if n > maxBytes || n > len(data)-pos {
+			return nil, fmt.Errorf("invalid batch array value length %d", n)
+		}
+		for _, b := range data[pos : pos+n] {
+			values[i] = values[i]<<8 | uint64(b)
+		}
+		pos += n
+	}
+	if pos != len(data) {
+		return nil, fmt.Errorf("extra batch array data")
+	}
+	return values, nil
 }
 
 // _unmarshalWarning reads warning bytes if present

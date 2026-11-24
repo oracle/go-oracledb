@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -61,13 +62,22 @@ func TestBatchInsert(t *testing.T) {
 		{Values: [][]any{{int64(1), "Ada"}, {int64(2), "Grace"}}},
 		{Values: [][]any{{int64(3), "Edsger"}}},
 	} {
-		result, err := stmt.ExecContext(ctx, batch)
+		var outcomes []Result
+		result, err := stmt.ExecContext(ctx, batch, sql.Out{Dest: &outcomes})
 		if err != nil {
 			t.Fatalf("batch insert: %v", err)
 		}
 		affected, err := result.RowsAffected()
 		if err != nil || affected != int64(len(batch.Values)) {
 			t.Fatalf("rows affected: %d, %v", affected, err)
+		}
+		if len(outcomes) != len(batch.Values) {
+			t.Fatalf("got %d row outcomes", len(outcomes))
+		}
+		for i, outcome := range outcomes {
+			if outcome.Err() != nil || outcome.RowsAffected() != 1 {
+				t.Fatalf("row %d: affected=%d error=%v", i, outcome.RowsAffected(), outcome.Err())
+			}
 		}
 	}
 	if _, err := stmt.ExecContext(ctx, int64(4), "Barbara"); err != nil {
@@ -104,5 +114,58 @@ func TestBatchIntegrationConnection(t *testing.T) {
 	}
 	if value != 1 {
 		t.Fatalf("got %d, want 1", value)
+	}
+}
+
+// TestBatchRowErrors verifies distinct errors, per-row counts, and connection reuse.
+func TestBatchRowErrors(t *testing.T) {
+	db := openBatchTestDB(t)
+	ctx := context.Background()
+	table := createObjectName("batcherr")
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (id NUMBER PRIMARY KEY, val NUMBER CHECK (val > 0))"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.ExecContext(context.Background(), "DROP TABLE "+table+" PURGE"); err != nil {
+			t.Errorf("drop %s: %v", table, err)
+		}
+	})
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	batch := &Batch{Values: [][]any{{int64(1), int64(1)}, {int64(1), int64(2)}, {int64(2), int64(-1)}, {int64(3), int64(3)}}}
+	var outcomes []Result
+	result, err := conn.ExecContext(ctx, "INSERT INTO "+table+" (id, val) VALUES (:1, :2)", batch, sql.Out{Dest: &outcomes})
+	if err != nil {
+		t.Fatalf("batch execution: %v", err)
+	}
+	if len(outcomes) != 4 {
+		t.Fatalf("got %d results", len(outcomes))
+	}
+	for i, failed := range []bool{false, true, true, false} {
+		if (outcomes[i].Err() != nil) != failed {
+			t.Errorf("row %d: %v", i, outcomes[i].Err())
+		}
+		if !failed && outcomes[i].RowsAffected() != 1 {
+			t.Errorf("row %d: affected %d", i, outcomes[i].RowsAffected())
+		}
+	}
+	for i, expected := range map[int]string{1: "ORA-00001", 2: "ORA-02290"} {
+		errWithCode, ok := outcomes[i].Err().(interface{ ErrorCode() string })
+		if !ok || errWithCode.ErrorCode() != expected {
+			t.Errorf("row %d: got %v, want %s", i, outcomes[i].Err(), expected)
+		}
+		if outcomes[i].Err() != nil && (!strings.Contains(outcomes[i].Err().Error(), expected) || outcomes[i].Err().Error() == expected) {
+			t.Errorf("row %d: wrong or missing Oracle error message: %v", i, outcomes[i].Err())
+		}
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 2 {
+		t.Errorf("aggregate count: %d, %v", n, err)
+	}
+	var count int
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("connection reuse: count=%d err=%v", count, err)
 	}
 }

@@ -44,6 +44,7 @@ import (
 	"database/sql/driver"
 	sqldriver "database/sql/driver"
 	"errors"
+	"fmt"
 	"reflect"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
@@ -281,6 +282,8 @@ type statementExecutorExec struct {
 	numberOfInOutParams int              // Number of IN OUT bind positions detected for the current execution.
 	outDestPtrs         []any            // Destination pointers that receive decoded OUT or RETURNING values.
 	outColumnContexts   []columnContext  // Decoder contexts derived from bind OAC metadata for returned values.
+	batchErrors         map[int]error
+	batchRowCount       int
 }
 
 // runExecResult contains the statement cursor, execution result, and implicit
@@ -1126,6 +1129,7 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 	message := messages[0]
 	bindMessages := messages[1:]
 	var rowsAffected int64
+	var iterationCounts []driverCommon.UB8
 	execResult := &runExecResult{}
 	common.Odl.Fine("runExec: start", "msgCode", message.GetMsgCode())
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
@@ -1179,6 +1183,26 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 			ttioer := msg.(tTIOerIface)
 			err = ttioer.getError()
 			if err != nil {
+				if carrier, ok := ttioer.(interface{ batchErrorInfo() *tTIoer }); ok && e.batchErrors != nil && carrier.batchErrorInfo().retCode == 24381 {
+					oer := carrier.batchErrorInfo()
+					for i, row := range oer.batchErrorOffsetArray {
+						if row < 0 || row >= e.batchRowCount || e.batchErrors[row] != nil || oer.batchErrorCodes[i] == 0 {
+							return nil, common.NewOracleError(oracleErrors.ProtocolViolation, nil)
+						}
+						code := fmt.Sprintf("ORA-%05d", oer.batchErrorCodes[i])
+						message := code
+						if len(oer.batchErrorMessages) == len(oer.batchErrorCodes) && oer.batchErrorMessages[i] != "" {
+							message = oer.batchErrorMessages[i]
+						}
+						e.batchErrors[row] = common.NewOERMessageError(code, message)
+					}
+					if len(e.batchErrors) == 0 {
+						return nil, err
+					}
+					oerFound = true
+					e.opts &^= driverCommon.UB4(statementParsedByServer)
+					break
+				}
 				common.Odl.Fine("runExec: TTIOER error", "error", err, "stage", ttioer)
 				return nil, err
 			}
@@ -1188,6 +1212,7 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 			execResult.cursorID = msg.(*ttioallrpa).getCursorID()
 			common.Odl.Fine("runExec: TTIRPA received", "cursorID", execResult.cursorID)
 			rowsAffected = int64(msg.(*ttioallrpa).getTotalAffectedRowsCount())
+			iterationCounts = append([]driverCommon.UB8(nil), msg.(*ttioallrpa).pidmlRowCounts...)
 		case TTIIOV:
 			// The registered post-unmarshal callback normally consumes IOV.
 		case TTIFOB:
@@ -1213,7 +1238,7 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 	}
 
 	common.Odl.Fine("runExec: End of function", "rowsAffected", rowsAffected)
-	execResult.result = &ttcResult{rowsAffected: rowsAffected, shelf: e.shelf}
+	execResult.result = &ttcResult{rowsAffected: rowsAffected, iterationCounts: iterationCounts, shelf: e.shelf}
 	return execResult, nil
 }
 

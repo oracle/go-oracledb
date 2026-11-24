@@ -675,8 +675,9 @@ func (r *ttcRowsRefCursorImplicitFetch) Close() error {
 
 // ttcResult implements database/sql/driver.Result, used for DML or exec results.
 type ttcResult struct {
-	rowsAffected int64
-	shelf        *ttiShelf[driverCommon.MessageType]
+	rowsAffected    int64
+	iterationCounts []driverCommon.UB8
+	shelf           *ttiShelf[driverCommon.MessageType]
 }
 
 // RowsAffected returns the number of rows affected by the last exec.

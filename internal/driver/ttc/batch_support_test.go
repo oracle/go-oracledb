@@ -8,6 +8,7 @@ package ttc
 import (
 	"database/sql"
 	"database/sql/driver"
+	"reflect"
 	"testing"
 
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -23,6 +24,19 @@ func TestBatchControlValues(t *testing.T) {
 	}
 	if err := checkNamedValue(&driver.NamedValue{Value: sql.Out{Dest: &results, In: true}}); err == nil {
 		t.Fatal("expected IN OUT batch result destination to be rejected")
+	}
+}
+
+// TestDecodeBatchNumbers covers variable-width TTC values and malformed arrays.
+func TestDecodeBatchNumbers(t *testing.T) {
+	got, err := decodeBatchNumbers([]byte{2, 0x08, 0xf2, 1, 1}, 2, 2)
+	if err != nil || !reflect.DeepEqual(got, []uint64{2290, 1}) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	for _, data := range [][]byte{{2, 1}, {3, 1, 2, 3}, {0, 1}} {
+		if _, err := decodeBatchNumbers(data, 1, 2); err == nil {
+			t.Fatalf("accepted malformed array %x", data)
+		}
 	}
 }
 

@@ -15,6 +15,8 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
+const batchContinueOnError driverCommon.UB4 = 0x080000
+
 // execBatch executes input-only array DML. Per-row results and RETURNING are
 // rejected until their response handling is implemented.
 func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQLStatement, args []driver.NamedValue) (driver.Result, error) {
@@ -22,10 +24,13 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 	if err != nil {
 		return nil, err
 	}
-	if len(plan.returning) != 0 || plan.results != nil {
-		return nil, common.NewOracleError(oracleErrors.UnsupportedFeature, nil, "batch results and returning")
+	if len(plan.returning) != 0 {
+		return nil, common.NewOracleError(oracleErrors.UnsupportedFeature, nil, "batch returning")
 	}
 	if len(plan.rows) == 0 {
+		if plan.results != nil {
+			*plan.results = []driverCommon.Result{}
+		}
 		return &ttcResult{shelf: e.shelf}, nil
 	}
 	if len(plan.rows) > math.MaxInt32 {
@@ -47,6 +52,13 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 	if err != nil {
 		return nil, common.NewOracleError(oracleErrors.RunExecError, err, "create-messages")
 	}
+	if plan.results != nil {
+		// UOPF_BER asks Oracle to continue after row-level DML errors.
+		request.(*tTIOall).options |= batchContinueOnError
+		e.batchErrors = make(map[int]error)
+		e.batchRowCount = len(plan.rows)
+		defer func() { e.batchErrors = nil; e.batchRowCount = 0 }()
+	}
 	messages := []driverCommon.Message[driverCommon.MessageType]{request}
 	maxBindByteSize := rxdBindDeferByteLimit(e.shelf.GetCapabilities())
 	for _, row := range encoded {
@@ -65,6 +77,20 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 		return nil, err
 	}
 	query.cursorID = result.cursorID
+	if plan.results != nil {
+		counts := result.result.(*ttcResult).iterationCounts
+		if len(counts) != len(plan.rows) {
+			return nil, common.NewOracleError(oracleErrors.ProtocolViolation, nil)
+		}
+		outcomes := make([]driverCommon.Result, len(counts))
+		for i, count := range counts {
+			if count > math.MaxInt64 {
+				return nil, common.NewOracleError(oracleErrors.ProtocolViolation, nil)
+			}
+			outcomes[i] = driverCommon.NewResult(int64(count), e.batchErrors[i])
+		}
+		*plan.results = outcomes
+	}
 	return result.result, nil
 }
 
