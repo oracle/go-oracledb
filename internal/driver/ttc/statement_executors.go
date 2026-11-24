@@ -569,6 +569,11 @@ func (e *statementProcessor) createMessages(query *qualifiedSQLStatement, args [
 	if err != nil {
 		return nil, err
 	}
+	// The negotiated threshold is shared by every bind in this message batch.
+	maxBindByteSize := rxdBindDeferByteLimit(e.shelf.GetCapabilities())
+	// Build the ordinary-then-deferred wire order once; bind metadata and OACs
+	// are shared by every row.
+	bindOrder := bindPayloadOrder(metadata, oacs, query.kind, maxBindByteSize)
 	messages := []driverCommon.Message[driverCommon.MessageType]{message}
 	for _, row := range rows {
 		bindMessage, err := e.shelf.GetMessageFactory().(Factory).GetMessage(TTIRXD)
@@ -579,7 +584,7 @@ func (e *statementProcessor) createMessages(query *qualifiedSQLStatement, args [
 		for i, payload := range row {
 			bindValues[i] = encodedBindValue{payload: payload, metadata: metadata[i]}
 		}
-		bindMessage.(*tTIrxd).setBindValues(bindValues)
+		bindMessage.(*tTIrxd).setBindValues(bindValues, bindOrder)
 		messages = append(messages, bindMessage)
 	}
 	return messages, nil
