@@ -274,9 +274,9 @@ func (s *Statement) Close() error {
 	return finalErr
 }
 
-// NumInput implements driver.Stmt.NumInput. -1 indicates unknown/variadic.
+// NumInput delegates argument-count validation to the driver, including for batch calls.
 func (s *Statement) NumInput() int {
-	return len(s.qualifiedQuery.binds.bindNames)
+	return -1
 }
 
 // CheckNamedValue handles binds that need driver-specific conversion.

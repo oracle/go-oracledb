@@ -379,6 +379,9 @@ func checkNamedValue(nv *driver.NamedValue) error {
 		return nil
 	}
 
+	if _, ok := nv.Value.(*driverCommon.Batch); ok {
+		return nil
+	}
 	// connectionWrapper.Fetch passes an already-decoded driver.Rows to the internal
 	// REF CURSOR statement executor. This is not a REF CURSOR OUT-bind destination.
 	if _, ok := nv.Value.(driver.Rows); ok {
@@ -413,6 +416,12 @@ func checkNamedValue(nv *driver.NamedValue) error {
 		// Pointer-to-pointer is not supported; only pointer-to-value is allowed.
 		if pointedValue.Kind() == reflect.Ptr {
 			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, errors.New("double pointer"))
+		}
+		if pointedValue.Type() == reflect.TypeOf([]driverCommon.Result(nil)) {
+			if out.In {
+				return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, errors.New("batch result destination cannot be IN OUT"))
+			}
+			return nil
 		}
 
 		_, err := driver.DefaultParameterConverter.ConvertValue(out.Dest)

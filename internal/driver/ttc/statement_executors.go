@@ -687,6 +687,11 @@ func (e *statementExecutorSelect) buildDefineOACs() []driverCommon.Marshallable 
 
 // ExecContext executes a DML statement (INSERT/UPDATE/DELETE). It builds an OALL8 request,
 func (e *statementExecutorDML) ExecContext(ctx context.Context, query *qualifiedSQLStatement, namedValues []driver.NamedValue) (sqldriver.Result, error) {
+	if len(namedValues) > 0 {
+		if _, ok := namedValues[0].Value.(*driverCommon.Batch); ok {
+			return e.execBatch(ctx, query, namedValues)
+		}
+	}
 	// validate the arguments against the parsed bind placeholders.
 	args, err := extractInputBindValues(query.binds, namedValues)
 	if err != nil {
