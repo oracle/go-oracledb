@@ -135,7 +135,7 @@ func TestBatchRowErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	batch := &Batch{Values: [][]any{{int64(1), int64(1)}, {int64(1), int64(2)}, {int64(2), int64(-1)}, {int64(3), int64(3)}}}
+	batch := &Batch{ContinueOnError: true, Values: [][]any{{int64(1), int64(1)}, {int64(1), int64(2)}, {int64(2), int64(-1)}, {int64(3), int64(3)}}}
 	var outcomes []Result
 	result, err := conn.ExecContext(ctx, "INSERT INTO "+table+" (id, val) VALUES (:1, :2)", batch, sql.Out{Dest: &outcomes})
 	if err != nil {
@@ -255,7 +255,7 @@ func TestBatchReturningRowErrors(t *testing.T) {
 	var ids []int64
 	var names []string
 	var results []Result
-	batch := &Batch{Values: [][]any{{int64(1), "Ada"}, {int64(1), "duplicate"}, {int64(2), "Grace"}}, Returning: []sql.Out{{Dest: &ids}, {Dest: &names}}}
+	batch := &Batch{ContinueOnError: true, Values: [][]any{{int64(1), "Ada"}, {int64(1), "duplicate"}, {int64(2), "Grace"}}, Returning: []sql.Out{{Dest: &ids}, {Dest: &names}}}
 	_, err = conn.ExecContext(ctx, "INSERT INTO "+table+" (id, name) VALUES (:1,:2) RETURNING id, name INTO :3,:4", batch, sql.Out{Dest: &results})
 	if err != nil {
 		t.Fatalf("batch returning: %v", err)

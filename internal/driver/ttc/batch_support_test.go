@@ -40,6 +40,41 @@ func TestDecodeBatchNumbers(t *testing.T) {
 	}
 }
 
+// TestBatchContinuationPlanning separates the continuation option from output collection.
+func TestBatchContinuationPlanning(t *testing.T) {
+	binds, err := parsePlaceholders("INSERT INTO t (id) VALUES (:id)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		continuing bool
+		withOutput bool
+		wantError  bool
+	}{
+		{"default without results", false, false, false},
+		{"default with results", false, true, false},
+		{"continue without results", true, false, true},
+		{"continue with results", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			batch := &driverCommon.Batch{Values: [][]any{{int64(1)}}, ContinueOnError: tc.continuing}
+			args := []driver.NamedValue{{Value: batch}}
+			var results []driverCommon.Result
+			if tc.withOutput {
+				args = append(args, driver.NamedValue{Value: sql.Out{Dest: &results}})
+			}
+			plan, err := prepareBatchExecution(binds, args)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("error = %v, want error %v", err, tc.wantError)
+			}
+			if err == nil && (plan.continueOnError != tc.continuing || (plan.results != nil) != tc.withOutput) {
+				t.Fatalf("unexpected plan: %+v", plan)
+			}
+		})
+	}
+}
+
 // TestBatchPlan verifies row expansion, named binds, and RETURNING declarations.
 func TestBatchPlan(t *testing.T) {
 	binds, err := parsePlaceholders("UPDATE people SET name=:name WHERE id=:id RETURNING id INTO :out")

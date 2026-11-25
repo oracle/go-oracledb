@@ -17,7 +17,13 @@ import "database/sql"
 
 // Batch holds the input rows and RETURNING declarations for array DML.
 type Batch struct {
-	Values    [][]any
+	// Values holds one complete set of input bind values per iteration.
+	Values [][]any
+	// ContinueOnError continues after Oracle-reported row errors. When true,
+	// ExecContext requires a trailing sql.Out pointing to a []Result.
+	ContinueOnError bool
+	// Returning declares RETURNING INTO outputs in statement order. Each
+	// destination must be a non-nil pointer to a typed slice, with In false.
 	Returning []sql.Out
 }
 
@@ -32,7 +38,8 @@ func NewResult(rowsAffected int64, err error) Result {
 	return Result{rowsAffected: rowsAffected, err: err}
 }
 
-// RowsAffected reports the number of rows affected by this input row.
+// RowsAffected reports the affected count for this input row. It is meaningful
+// only when Err returns nil.
 func (r Result) RowsAffected() int64 { return r.rowsAffected }
 
 // Err reports the Oracle row error for this input row, if any.

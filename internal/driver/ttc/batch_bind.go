@@ -69,7 +69,7 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 	if err != nil {
 		return nil, common.NewOracleError(oracleErrors.RunExecError, err, "create-messages")
 	}
-	if plan.results != nil {
+	if plan.continueOnError {
 		// UOPF_BER asks Oracle to continue after row-level DML errors.
 		request.(*tTIOall).options |= batchContinueOnError
 		e.batchErrors = make(map[int]error)

@@ -21,9 +21,10 @@ type batchReturningDestination struct {
 }
 
 type batchExecution struct {
-	rows      [][]driver.Value
-	results   *[]driverCommon.Result
-	returning []batchReturningDestination
+	rows            [][]driver.Value
+	results         *[]driverCommon.Result
+	returning       []batchReturningDestination
+	continueOnError bool
 }
 
 // prepareBatchExecution expands the input sets into the statement's bind order.
@@ -46,6 +47,10 @@ func prepareBatchExecution(binds *bindDetails, args []driver.NamedValue) (batchE
 			return plan, common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil)
 		}
 	}
+	if batch.ContinueOnError && plan.results == nil {
+		return plan, common.NewOracleError(oracleErrors.UnsupportedFeature, nil, "continue on error requires a batch results destination")
+	}
+	plan.continueOnError = batch.ContinueOnError
 	ordinals := make([]int, 0, len(binds.uniqueNames))
 	seen := make(map[string]bool)
 	for i, name := range binds.bindNames {

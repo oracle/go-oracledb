@@ -16,6 +16,12 @@ package oracle
 import "github.com/oracle/go-oracledb/v26/internal/driver/common"
 
 // Batch holds the input rows and DML RETURNING declarations for array DML.
+// Pass a pointer to Batch as the first argument to ExecContext.
+// Pass a trailing sql.Out pointing to []Result to inspect individual outcomes.
+// ContinueOnError enables continuation after row errors and requires that
+// destination. By default, execution stops at the first row error and returns
+// it from ExecContext without publishing per-row results. Earlier iterations
+// may have succeeded and remain subject to the caller's transaction.
 type Batch = common.Batch
 
 // Result records the outcome of one array-DML input row.

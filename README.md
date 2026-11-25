@@ -10,6 +10,7 @@ Oracle Database Driver for Go is a native Go driver for Go's [database/sql](http
   - Supports Oracle Database versions: 19c and higher
   - Data source: supports Connect Descriptor and EZConnect
   - Protocols: TCP and TCPS
+  - Array DML using `oracle.Batch`
   - PL/SQL In/Out parameters (using `sql.Out`)
   - Statements with in parameters and out parameters (using `sql.Out`)
   - BLOB support using prefetch and returning `[]byte`
@@ -57,6 +58,47 @@ The driver name is "oracledb"[^1], and the Data Source Name supports both Easy C
   }
 ```
 ## Documentation
+
+### Array DML
+
+Use `*oracle.Batch` to execute an INSERT, UPDATE, DELETE, or MERGE for several
+sets of bind values in one array-DML execution:
+
+```go
+batch := &oracle.Batch{ContinueOnError: true, Values: [][]any{
+    {int64(1), "Ada"},
+    {int64(2), "Grace"},
+}}
+var results []oracle.Result
+_, err := db.ExecContext(ctx,
+    "INSERT INTO people (id, name) VALUES (:1, :2)",
+    batch, sql.Out{Dest: &results})
+if err != nil {
+    return err
+}
+for i, result := range results {
+    if err := result.Err(); err != nil {
+        log.Printf("row %d: %v", i, err)
+    } else {
+        log.Printf("row %d affected %d rows", i, result.RowsAffected())
+    }
+}
+```
+
+Set `ContinueOnError` to continue after Oracle-reported row errors; a trailing
+`sql.Out` pointing to `[]oracle.Result` is required to report each outcome.
+By default, execution stops at the first row error and `ExecContext` returns
+that error without publishing per-row results. Earlier iterations may have
+succeeded; use a transaction when the application needs to control commit or
+rollback. A result destination can also be used without continuation when all
+rows succeed.
+
+For DML `RETURNING INTO`, put one `sql.Out{Dest: &slice}` in
+`Batch.Returning` for each output bind, in statement order. Output slices are
+columnar and contain all returned rows, not one value per input iteration.
+When row errors occur, returned values are partial. SELECT, DDL, PL/SQL,
+streamed LOBs, REF CURSORs, and Oracle object and collection binds are not
+supported by the batch API.
 
 ### Data Source Name as a string
 
