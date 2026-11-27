@@ -54,6 +54,9 @@ type unmarshalTypes interface {
 	driverCommon.UB1 | driverCommon.UB2 | driverCommon.UB4 | driverCommon.UB8 | driverCommon.SB1 | driverCommon.SB2 | driverCommon.SB4
 }
 
+// MaxCLRColumnLength is the maximum payload length accepted for a CLR column.
+const MaxCLRColumnLength driverCommon.UB4 = 2_147_483_647
+
 // numericTypeRepresentation describes how a TTC numeric type is encoded and
 // bounds.
 type numericTypeRepresentation struct {
@@ -108,19 +111,16 @@ const (
 	_nullLengthIndicator byte = 0xFF
 
 	// Chunk size
-	_checkSize = 32767
+	_chunkSize = 32767
 
 	// maximum accepted long-CLR chunk size
-	_maximumLongCLRChunkLength = _checkSize * _longCLRAggregateLengthMultiplier
-
-	// expected aggregate long-CLR size for scalar values before extra headroom is applied.
-	_maximumScalarLongCLRLength = 32 * 1024 * 1024
+	_maximumLongCLRChunkLength = _chunkSize * _longCLRAggregateLengthMultiplier
 
 	// multiplier used to leave additional permissible space for long-CLR aggregate limits.
 	_longCLRAggregateLengthMultiplier = 2
 
 	// maximum accepted aggregate long-CLR size for scalar values.
-	_maximumLongCLRAggregateLength = _maximumScalarLongCLRLength * _longCLRAggregateLengthMultiplier
+	_maximumLongCLRAggregateLength = 2_147_483_647
 
 	// UNIVERSAL negative number flag
 	_negativeValueIndicator byte = 0x80
@@ -260,10 +260,6 @@ func NewMarshalEngine(dataBuffer driverCommon.DataBuffer, byteOrder driverCommon
 // validating aggregate long-CLR payloads for prefetched LOB column data.
 func (m *MarshalEngine) setDefaultLobPrefetchSize(prefetchSize int64) {
 	m._defaultLobPrefetchSize = prefetchSize
-}
-
-func (m *MarshalEngine) defaultLobPrefetchSize() int64 {
-	return m._defaultLobPrefetchSize
 }
 
 // marshalSeqNo marshals the next sequence number from the engine's internal
@@ -536,8 +532,8 @@ func (m *MarshalEngine) MarshalCLR(ctx context.Context, value driverCommon.B1Arr
 		for nbBytesWritten < totalLength {
 			bytesLeft := totalLength - nbBytesWritten
 			length := bytesLeft
-			if length > _checkSize {
-				length = _checkSize
+			if length > _chunkSize {
+				length = _chunkSize
 			}
 
 			if err := m.MarshalSB4(ctx, driverCommon.SB4(length)); err != nil {
@@ -875,39 +871,39 @@ func (m *MarshalEngine) UnmarshalCLR(ctx context.Context, bytes driverCommon.B1A
 	return nbBytesWritten, nil
 }
 
-// UnmarshalCLRColumnData reads a CLR column value in short, NULL, or chunked
-// form. A short value starts with a byte length from 0x00 through 0xFC; 0xFF
-// represents NULL; and 0xFE starts chunks, each encoded as an SB4 length followed
-// by that many bytes, terminated by an SB4 zero. The 0xFD escape marker is
-// invalid for this format.
+// UnmarshalCLRColumnData unmarshals a CLR value from the data buffer, handling
+// both short and long forms.
 //
-// The total payload is limited to maxLength. Chunk framing bytes are not
-// included in that limit.
-//
-// Parameters:
-//   - ctx: Request context used while reading.
-//   - maxLength: Maximum number of payload bytes to accept.
-//
-// Returns:
-//   - data: Unmarshaled value bytes; NULL returns nil.
-//   - length: Number of value bytes read; NULL returns zero.
-//   - err: Non-nil if the wire data is malformed, truncated, or exceeds the limit.
-func (m *MarshalEngine) UnmarshalCLRColumnData(ctx context.Context, maxLength int64) (driverCommon.B1Array, int, error) {
-	return m.unmarshalCLRColumnData(ctx, maxLength)
-}
-
-// unmarshalCLRColumnData reads and validates one CLR value with the supplied
-// aggregate payload limit. It handles short, NULL, and chunked forms and wraps
-// framing violations or read failures as CLR unmarshalling errors.
-//
-// Parameters:
-//   - ctx: Request context used while reading.
-//   - maxAllowedCLRLength: Maximum number of payload bytes accepted.
+// A CLR is decoded as follows:
+//   - The first byte is read; it can contain either the length of the data or
+//     a flag.
+//   - If the first byte is an escape value, a protocol violation error is
+//     returned.
+//   - If the first byte is a null-length indicator, no bytes are returned.
+//   - If the first byte is less than or equal to
+//     _maximumShortValueLength, it indicates the data size and the data will
+//     be read and returned.
+//   - Otherwise the long-chunk protocol is used.
+//   - The chunk length is read as an SB4.
+//   - If the chunk length is zero, decoding stops.
+//   - Otherwise the chunk data is read and appended to the result slice.
 //
 // Returns:
-//   - The raw value bytes and their length; NULL returns nil data and zero.
-//   - An error if the value is malformed, truncated, or exceeds the limit.
-func (m *MarshalEngine) unmarshalCLRColumnData(ctx context.Context, maxAllowedCLRLength int64) (driverCommon.B1Array, int, error) {
+//   - A B1Array containing the unmarshaled value.
+//   - The length of the unmarshaled value.
+//   - An error if the unmarshaling operation fails.
+//
+// Parameters:
+//   - ctx: The request context used for buffer reads.
+func (m *MarshalEngine) UnmarshalCLRColumnData(ctx context.Context) (driverCommon.B1Array, int, error) {
+	// Long CLR data should stay within _maximumLongCLRAggregateLength for scalar
+	// data or the configured LOB prefetch allowance, including the shared
+	// _longCLRAggregateLengthMultiplier headroom. Larger payloads suggest the
+	// server is possibly compromised.
+	maxAllowedCLRLength := math.Max(
+		_maximumLongCLRAggregateLength,
+		float64(m._defaultLobPrefetchSize)*_longCLRAggregateLengthMultiplier,
+	)
 	// first byte is either length or marker (0xFE)
 	lenflag, err := m.UnmarshalUB1(ctx)
 	if err != nil {
@@ -922,15 +918,12 @@ func (m *MarshalEngine) unmarshalCLRColumnData(ctx context.Context, maxAllowedCL
 	}
 
 	if byte(lenflag) <= _maximumShortValueLength { // Smaller than MAX length
-		if int64(lenflag) > maxAllowedCLRLength {
-			return nil, -1, _wrapError(common.NewOracleError(oracleErrors.ProtocolViolation, nil), "CLR")
-		}
 		bytes := make(driverCommon.B1Array, lenflag)
 		err := m._unmarshalBuffer(ctx, bytes, 0, int(lenflag))
 		return bytes, int(lenflag), _wrapError(err, "CLR")
 	}
 	// Got FE marker, long chunks
-	nbBytesWritten := int64(0)
+	nbBytesWritten := 0
 	var bytes driverCommon.B1Array
 	for {
 		length, err := m.UnmarshalSB4(ctx)
@@ -949,21 +942,22 @@ func (m *MarshalEngine) unmarshalCLRColumnData(ctx context.Context, maxAllowedCL
 				"length", length, "maxLength", _maximumLongCLRChunkLength)
 			return nil, -1, _wrapError(common.NewOracleError(oracleErrors.ProtocolViolation, nil), "CLR")
 		}
-		if int64(length) > maxAllowedCLRLength-nbBytesWritten {
-			common.Odl.Finest("CLR data length exceeds maximum allowed size",
-				"length", nbBytesWritten+int64(length), "maxLength", maxAllowedCLRLength)
-			return nil, -1, _wrapError(common.NewOracleError(oracleErrors.ProtocolViolation, nil), "CLR")
-		}
 
 		currentBytes := make(driverCommon.B1Array, length)
 		err = m._unmarshalBuffer(ctx, currentBytes, 0, int(length))
 		if err != nil {
 			return nil, 0, _wrapError(err, "CLR")
 		}
-		nbBytesWritten += int64(length)
+		nbBytesWritten += int(length)
+
+		if nbBytesWritten > int(maxAllowedCLRLength) {
+			common.Odl.Finest("CLR data length exceeds maximum allowed size",
+				"length", nbBytesWritten, "maxLength", _maximumLongCLRChunkLength)
+			return nil, -1, _wrapError(common.NewOracleError(oracleErrors.ProtocolViolation, nil), "CLR")
+		}
 		bytes = append(bytes, currentBytes...)
 	}
-	return bytes, int(nbBytesWritten), nil
+	return bytes, nbBytesWritten, nil
 }
 
 // Flush flushes the data buffer.

@@ -221,6 +221,8 @@ func newTTIOacLong(maxLength driverCommon.UB4) driverCommon.Marshallable {
 	if maxLength == 0 {
 		// Match the VARCHAR OAC convention for an empty text bind.
 		maxLength = converters.EmptyStringOacLength
+	} else {
+		maxLength = converters.MaxLongValueLength
 	}
 	return newTTIoac(DtyLng, maxLength)
 }
@@ -231,6 +233,8 @@ func newTTIOacLongRaw(maxLength driverCommon.UB4) driverCommon.Marshallable {
 	if maxLength == 0 {
 		// Use a one-byte OAC width when the LONG RAW payload is empty.
 		maxLength = 1
+	} else {
+		maxLength = converters.MaxLongValueLength
 	}
 	oac := newTTIoac(DtyLbi, maxLength)
 	// LONG RAW is binary data; zero charset fields prevent character conversion.
