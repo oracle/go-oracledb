@@ -77,6 +77,10 @@ type sessionAtts struct {
 	firstSendCompressedPacket          bool
 	version                            int
 	options                            int
+	enableOOB                          bool
+	localSupportsOOB                   bool
+	serverSupportsOOB                  bool
+	serverSupportsOOBCheck             bool
 }
 
 // GenUUID generates a UUID for connection ID
@@ -129,6 +133,7 @@ func (sa *sessionAtts) setFrom(source interface{}) {
 	var walletLocation string
 	var walletPassword string
 	var useSNI bool
+	var enableOOB bool
 
 	switch src := source.(type) {
 	case *naming.Description:
@@ -150,6 +155,7 @@ func (sa *sessionAtts) setFrom(source interface{}) {
 		enable = src.Enable
 		walletLocation = src.Security.WalletLocation
 		useSNI = src.IsUseSNIEnabled()
+		enableOOB = src.EnableOOB
 
 	default:
 		return
@@ -168,6 +174,7 @@ func (sa *sessionAtts) setFrom(source interface{}) {
 	if sdu > 0 {
 		sa.sdu = int(sdu)
 	}
+	sa.enableOOB = enableOOB
 	if networkCompression {
 		sa.networkCompression = true
 		sa.networkCompressionLevels = networkCompressionLevels

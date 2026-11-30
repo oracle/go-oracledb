@@ -175,6 +175,12 @@ func remoteTCPAddrFromConn(remoteAddr net.Addr) *net.TCPAddr {
 
 // transportConnect establishes the transport-level connection
 func (ns *networkSession) transportConnect(ctx context.Context, address transport.Address) error {
+	// Each redirect may establish a different endpoint with different OOB
+	// capabilities, so discard the previous transport's negotiated state.
+	ns.sAtts.localSupportsOOB = false
+	ns.sAtts.serverSupportsOOB = false
+	ns.sAtts.serverSupportsOOBCheck = false
+
 	if address.Protocol == driverCommon.ProtocolTCP && (address.HTTPSProxy != "" || ns.sAtts.nt.HttpsProxy != "") {
 		return common.NewOracleError(oracleErrors.HTTPSProxyRequiresTCPS, nil)
 	}
@@ -201,6 +207,11 @@ func (ns *networkSession) transportConnect(ctx context.Context, address transpor
 			naming.MarkDownHost(key)
 		}
 		return err
+	}
+	if ns.sAtts.enableOOB {
+		if oobAdapter, ok := ns.ntAdapter.(transport.OOBAdapter); ok {
+			ns.sAtts.localSupportsOOB = oobAdapter.SupportsOOB()
+		}
 	}
 	//initializes sndDatapkt with SDU size
 	ns.sndBuf = make([]byte, ns.sAtts.sdu)
@@ -270,7 +281,9 @@ func (ns *networkSession) handleAccept(ctx context.Context, p *acceptPacket) err
 		acceptFlag2 := binary.BigEndian.Uint32(p.buf[NSPACFL2:])
 		ns.endOfRequestSupport = (acceptFlag2&TNS_ACCEPT_FLAG_HAS_END_OF_REQUEST != 0)
 		ns.supportsFastAuth = (acceptFlag2&TNS_ACCEPT_FLAG_FAST_AUTH != 0)
+		ns.sAtts.serverSupportsOOBCheck = (acceptFlag2 & NSPACOOB) != 0
 	}
+	ns.sAtts.serverSupportsOOB = (ns.sAtts.options & NSGRECVATTN) != 0
 
 	tlsadapter, ok := ns.ntAdapter.(interface {
 		VerifyPostAcceptDNMatch() error

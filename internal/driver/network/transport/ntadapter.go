@@ -40,15 +40,28 @@ package transport
 
 import (
 	"context"
+	"errors"
 
 	"github.com/oracle/go-oracledb/v26/internal/driver/network/naming"
 )
+
+// ErrOOBUnsupported indicates that OOB is unavailable for this transport or
+// platform. Callers should use in-band cancellation instead.
+var ErrOOBUnsupported = errors.New("TCP OOB is unsupported")
 
 type NTAdapter interface {
 	Connect(ctx context.Context, address Address) error
 	Send(ctx context.Context, buf []byte) error
 	Receive(ctx context.Context, buf []byte, bytes2Read int) (int, error)
 	Disconnect() error
+}
+
+// OOBAdapter is implemented by transports that can send TCP urgent data.
+// It is optional so transports and platforms without OOB support can continue
+// using the normal in-band cancellation path.
+type OOBAdapter interface {
+	SupportsOOB() bool
+	SendOOB(data []byte) error
 }
 
 type Address struct {

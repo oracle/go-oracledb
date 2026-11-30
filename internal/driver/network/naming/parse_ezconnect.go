@@ -104,6 +104,7 @@ var parameterDestinations = map[string]string{
 	"USE_SNI":                   "DESCRIPTION",
 	"COMPRESSION":               "DESCRIPTION",
 	"EXPIRE_TIME":               "DESCRIPTION",
+	"ENABLE_OOB":                "DESCRIPTION",
 
 	// ADDRESS-level parameters
 	"HTTPS_PROXY":      "ADDRESS",

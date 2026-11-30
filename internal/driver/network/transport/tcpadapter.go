@@ -74,6 +74,7 @@ type nttcp struct {
 	host       string
 	hostname   string
 	originHost string
+	proxied    bool
 	port       uint16
 	stream     net.Conn
 	atts       NTattributes
@@ -108,6 +109,33 @@ type ioOperationResult struct {
 type socketBufferSetter interface {
 	SetReadBuffer(bytes int) error
 	SetWriteBuffer(bytes int) error
+}
+
+// SupportsOOB reports whether this adapter currently wraps a plain TCP socket
+// and the current build has an OOB implementation. TCPS wraps the stream in TLS
+// and therefore deliberately returns false.
+func (nt *nttcp) SupportsOOB() bool {
+	if nt.secure || nt.proxied {
+		return false
+	}
+	_, ok := nt.stream.(*net.TCPConn)
+	return ok && platformSupportsOOB()
+}
+
+// SendOOB sends urgent data directly through the underlying TCP socket. It is
+// only intended for the single-byte Oracle break signal.
+func (nt *nttcp) SendOOB(data []byte) error {
+	if len(data) != 1 {
+		return fmt.Errorf("TCP OOB send requires exactly one byte")
+	}
+	if !nt.SupportsOOB() {
+		return ErrOOBUnsupported
+	}
+	tcpConn, ok := nt.stream.(*net.TCPConn)
+	if !ok {
+		return ErrOOBUnsupported
+	}
+	return sendTCPUrgent(tcpConn, data)
 }
 
 // configureSocketBuffers applies optional Oracle Net socket buffer sizes to a
@@ -257,6 +285,7 @@ func (nt *nttcp) nTConnect(ctx context.Context, address Address) error {
 		httpsProxy = nt.atts.HttpsProxy
 		httpsProxyPort = nt.atts.HttpsProxyPort
 	}
+	nt.proxied = httpsProxy != ""
 	var dialer net.Dialer
 
 	var dialCtxToBeUsed context.Context

@@ -156,8 +156,11 @@ const (
 	NSPACCFAT = 0x40 // 2nd MSB: compression auto
 	NSPACCFNT = 0x02 // Second last LSB: compression for non-TCP protocol
 
+	// Connect flag2
+	TNS_CONNECT_FLAG_CHECK_OOB = 0x00000001 // Request OOB support check at connection time
+
 	// Accept flag2
-	NSPACOOB                           = 0x00000001 // OOB support check at connection time
+	NSPACOOB                           = 0x00000001 // Server supports OOB check at connection time
 	NSGPCHKSCMD                        = 0x01000000 // Support for Poll and Check logic
 	TNS_ACCEPT_FLAG_HAS_END_OF_REQUEST = 0x02000000
 	TNS_ACCEPT_FLAG_FAST_AUTH          = 0x10000000 // Support Fast Auth
