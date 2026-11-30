@@ -22,10 +22,8 @@ import (
 )
 
 const (
-	defaultConfigFile = "../test-config.json"
-	defaultConfigName = "iam-tcps"
-	queryRowTable     = "CODEX_COMPAT_MANY_QUERY_ROW"
-	preparedTable     = "CODEX_COMPAT_PREPARED_STMT"
+	queryRowTable = "MANY_QUERY_ROW_COMPAT"
+	preparedTable = "PREPARED_STMT_COMPAT"
 )
 
 // TestManyQueryRow reproduces go-sql-test's repeated QueryRow workload:
@@ -128,7 +126,7 @@ func openDatabase(t *testing.T) (*sql.DB, *config.TestConfig) {
 
 	configFile := os.Getenv("GO_ORACLEDB_TEST_CONFIG")
 	if configFile == "" {
-		configFile = defaultConfigFile
+		t.Skip("set GO_ORACLEDB_TEST_CONFIG and GO_ORACLEDB_TEST_CONFIG_NAME to run Oracle compatibility tests")
 	}
 	if !filepath.IsAbs(configFile) {
 		configFile = filepath.Clean(configFile)
@@ -141,7 +139,7 @@ func openDatabase(t *testing.T) (*sql.DB, *config.TestConfig) {
 
 	configName := os.Getenv("GO_ORACLEDB_TEST_CONFIG_NAME")
 	if configName == "" {
-		configName = defaultConfigName
+		t.Skip("set GO_ORACLEDB_TEST_CONFIG_NAME to select a test config profile")
 	}
 	environment, err := config.NewTestingEnvironment(configFile)
 	if err != nil {
