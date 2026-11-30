@@ -47,6 +47,22 @@ import (
 	"golang.org/x/text/language"
 )
 
+// TestNewCtxTimeoutCauseError verifies that a timeout error preserves the
+// source, timeout value, and emitter identifier supplied by its caller.
+func TestNewCtxTimeoutCauseError(t *testing.T) {
+	err := NewCtxTimeoutCauseError("ConnectTimeout", 1000, "session-123")
+
+	if err.GetSource() != "ConnectTimeout" {
+		t.Fatalf("source = %q, want ConnectTimeout", err.GetSource())
+	}
+	if err.GetValue() != 1000 {
+		t.Fatalf("value = %d, want 1000", err.GetValue())
+	}
+	if err.GetEmitterID() != "session-123" {
+		t.Fatalf("emitter = %q, want session-123", err.GetEmitterID())
+	}
+}
+
 // tests behavior in case of unknown error.
 func TestErrorUnknownCode(t *testing.T) {
 	t.Parallel()
