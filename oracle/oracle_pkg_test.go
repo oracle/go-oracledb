@@ -350,6 +350,9 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_OSON_NullDistinction", Categories: "functional", Exclusive: false, Fn: TestDriver_OSON_NullDistinction},
 	{Name: "TestDriver_OpenConnectorPreservesQuotedInParameters", Categories: "unitary", Exclusive: false, Fn: TestDriver_OpenConnectorPreservesQuotedInParameters},
 	{Name: "TestDriver_Select_BLOB_Type", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BLOB_Type},
+	{Name: "TestManyQueryRow", Categories: "compatible", Exclusive: false, Fn: TestManyQueryRow},
+	{Name: "TestPreparedStmt", Categories: "compatible", Exclusive: false, Fn: TestPreparedStmt},
+	{Name: "TestCleanupArtifacts", Categories: "compatible", Exclusive: false, Fn: TestCleanupArtifacts},
 }
 
 func TestCategoryExecutor(t *testing.T) {

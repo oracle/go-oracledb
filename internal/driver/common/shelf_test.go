@@ -212,9 +212,9 @@ func TestShelf_GetCapabilities(t *testing.T) {
 	}
 }
 
-// TestShelf_ConnectionProperties verifies that a shelf stores the supplied
-// connection properties and returns itself for method chaining.
-func TestShelf_ConnectionProperties(t *testing.T) {
+// TestShelf_DriverProperties verifies that a shelf stores both driver
+// properties and returns itself for method chaining.
+func TestShelf_DriverProperties(t *testing.T) {
 	shelf := NewShelf[int]()
 
 	props := &oracleconfig.OracleDriverProperties{StrictNullValueHandling: true, DefaultLobPrefetchSize: 1024}

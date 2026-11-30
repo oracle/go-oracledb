@@ -3,7 +3,7 @@
 **
 ** The Universal Permissive License (UPL), Version 1.0
  */
-package compattests
+package oracle
 
 import (
 	"context"
@@ -11,14 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	config "github.com/oracle/go-oracledb/v26/internal/tests"
-	_ "github.com/oracle/go-oracledb/v26/oracle"
 )
 
 const (
@@ -30,9 +26,9 @@ const (
 // 10,000 QueryRow calls on one table and connection pool.
 func TestManyQueryRow(t *testing.T) {
 	db, cfg := openDatabase(t)
-	resetTable(t, db, cfg, queryRowTable,
+	compatResetTable(t, db, cfg, queryRowTable,
 		"CREATE TABLE "+queryRowTable+" (id INTEGER PRIMARY KEY, name VARCHAR2(50))")
-	t.Cleanup(func() { dropTable(t, db, cfg, queryRowTable) })
+	t.Cleanup(func() { compatDropTable(t, db, cfg, queryRowTable) })
 
 	if _, err := db.Exec("INSERT INTO "+queryRowTable+" (id, name) VALUES (:1, :2)", 1, "bob"); err != nil {
 		t.Fatalf("insert fixture row: %s", safeError(err, cfg))
@@ -55,9 +51,9 @@ func TestManyQueryRow(t *testing.T) {
 // INSERT workload, including concurrent reuse of each database/sql Stmt.
 func TestPreparedStmt(t *testing.T) {
 	db, cfg := openDatabase(t)
-	resetTable(t, db, cfg, preparedTable,
+	compatResetTable(t, db, cfg, preparedTable,
 		"CREATE TABLE "+preparedTable+" (count NUMBER(10))")
-	t.Cleanup(func() { dropTable(t, db, cfg, preparedTable) })
+	t.Cleanup(func() { compatDropTable(t, db, cfg, preparedTable) })
 
 	if _, err := db.Exec("INSERT INTO "+preparedTable+" (count) VALUES (:1)", 1); err != nil {
 		t.Fatalf("insert fixture row: %s", safeError(err, cfg))
@@ -112,42 +108,20 @@ func TestPreparedStmt(t *testing.T) {
 	}
 }
 
-// TestCleanupArtifacts removes tables left behind if the Go test timeout
-// terminated a reproduction before its cleanup callback could run.
+// TestCleanupArtifacts removes tables left behind if the process stops before
+// the compatibility tests run their cleanup callbacks.
 func TestCleanupArtifacts(t *testing.T) {
 	db, cfg := openDatabase(t)
 	for _, table := range []string{queryRowTable, preparedTable} {
-		dropTable(t, db, cfg, table)
+		compatDropTable(t, db, cfg, table)
 	}
 }
 
-func openDatabase(t *testing.T) (*sql.DB, *config.TestConfig) {
+func openDatabase(t *testing.T) (*sql.DB, *TestConfig) {
 	t.Helper()
-
-	configFile := os.Getenv("GO_ORACLEDB_TEST_CONFIG")
-	if configFile == "" {
-		t.Skip("set GO_ORACLEDB_TEST_CONFIG and GO_ORACLEDB_TEST_CONFIG_NAME to run Oracle compatibility tests")
-	}
-	if !filepath.IsAbs(configFile) {
-		configFile = filepath.Clean(configFile)
-	}
-	if _, err := os.Stat(configFile); errors.Is(err, os.ErrNotExist) {
-		t.Skipf("Oracle compatibility config %q is absent; set GO_ORACLEDB_TEST_CONFIG to a JSON config file", configFile)
-	} else if err != nil {
-		t.Fatalf("stat Oracle compatibility config: %v", err)
-	}
-
-	configName := os.Getenv("GO_ORACLEDB_TEST_CONFIG_NAME")
-	if configName == "" {
-		t.Skip("set GO_ORACLEDB_TEST_CONFIG_NAME to select a test config profile")
-	}
-	environment, err := config.NewTestingEnvironment(configFile)
-	if err != nil {
-		t.Fatalf("load Oracle compatibility config: %v", err)
-	}
-	cfg, err := environment.GetConfig(configName)
-	if err != nil {
-		t.Fatalf("load config profile %q: %v", configName, err)
+	cfg := TestingConfig
+	if cfg == nil {
+		t.Skip("select a database profile with -driver.config.filename and -driver.config.name to run compatibility tests")
 	}
 
 	// config-iam.sh exports the Node driver variable. The Go driver expects its
@@ -173,20 +147,20 @@ func openDatabase(t *testing.T) (*sql.DB, *config.TestConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("connect to Oracle with profile %q: %s", configName, safeError(err, cfg))
+		t.Fatalf("connect to Oracle with profile %q: %s", cfg.ConfigName, safeError(err, cfg))
 	}
 	return db, cfg
 }
 
-func resetTable(t *testing.T, db *sql.DB, cfg *config.TestConfig, table, createSQL string) {
+func compatResetTable(t *testing.T, db *sql.DB, cfg *TestConfig, table, createSQL string) {
 	t.Helper()
-	dropTable(t, db, cfg, table)
+	compatDropTable(t, db, cfg, table)
 	if _, err := db.Exec(createSQL); err != nil {
 		t.Fatalf("create table %s: %s", table, safeError(err, cfg))
 	}
 }
 
-func dropTable(t *testing.T, db *sql.DB, cfg *config.TestConfig, table string) {
+func compatDropTable(t *testing.T, db *sql.DB, cfg *TestConfig, table string) {
 	t.Helper()
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM user_tables WHERE table_name = :1", table).Scan(&count); err != nil {
@@ -200,7 +174,7 @@ func dropTable(t *testing.T, db *sql.DB, cfg *config.TestConfig, table string) {
 	}
 }
 
-func safeError(err error, cfg *config.TestConfig) string {
+func safeError(err error, cfg *TestConfig) string {
 	message := err.Error()
 	for _, secret := range []string{
 		cfg.Credentials.Username,

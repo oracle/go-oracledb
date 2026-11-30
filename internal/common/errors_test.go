@@ -50,16 +50,16 @@ import (
 // TestNewCtxTimeoutCauseError verifies that a timeout error preserves the
 // source, timeout value, and emitter identifier supplied by its caller.
 func TestNewCtxTimeoutCauseError(t *testing.T) {
-	err := NewCtxTimeoutCauseError("connect", 250, "cid-1")
+	err := NewCtxTimeoutCauseError("ConnectTimeout", 1000, "session-123")
 
-	if err.GetSource() != "connect" {
-		t.Fatalf("source = %q, want connect", err.GetSource())
+	if err.GetSource() != "ConnectTimeout" {
+		t.Fatalf("source = %q, want ConnectTimeout", err.GetSource())
 	}
-	if err.GetValue() != 250 {
-		t.Fatalf("value = %d, want 250", err.GetValue())
+	if err.GetValue() != 1000 {
+		t.Fatalf("value = %d, want 1000", err.GetValue())
 	}
-	if err.GetEmitterID() != "cid-1" {
-		t.Fatalf("emitter = %q, want cid-1", err.GetEmitterID())
+	if err.GetEmitterID() != "session-123" {
+		t.Fatalf("emitter = %q, want session-123", err.GetEmitterID())
 	}
 }
 
