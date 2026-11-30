@@ -41,9 +41,11 @@ package converters
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
@@ -164,17 +166,54 @@ func TestIntervalYearToMonth_Decode_Errors(t *testing.T) {
 	}
 }
 
-var intervalD2SCases = []intervalCase{
-	{"10 5:30:2.0 ", common.B1Array{0x80, 0x00, 0x00, 0x0A, 0x41, 0x5A, 0x3E, 0x80, 0x00, 0x00, 0x00}, "10 05:30:02.0"},
-	{"2 12:15:30.0", common.B1Array{0x80, 0x00, 0x00, 0x02, 0x48, 0x4B, 0x5A, 0x80, 0x00, 0x00, 0x00}, "02 12:15:30.0"},
-	{"-1 6:45:0.0", common.B1Array{0x7F, 0xFF, 0xFF, 0xFF, 0x36, 0x0F, 0x3C, 0x80, 0x00, 0x00, 0x00}, "-1 06:45:00.0"},
-	{"5 0:0:0.0 ", common.B1Array{0x80, 0x00, 0x00, 0x05, 0x3C, 0x3C, 0x3C, 0x80, 0x00, 0x00, 0x00}, "05 00:00:00.0"},
-	{"0 10:15:45.0", common.B1Array{0x80, 0x00, 0x00, 0x00, 0x46, 0x4B, 0x69, 0x80, 0x00, 0x00, 0x00}, "00 10:15:45.0"},
-	{"123456789 12:55:17.123456", common.B1Array{0x87, 0x5B, 0xCD, 0x15, 0x48, 0x73, 0x4D, 0x87, 0x5B, 0xCA, 0x00}, "123456789 12:55:17.123456"},
+type intervalD2SCase struct {
+	name     string
+	bytes    common.B1Array
+	canon    string
+	duration time.Duration
 }
 
-// TestIntervalDayToSecond_Decode decodes valid D2S wire payloads into canonical
-// strings "[+|-]DD HH:MM:SS[.FFFFFFFFF]" and validates correctness.
+var intervalD2SCases = []intervalD2SCase{
+	{
+		name:     "10 5:30:2.0 ",
+		bytes:    common.B1Array{0x80, 0x00, 0x00, 0x0A, 0x41, 0x5A, 0x3E, 0x80, 0x00, 0x00, 0x00},
+		canon:    "10 05:30:02.0",
+		duration: 10*24*time.Hour + 5*time.Hour + 30*time.Minute + 2*time.Second,
+	},
+	{
+		name:     "2 12:15:30.0",
+		bytes:    common.B1Array{0x80, 0x00, 0x00, 0x02, 0x48, 0x4B, 0x5A, 0x80, 0x00, 0x00, 0x00},
+		canon:    "02 12:15:30.0",
+		duration: 2*24*time.Hour + 12*time.Hour + 15*time.Minute + 30*time.Second,
+	},
+	{
+		name:     "-1 6:45:0.0",
+		bytes:    common.B1Array{0x7F, 0xFF, 0xFF, 0xFF, 0x36, 0x0F, 0x3C, 0x80, 0x00, 0x00, 0x00},
+		canon:    "-1 06:45:00.0",
+		duration: -(24*time.Hour + 6*time.Hour + 45*time.Minute),
+	},
+	{
+		name:     "5 0:0:0.0 ",
+		bytes:    common.B1Array{0x80, 0x00, 0x00, 0x05, 0x3C, 0x3C, 0x3C, 0x80, 0x00, 0x00, 0x00},
+		canon:    "05 00:00:00.0",
+		duration: 5 * 24 * time.Hour,
+	},
+	{
+		name:     "0 10:15:45.0",
+		bytes:    common.B1Array{0x80, 0x00, 0x00, 0x00, 0x46, 0x4B, 0x69, 0x80, 0x00, 0x00, 0x00},
+		canon:    "00 10:15:45.0",
+		duration: 10*time.Hour + 15*time.Minute + 45*time.Second,
+	},
+	{
+		name:     "123 12:55:17.123456",
+		bytes:    common.B1Array{0x80, 0x00, 0x00, 0x7B, 0x48, 0x73, 0x4D, 0x87, 0x5B, 0xCA, 0x00},
+		canon:    "123 12:55:17.123456",
+		duration: 123*24*time.Hour + 12*time.Hour + 55*time.Minute + 17*time.Second + 123456*time.Microsecond,
+	},
+}
+
+// TestIntervalDayToSecond_Decode decodes D2S wire payloads into canonical
+// strings and time.Duration values, checking both outputs for each fixture.
 func TestIntervalDayToSecond_Decode(t *testing.T) {
 	t.Parallel()
 	for _, c := range intervalD2SCases {
@@ -185,6 +224,62 @@ func TestIntervalDayToSecond_Decode(t *testing.T) {
 			}
 			if got != c.canon {
 				t.Fatalf("mismatch: got %q, want %q", got, c.canon)
+			}
+
+			gotDuration, err := DecodeIntervalDayToSecondDuration(c.bytes)
+			if err != nil {
+				t.Fatalf("unexpected duration decode error: %v", err)
+			}
+			if gotDuration != c.duration {
+				t.Fatalf("duration mismatch: got %v, want %v", gotDuration, c.duration)
+			}
+		})
+	}
+}
+
+// TestIntervalDayToSecond_DecodeDuration decodes valid D2S wire values into
+// time.Duration values, preserving sign and fractional nanoseconds.
+func TestIntervalDayToSecond_DecodeDuration(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		interval string
+		want     time.Duration
+		wantErr  bool
+	}{
+		{name: "positive offset", interval: "00 05:30:00.0", want: 5*time.Hour + 30*time.Minute},
+		{name: "negative offset", interval: "-00 08:15:00.0", want: -(8*time.Hour + 15*time.Minute)},
+		{name: "fractional seconds", interval: "00 00:00:00.123456789", want: 123456789 * time.Nanosecond},
+		{name: "multiple days", interval: "02 03:04:05.000000006", want: 2*24*time.Hour + 3*time.Hour + 4*time.Minute + 5*time.Second + 6*time.Nanosecond},
+		{name: "negative days", interval: "-01 00:00:00.0", want: -24 * time.Hour},
+		{name: "zero", interval: "00 00:00:00.0", want: 0},
+		{name: "maximum duration", interval: "106751 23:47:16.854775807", want: time.Duration(math.MaxInt64)},
+		{name: "minimum duration", interval: "-106751 23:47:16.854775808", want: time.Duration(math.MinInt64)},
+		{name: "positive overflow", interval: "106751 23:47:16.854775808", wantErr: true},
+		{name: "negative overflow", interval: "-106751 23:47:16.854775809", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			wireValue, err := EncodeIntervalDayToSecond(tt.interval)
+			if err != nil {
+				t.Fatalf("EncodeIntervalDayToSecond(%q) returned an unexpected error: %v", tt.interval, err)
+			}
+
+			got, err := DecodeIntervalDayToSecondDuration(wireValue)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("DecodeIntervalDayToSecondDuration(%q) expected an error", tt.interval)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("DecodeIntervalDayToSecondDuration(%q) returned an unexpected error: %v", tt.interval, err)
+			}
+			if got != tt.want {
+				t.Errorf("DecodeIntervalDayToSecondDuration(%q) = %v, want %v", tt.interval, got, tt.want)
 			}
 		})
 	}
@@ -247,6 +342,10 @@ func TestIntervalDayToSecond_Decode_Errors(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("error mismatch: got %q, want contains %q", err.Error(), c.want)
+			}
+			_, durationErr := DecodeIntervalDayToSecondDuration(c.in)
+			if durationErr == nil || !strings.Contains(durationErr.Error(), c.want) {
+				t.Fatalf("duration decode error mismatch: got %v, want error containing %q", durationErr, c.want)
 			}
 		})
 	}
