@@ -109,6 +109,11 @@ func newConnection(
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
 	conn.shelf.registerCancelExecution(conn.cancelCurrentExecution)
+	if !conn.shelf.hasServerTimeZoneDuration() {
+		if err := conn._registerServerTimezoneDuration(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return conn, nil
 }
 
@@ -412,20 +417,6 @@ func checkNamedValue(nv *driver.NamedValue) error {
 func isRefCursorDestination(v any) bool {
 	_, ok := v.(*datatype.Cursor)
 	return ok
-}
-
-func addFetchServerTimezoneDuration(callbacks *requestCallbacks, conn *connection) {
-	// if the capability was not negotiated or the client failed to retrieve or
-	// parse the timezone, the server timezone wont be set, fetch the server
-	// timezone using a SQL statement
-	if !conn.shelf.hasServerTimeZoneDuration() {
-		callbacks.appendNewConnectionCallback(&requestBoundaryCallback{
-			description: "Fetch server timezone",
-			function: func(ctx context.Context) error {
-				return conn._registerServerTimezoneDuration(ctx)
-			},
-		})
-	}
 }
 
 func (c *connection) _registerServerTimezoneDuration(ctx context.Context) error {
