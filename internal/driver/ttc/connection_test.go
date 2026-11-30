@@ -111,7 +111,7 @@ func TestConnection_ParseTimeZoneRejectsMalformedValues(t *testing.T) {
 				if duration != tt.wantDuration {
 					t.Fatalf("parseTimeZone(%q) = %v, want %v", tt.input, duration, tt.wantDuration)
 				}
-				fmt.Printf("PASS: accepted valid input %q -> %v\n", tt.input, duration)
+				t.Logf("PASS: accepted valid input %q -> %v\n", tt.input, duration)
 				return
 			}
 
@@ -121,7 +121,7 @@ func TestConnection_ParseTimeZoneRejectsMalformedValues(t *testing.T) {
 			if sqlErr, ok := err.(oracleErrors.SQLError); !ok || sqlErr.ErrorCode() != string(oracleErrors.ServerTimeZoneError) {
 				t.Fatalf("parseTimeZone(%q) should return %s, got %T: %v", tt.input, oracleErrors.ServerTimeZoneError, err, err)
 			}
-			fmt.Printf("PASS: rejected malformed input %q with error: %v\n", tt.input, err)
+			t.Logf("PASS: rejected malformed input %q with error: %v\n", tt.input, err)
 		})
 	}
 }
