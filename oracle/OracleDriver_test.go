@@ -75,9 +75,6 @@ func TestDriver_Functional_SelectDual(t *testing.T) {
 	}
 	defer db.Close()
 
-	dbInfo, _ := getRemoteDBDetails(db)
-	t.Logf("db info: %+v", dbInfo)
-
 	rows, err := db.QueryContext(context.Background(), "SELECT 1 FROM DUAL")
 	if err != nil {
 		t.Fatalf("select from DUAL failed: %v", err)
