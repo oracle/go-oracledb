@@ -309,11 +309,12 @@ Errors:
   - Propagates errors returned by the delegated column unmarshalling helper.
 */
 func (rxd *tTIrxd) _unmarshalColumn(ctx context.Context, dtyType DtyType, mar driverCommon.Marshaller, col int) error {
-	// TODO
-	// Security metadata precedes each fresh protected result value, including NULL.
-	// PL/SQL OUT binds do not include this byte.
+	// security metadata precedes each fresh protected result value, including NULL.
+	// for PL/SQL, we don't have this metadata
+	var metadata driverCommon.UB1
 	if rxd.numberOfReturningPositions == 0 && rxd.columnContexts[col].ColumnFlags&columnSecurityEnabled != 0 {
-		if _, err := mar.UnmarshalUB1(ctx); err != nil {
+		var err error
+		if metadata, err = mar.UnmarshalUB1(ctx); err != nil {
 			common.Odl.Warn("Failed to read column security metadata", "index", col, "error", err)
 			return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[rxd.GetMsgCode()])
 		}
@@ -334,6 +335,7 @@ func (rxd *tTIrxd) _unmarshalColumn(ctx context.Context, dtyType DtyType, mar dr
 	if cursor, ok := payload.data.(*ttcRowsRefCursor); ok && cursor != nil {
 		rxd.refCursorRows = append(rxd.refCursorRows, cursor)
 	}
+	payload.metadata = byte(metadata)
 	rxd.row[col] = payload
 	return nil
 }
