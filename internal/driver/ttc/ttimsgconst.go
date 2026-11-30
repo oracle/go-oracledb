@@ -74,8 +74,8 @@ const (
 	TTIRENEG
 	TTIDONE
 	TTICOOKIE
-	// unused
-	_
+	// TTIIMPLOER terminates the prefetched payload nested in TTIIMPLRES.
+	TTIIMPLOER
 	_
 	TTITKN
 	TTIINIT
@@ -113,6 +113,7 @@ var TTCMsgTypeName = map[common.MessageType]string{
 	TTIRENEG:    "TTIRENEG",
 	TTIDONE:     "TTIDONE",
 	TTICOOKIE:   "TTICOOKIE",
+	TTIIMPLOER:  "TTIIMPLOER",
 	TTITKN:      "TTITKN",
 	TTIINIT:     "TTIINIT",
 }
@@ -143,6 +144,7 @@ var TTCMsgTypeDescription = map[common.MessageType]string{
 	TTIIMPLRES:  "Send implicit resultsets",
 	TTIRENEG:    "Protocol re-negotiation message",
 	TTICOOKIE:   "Protocol cookie-based fast negotiation message",
+	TTIIMPLOER:  "End implicit result set prefetch",
 	TTITKN:      "Token message code",
 	TTIINIT:     "Protocol fast negotiation message",
 }
@@ -208,10 +210,6 @@ const (
 	/* back to what it was for the logon call */
 	owewnivc = 0x04 // null values not used in an
 	oerwcper = 0x20 // Pkg/proc created with - /* Where; set by parse */
-	// TtiEocEct : elapsed call time follows
-	TtiEocEct = 0x08
-	// TtiEocfDropWhenReturned indicates this connection is affected by a planned-down
-	TtiEocfDropWhenReturned common.UB4 = 0x00000800
 
 	// Piggyback/session property key for elastic pool LDR flag
 	al8kwPdbElasticPoolLdrStr = "AL8KW_PDB_ELASTIC_POOL_LDR"

@@ -41,19 +41,42 @@ package ttc
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
+// endOfCallStatusTransactionState represents the transaction state reported
+// by the server in a TTC End-of-Call status.
+type endOfCallStatusTransactionState uint8
+
+const (
+	// unknown means the response did not report a transaction state.
+	unknown endOfCallStatusTransactionState = iota
+	// inactive means the server reported no active transaction.
+	inactive
+	// active means the server reported an active transaction.
+	active
+)
+
+type endOfCallStatusFlag driverCommon.UB4
+
+const (
+	ttiEocFRo               endOfCallStatusFlag = 0x00000001 // ttiEocFRo: transaction is read only as of last call
+	ttiEocCur               endOfCallStatusFlag = 0x00000002 // ttiEocCur: currently in a txn
+	ttiEocDon               endOfCallStatusFlag = 0x00000004 // ttiEocDon: commit/rollback done
+	ttiEocEct               endOfCallStatusFlag = 0x00000008 // TtiEocEct: elapsed call time follows
+	ttiEocTTi               endOfCallStatusFlag = 0x00000400 // ttiEocTTi:  Transaction intention
+	ttiEocfDropWhenReturned endOfCallStatusFlag = 0x00000800 // TtiEocfDropWhenReturned indicates this connection is affected by a planned-down
+)
+
 // tTIOerIface defines an interface for Oracle error data protocol unmarshalling and processing.
 type tTIOerIface interface {
-	// getError gets the wrapped error sent back from the server.
-	// in some context. Oer can be received but that do not indicate an error situation.
-	// when that is the case, this method return nil.
-	// 'getError() == nil' is equivalent as 'GetErrorCode() == 0'
+	// getError returns the wrapped error sent by the server.
+	// An OER may be received in some contexts without indicating an error.
+	// In that case, this method returns nil.
+	// A nil result from getError() is equivalent to GetErrorCode() == 0.
 	getError() error
 }
 
@@ -64,11 +87,11 @@ type tTIoer struct {
 	arrayElemWError            driverCommon.UB2
 	arrayElemErrno             driverCommon.UB2
 	currCursorID               driverCommon.UB2
-	errorPosition              driverCommon.UB2
+	errorPosition              driverCommon.SB2
 	sqlType                    driverCommon.UB1
-	oerFatal                   driverCommon.UB2
-	flags                      driverCommon.UB2
-	userCursorOpt              driverCommon.UB2
+	oerFatal                   driverCommon.SB1
+	flags                      driverCommon.SB1
+	userCursorOpt              driverCommon.SB1
 	upiParam                   driverCommon.UB1
 	warningFlag                driverCommon.UB1
 	osError                    driverCommon.UB4
@@ -95,7 +118,7 @@ type tTIoer struct {
 	errorLength [1]int
 	errorMsg    []byte
 
-	// Store oerepa for DPL. This represents start and end stream offset of data in error.
+	// For Direct Path Load (DPL), oerepa stores the start and end offsets of error data in the stream.
 	oerepa []byte
 
 	// EOCS is activated through a compile time capability and is sent by the server at the beginning of either TTIOER or TTISTA.
@@ -104,6 +127,10 @@ type tTIoer struct {
 	eocStatus *endOfCallStatus
 }
 
+// String returns a human-readable representation of the TTIOER message.
+//
+// Returns:
+//   - string: Formatted TTIOER state.
 func (e tTIoer) String() string {
 	return fmt.Sprintf("TTIoer {endToEndECIDSequenceNumber: [%v], callNumber: [%v], retCode: [%v], oerrcd2: [%v], errorMsg: [%v]}",
 		e.endToEndECIDSequenceNumber,
@@ -119,13 +146,35 @@ type endOfCallStatus struct {
 	elapsedTime driverCommon.UB8
 	// connectionShouldBeDropped indicates this connection is affected by a
 	// planned-down
-	connectionShouldBeDropped bool
+	endOfCallStatusFlags driverCommon.UB4
 }
 
+// String returns a human-readable representation of end-of-call status.
+//
+// Returns:
+//   - string: Formatted end-of-call status.
 func (e *endOfCallStatus) String() string {
 	return fmt.Sprintf("endOfCallStatus {elapsedTime: [%v], connectionShouldBeDropped: [%v]}",
 		e.elapsedTime,
-		e.connectionShouldBeDropped)
+		e.connectionShouldBeDropped())
+}
+
+// connectionShouldBeDropped reports whether the end-of-call status requests
+// that the connection be removed from the pool.
+//
+// Returns:
+//   - bool: True when the planned-down flag is set.
+func (e *endOfCallStatus) connectionShouldBeDropped() bool {
+	return endOfCallStatusFlag(e.endOfCallStatusFlags)&ttiEocfDropWhenReturned != 0
+}
+
+// inTransaction reports whether the end-of-call status indicates an active
+// transaction on the server.
+//
+// Returns:
+//   - bool: True if the server reports an active transaction.
+func (e *endOfCallStatus) inTransaction() bool {
+	return endOfCallStatusFlag(e.endOfCallStatusFlags)&ttiEocCur != 0
 }
 
 // newTTIoer creates a new instance of tTIoer.
@@ -159,12 +208,12 @@ func (o *tTIoer) init() {
 	o.oercn2 = 0
 }
 
-// UnMarshalFrom unmarshals the error data
-func (o *tTIoer) UnMarshalFrom(ctx context.Context, mar driverCommon.Marshaller) error {
-	common.Odl.Debug("TTIoer.UnMarshalFrom: start")
+// UnmarshalFrom unmarshals the error data
+func (o *tTIoer) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshaller) error {
+	common.Odl.Finest("TTIoer.UnmarshalFrom: start")
 	err := o._unmarshalAttributes(ctx, mar)
 	if err != nil {
-		common.Odl.Error("TTIoer.UnMarshalFrom: unmarshalAttributes failed",
+		common.Odl.Error("TTIoer.UnmarshalFrom: unmarshalAttributes failed",
 			"error", err,
 			"retCode", o.retCode,
 			"oerrcd2", o.oerrcd2,
@@ -182,10 +231,10 @@ func (o *tTIoer) UnMarshalFrom(ctx context.Context, mar driverCommon.Marshaller)
 
 	// If the retCode (Error #) is not zero or oerrcd2 != 0, extract the error-string
 	if o.retCode != 0 || o.oerrcd2 != 0 {
-		common.Odl.Debug("TTIoer.UnMarshalFrom: error code != 0, unmarshalling error message")
+		common.Odl.Finest("TTIoer.UnmarshalFrom: error code != 0, unmarshalling error message")
 		err = o._unmarshalErrorMessage(ctx, mar)
 		if err != nil {
-			common.Odl.Error("TTIoer.UnMarshalFrom: unmarshalErrorMessage failed",
+			common.Odl.Error("TTIoer.UnmarshalFrom: unmarshalErrorMessage failed",
 				"error", err,
 				"retCode", o.retCode,
 				"oerrcd2", o.oerrcd2,
@@ -197,7 +246,7 @@ func (o *tTIoer) UnMarshalFrom(ctx context.Context, mar driverCommon.Marshaller)
 		}
 	}
 
-	common.Odl.Debug("TTIoer.UnMarshalFrom: end")
+	common.Odl.Finest("TTIoer.UnmarshalFrom: end")
 
 	return nil
 }
@@ -217,7 +266,7 @@ func (o *tTIoer) _unmarshalErrorMessage(ctx context.Context, mar driverCommon.Ma
 	}
 	o.errorMsg = b[:n]
 	o.errorLength[0] = n
-	common.Odl.Debug("TTIoer.unmarshalErrorMessage: extracted error message", "errorMessage", o.errorMsg)
+	common.Odl.Finest("TTIoer.unmarshalErrorMessage: extracted error message", "errorMessage", o.errorMsg)
 	return nil
 }
 
@@ -225,7 +274,7 @@ func (o *tTIoer) _unmarshalErrorMessage(ctx context.Context, mar driverCommon.Ma
 // To note: As batch processing is not supported in v1, the batch error related fields are not processed.
 func (o *tTIoer) _unmarshalAttributes(ctx context.Context, mar driverCommon.Marshaller) error {
 	var err error
-	common.Odl.Debug("TTIoer.UnmarshalAttributes: start ", "supportsEndOfCallStatus", o._supportsEndOfCallStatus)
+	common.Odl.Finest("TTIoer.UnmarshalAttributes: start ", "supportsEndOfCallStatus", o._supportsEndOfCallStatus)
 	if o._supportsEndOfCallStatus {
 		o.eocStatus, err = unmarshalEndOfCallStatus(ctx, mar)
 		if err != nil {
@@ -240,7 +289,13 @@ func (o *tTIoer) _unmarshalAttributes(ctx context.Context, mar driverCommon.Mars
 		)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
 	}
+	return o._unmarshalAttributeBody(ctx, mar)
+}
 
+// _unmarshalAttributeBody decodes the OER fields shared by ordinary and
+// implicit-result OER messages. Its input starts at the current-row count.
+func (o *tTIoer) _unmarshalAttributeBody(ctx context.Context, mar driverCommon.Marshaller) error {
+	var err error
 	if o.curRowNumber, err = mar.UnmarshalUB4(ctx); err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: curRowNumber unmarshal failed",
 			"error", err,
@@ -273,7 +328,7 @@ func (o *tTIoer) _unmarshalAttributes(ctx context.Context, mar driverCommon.Mars
 		)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
 	}
-	if o.errorPosition, err = mar.UnmarshalUB2(ctx); err != nil {
+	if o.errorPosition, err = mar.UnmarshalSB2(ctx); err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: errorPosition unmarshal failed",
 			"error", err,
 		)
@@ -285,20 +340,20 @@ func (o *tTIoer) _unmarshalAttributes(ctx context.Context, mar driverCommon.Mars
 		)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
 	}
-	if o.oerFatal, err = mar.UnmarshalUB2(ctx); err != nil {
+	if o.oerFatal, err = mar.UnmarshalSB1(ctx); err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: oerFatal unmarshal failed",
 			"error", err,
 		)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
 	}
-	if o.flags, err = mar.UnmarshalUB2(ctx); err != nil {
+	if o.flags, err = mar.UnmarshalSB1(ctx); err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: flags unmarshal failed",
 			"error", err,
 		)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
 	}
 
-	if o.userCursorOpt, err = mar.UnmarshalUB2(ctx); err != nil {
+	if o.userCursorOpt, err = mar.UnmarshalSB1(ctx); err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: userCursorOpt unmarshal failed",
 			"error", err,
 		)
@@ -381,7 +436,7 @@ func (o *tTIoer) _unmarshalAttributes(ctx context.Context, mar driverCommon.Mars
 	}
 
 	var oerdd dynamicAllocatedArray
-	if err = oerdd.UnMarshalFrom(ctx, mar); err != nil {
+	if err = oerdd.UnmarshalFrom(ctx, mar); err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: oerdd unmarshal failed",
 			"error", err,
 		)
@@ -393,7 +448,7 @@ func (o *tTIoer) _unmarshalAttributes(ctx context.Context, mar driverCommon.Mars
 	// error occurs.
 	// This is not supported in v1, so we just read and discard the values.
 	var oerrar dynamicAllocatedArray
-	if err = oerrar.UnMarshalFrom(ctx, mar); err != nil {
+	if err = oerrar.UnmarshalFrom(ctx, mar); err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: oerrar unmarshal failed",
 			"error", err,
 		)
@@ -401,7 +456,7 @@ func (o *tTIoer) _unmarshalAttributes(ctx context.Context, mar driverCommon.Mars
 	}
 
 	var oerepa dynamicAllocatedArray
-	if err = oerepa.UnMarshalFrom(ctx, mar); err != nil {
+	if err = oerepa.UnmarshalFrom(ctx, mar); err != nil {
 		common.Odl.Error("TTIoer.UnmarshalAttributes: oerepa unmarshal failed",
 			"error", err,
 		)
@@ -434,8 +489,8 @@ func (o *tTIoer) _unmarshalAttributes(ctx context.Context, mar driverCommon.Mars
 		)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
 	}
-	if common.Odl.Enabled(common.BackgroundContext, slog.LevelDebug) {
-		common.Odl.Debug("TTIoer.UnmarshalAttributes: end", "struct", fmt.Sprintf("%+v", o))
+	if common.Odl.Enabled(common.BackgroundContext, common.OlFinest) {
+		common.Odl.Finest("TTIoer.UnmarshalAttributes: end", "struct", fmt.Sprintf("%+v", o))
 	}
 	return nil
 }
@@ -443,7 +498,7 @@ func (o *tTIoer) _unmarshalAttributes(ctx context.Context, mar driverCommon.Mars
 // _unmarshalWarning reads warning bytes if present
 func (o *tTIoer) _unmarshalWarning(ctx context.Context, mar driverCommon.Marshaller) error {
 	var err error
-	common.Odl.Debug("TTIoer.UnmarshalWarning: start")
+	common.Odl.Finest("TTIoer.UnmarshalWarning: start")
 	if o.retCode, err = mar.UnmarshalUB2(ctx); err != nil {
 		common.Odl.Error("TTIoer.UnmarshalWarning: retCode unmarshal failed",
 			"error", err,
@@ -467,7 +522,7 @@ func (o *tTIoer) _unmarshalWarning(ctx context.Context, mar driverCommon.Marshal
 		if b, err := mar.UnmarshalB1Array(ctx, int(o.warnLength)); err == nil {
 			o.errorMsg = b
 			o.errorLength[0] = int(o.warnLength)
-			common.Odl.Debug("TTIoer.UnmarshalWarning: extracted warning message ", "errorMessage", o.errorMsg)
+			common.Odl.Finest("TTIoer.UnmarshalWarning: extracted warning message ", "errorMessage", o.errorMsg)
 		} else {
 			common.Odl.Error("TTIoer.UnmarshalWarning: error message unmarshal failed",
 				"error", err,
@@ -475,22 +530,31 @@ func (o *tTIoer) _unmarshalWarning(ctx context.Context, mar driverCommon.Marshal
 			return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[o.GetMsgCode()])
 		}
 	}
-	common.Odl.Debug("TTIoer.UnmarshalWarning: end")
+	common.Odl.Finest("TTIoer.UnmarshalWarning: end")
 	return nil
 }
 
+// unmarshalEndOfCallStatus decodes the end-of-call status flags and elapsed
+// time from a TTC response.
+//
+// Parameters:
+//   - ctx: Context used during deserialization.
+//   - mar: Marshaller supplying the encoded status.
+//
+// Returns:
+//   - *endOfCallStatus: Decoded end-of-call status.
+//   - error: Error if the status cannot be deserialized.
 func unmarshalEndOfCallStatus(ctx context.Context, mar driverCommon.Marshaller) (*endOfCallStatus, error) {
-	var ucaeocs driverCommon.UB4
 	var err error
-	retVal := &endOfCallStatus{connectionShouldBeDropped: false, elapsedTime: 0}
-	if ucaeocs, err = mar.UnmarshalUB4(ctx); err != nil {
+	retVal := &endOfCallStatus{elapsedTime: 0}
+	if retVal.endOfCallStatusFlags, err = mar.UnmarshalUB4(ctx); err != nil {
 		common.Odl.Error("unmarshalEndOfCallStatus: ucaeocs unmarshal failed",
 			"error", err,
 		)
 		return nil, common.NewOracleError(oracleErrors.FailUnmarshal, err, "EndOfCallStatus")
 	}
 
-	if (ucaeocs & TtiEocEct) != 0 {
+	if (endOfCallStatusFlag(retVal.endOfCallStatusFlags) & ttiEocEct) != 0 {
 		var elapsedTime driverCommon.UB8
 		if elapsedTime, err = mar.UnmarshalUB8(ctx); err != nil {
 			common.Odl.Error("unmarshalEndOfCallStatus: elapsedTime unmarshal failed",
@@ -499,27 +563,47 @@ func unmarshalEndOfCallStatus(ctx context.Context, mar driverCommon.Marshaller) 
 			return nil, common.NewOracleError(oracleErrors.FailUnmarshal, err, "EndOfCallStatus")
 		}
 		retVal.elapsedTime = elapsedTime
-		common.Odl.Debug("tTIoer.UnMarshalFrom: EOCS ", "Elapsed time", elapsedTime)
+		common.Odl.Finest("tTIoer.UnmarshalFrom: EOCS ", "Elapsed time", elapsedTime)
 	}
 
-	// server sends this bit to indicate that connection is affected by planned down
-	if (ucaeocs & TtiEocfDropWhenReturned) != 0 {
-		common.Odl.Debug("TTIoer.UnMarshalFrom: EOCS got in-band planned down bit, mark connection for close")
-		retVal.connectionShouldBeDropped = true
-		// TODO: set connection to be closed when returned to pool
-	}
 	return retVal, nil
 }
 
-// SetEocsCap sets End Of Call Status capability
+// setSupportsEndOfCallStatus enables or disables end-of-call status support.
+//
+// Parameters:
+//   - supportsEndOfCallStatus: Whether end-of-call status is supported.
+//
+// Returns:
+//   - None. The capability is updated in place.
 func (o *tTIoer) setSupportsEndOfCallStatus(supportsEndOfCallStatus bool) {
 	o._supportsEndOfCallStatus = supportsEndOfCallStatus
 }
 
-// isBeingDrainned returns true if the connection should be dropped
+// isBeingDrained returns true if the connection should be dropped
 // due to a planned-down, otherwise false
-func (o *tTIoer) isBeingDrainned() bool {
-	return o._supportsEndOfCallStatus && o.eocStatus != nil && o.eocStatus.connectionShouldBeDropped
+//
+// Returns:
+//   - bool: Whether the connection should be dropped.
+func (o *tTIoer) isBeingDrained() bool {
+	return o._supportsEndOfCallStatus && o.eocStatus != nil && o.eocStatus.connectionShouldBeDropped()
+}
+
+// transactionState returns the End-of-Call transaction status reported by the
+// server.
+//
+// Returns:
+//   - endOfCallStatusTransactionState: the status reported by the server, or
+//     unknown when no status was reported
+func (o *tTIoer) transactionState() endOfCallStatusTransactionState {
+	if o.eocStatus == nil {
+		return unknown
+	}
+	if o.eocStatus.inTransaction() {
+		return active
+	} else {
+		return inactive
+	}
 }
 
 // getError return nil if the tTIoer does not represent an error, otherwise and
@@ -528,7 +612,11 @@ func (o *tTIoer) getError() error {
 	if o.retCode == 0 && o.oerrcd2 == 0 {
 		return nil
 	}
-	return common.NewOERMessageError(fmt.Sprintf("ORA-%05d", o.retCode), string(o.errorMsg))
+	code := driverCommon.UB4(o.retCode)
+	if o.oerrcd2 != 0 {
+		code = o.oerrcd2
+	}
+	return common.NewOERMessageError(fmt.Sprintf("ORA-%05d", code), string(o.errorMsg))
 }
 
 // GetCurRowNumber returns the number of rows that were returned in the oer message.
@@ -575,18 +663,4 @@ func CRC64UpdateChecksumWithBytes(cs uint64, b []byte) uint64 {
 		cs = CRC64UpdateChecksum(cs, uint64(x))
 	}
 	return cs
-}
-
-// RegisterOerWithCapability register OER messages that support end of call status on
-// message registry. Replaces the existing messages
-func RegisterOerWithCapability() {
-	err := MessageRegistry.Register(TTIOER, 14, newTTIoer14WithEndOfCallStatusSupport)
-	if err != nil {
-		common.Odl.Debug("Failed to register message TTIOER version 2", "error", err)
-	}
-
-	err = MessageRegistry.Register(TTIOER, MinTTCProtocolVersion, newTTIoerWithEndOfCallStatusSupport)
-	if err != nil {
-		common.Odl.Debug("Failed to register message TTIOER version 1", "error", err)
-	}
 }

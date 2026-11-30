@@ -42,7 +42,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
 
@@ -54,6 +53,10 @@ type ttiSTA struct {
 	endToEndECIDSequenceNumber driverCommon.UB2
 }
 
+// String returns a human-readable representation of the TTISTA message.
+//
+// Returns:
+//   - string: Formatted TTISTA state.
 func (t ttiSTA) String() string {
 	return fmt.Sprintf("ttiSTA {_supportsEndOfCallStatus: [%v], eocStatus [%v], endToEndECIDSequenceNumber: [%v]}",
 		t._supportsEndOfCallStatus,
@@ -80,8 +83,8 @@ func (sta *ttiSTA) GetMsgCode() driverCommon.MessageType {
 	return TTISTA
 }
 
-// UnMarshalFrom unmarshals the STA message
-func (sta *ttiSTA) UnMarshalFrom(ctx context.Context, engine driverCommon.Marshaller) error {
+// UnmarshalFrom unmarshals the STA message
+func (sta *ttiSTA) UnmarshalFrom(ctx context.Context, engine driverCommon.Marshaller) error {
 	var err error
 	if sta._supportsEndOfCallStatus {
 		sta.eocStatus, err = unmarshalEndOfCallStatus(ctx, engine)
@@ -97,19 +100,28 @@ func (sta *ttiSTA) UnMarshalFrom(ctx context.Context, engine driverCommon.Marsha
 	return nil
 }
 
-// RegisterSTAWithCapability register STA messages that support end of call status on
-// message registry. Replaces the existing messages
-func RegisterSTAWithCapability() {
-	err := MessageRegistry.Register(TTISTA, 1, newTTISTAWithEndOfCallStatusSupport)
-	if err != nil {
-		common.Odl.Debug("Failed to register STA function", "error", err)
-
-	}
-
+// isBeingDrained returns true if the connection should be dropped
+// due to a planned-down, otherwise false
+//
+// Returns:
+//   - bool: Whether the connection should be dropped.
+func (sta *ttiSTA) isBeingDrained() bool {
+	return sta._supportsEndOfCallStatus && sta.eocStatus != nil && sta.eocStatus.connectionShouldBeDropped()
 }
 
-// isBeingDrainned returns true if the connection should be dropped
-// due to a planned-down, otherwise false
-func (sta *ttiSTA) isBeingDrainned() bool {
-	return sta._supportsEndOfCallStatus && sta.eocStatus != nil && sta.eocStatus.connectionShouldBeDropped
+// transactionState returns the End-of-Call transaction status reported by the
+// server.
+//
+// Returns:
+//   - endOfCallStatusTransactionState: the status reported by the server, or
+//     unknown when no status was reported
+func (sta *ttiSTA) transactionState() endOfCallStatusTransactionState {
+	if sta.eocStatus == nil {
+		return unknown
+	}
+	if sta.eocStatus.inTransaction() {
+		return active
+	} else {
+		return inactive
+	}
 }

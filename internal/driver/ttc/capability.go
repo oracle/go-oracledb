@@ -46,24 +46,6 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
-// assumedSrvRtCaps is Server's Run time capability for 23.4 which clients should assume.
-var assumedSrvRtCaps = []byte{
-	0x02, 0x01, 0x00, 0x01, 0x18, 0x00,
-	0x7f, 0x01, 0x00, 0x00, 0x00, 0x00,
-}
-
-// assumedSrvCtCaps is Server's Compile time capability for 23.4 which clients should assume
-var assumedSrvCtCaps = []byte{
-	0x06, 0x01, 0x01, 0x01, 0xef, 0x0f, 0x01,
-	ttcFldVsn231, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
-	0x01, 0x7f, 0xff, 0x03, 0x10, 0x03, 0x03,
-	0x01, 0x01, 0xff, 0x01, 0xff, 0xff, 0x01,
-	0x0c, 0x01, 0x01, 0xff, 0x01, 0x06, 0x0c,
-	0xf6, 0x01, 0x7f, 0x05, 0x0f, 0xff, 0x0d,
-	0x0b, 0x00, 0x27, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00,
-}
-
 type capabilityMetadata struct {
 	index     uint8
 	value     byte
@@ -87,6 +69,8 @@ const (
 	kpccapCtbPrefetchRows          = "KPCCAP_CTB_PREFETCH_ROWS"
 	kpccapCtbImplicitPool          = "KPCCAP_CTB_IMPLICIT_POOL"
 	kpccapCtbOauthmsgOnerr         = "KPCCAP_CTB_OAUTHMSG_ONERR"
+	// kpccapCtbImplresPrefetch enables TTIIMPLRES row prefetch in the execute response.
+	kpccapCtbImplresPrefetch       = "KPCCAP_CTB_IMPLRES_PREFETCH"
 	kpccapCtScrollableCursor       = "KPCCAP_CT_SCROLLABLE_CURSOR"
 	kpccapCtTtcFldVsn              = "KPCCAP_CT_TTC_FLD_VSN"
 	kpccapCt82pisal8               = "KPCCAP_CT_82PISAL8"
@@ -149,8 +133,9 @@ const (
 	koleLob2Cap2gbPrefetch         = "KOLE_LOB2_CAP_2GB_PREFETCH"
 	kpccapCtbShrdKeys              = "KPCCAP_CTB_SHRD_KEYS"
 	kpccapCtbTtc5Vector            = "KPCCAP_CTB_TTC5_VECTOR"
-	kpccapCtbTtc5FlexTxn           = "KPCCAP_CTB_TTC5_FLEX_TXN"
+	kpccapCtbTtc5PipelineBreak     = "KPCCAP_CTB_TTC5_PIPELINE_BREAK"
 	kpccapCtbTtc5CqnPull           = "KPCCAP_CTB_TTC5_CQN_PULL"
+	kpccapCtbTtc5SessionlessTxn    = "KPCCAP_CTB_TTC5_SESSIONLESS_TXN"
 	kpccapCtbTtc5PdbParams         = "KPCCAP_CTB_TTC5_PDB_PARAMS"
 	kpccapCtbTtcspareAltsess       = "KPCCAP_CTB_TTCSPARE_ALTSESS"
 	kpccapCtbFeatureBackportSpare2 = "KPCCAP_CTB_FEATURE_BACKPORT_SPARE2"
@@ -161,7 +146,7 @@ const (
 	kpccapCtRaft                   = "KPCCAP_CT_RAFT"
 	kpccapCtVectorFeatureBinary    = "KPCCAP_CT_VECTOR_FEATURE_BINARY"
 	kpccapCtVectorFeatureSparse    = "KPCCAP_CT_VECTOR_FEATURE_SPARSE"
-	kpccapCtResetState             = "KPCCAP_CT_RESET_STATE"
+	kpccapCtResetLogin             = "KPCCAP_CT_RESET_LOGIN"
 	// Runtime capabilities
 	kpccapRtCompat                 = "KPCCAP_RT_COMPAT"
 	kpccapRtTzEx                   = "KPCCAP_RT_TZ_EX"
@@ -210,9 +195,6 @@ type capability struct {
 	knownUsedRuntimeCapabilities     map[string]capabilityMetadata
 }
 
-var clientRuntimeCapabilites []byte
-var clientCompileTimeCapabilities []byte
-
 // newCapabilityMetadata Creates capabilities metadata
 func newCapabilityMetadata() *capability {
 	return &capability{
@@ -232,6 +214,7 @@ func newCapabilityMetadata() *capability {
 			kpccapCtbPrefetchRows:          {index: 5, value: 0x04, isFlag: true, isDefault: true},          // capability to support server directive row prefetch
 			kpccapCtbImplicitPool:          {index: 5, value: 0x08, isFlag: true, isDefault: true},          // capability to support DRCP implicit pooling
 			kpccapCtbOauthmsgOnerr:         {index: 5, value: 0x10, isFlag: true, isDefault: true},          // return message for OAUTH RPC even on error
+			kpccapCtbImplresPrefetch:       {index: 5, value: 0x20, isFlag: true, isDefault: true},          // receive implicit result set rows in the execution response
 			kpccapCtScrollableCursor:       {index: 6, value: 1, isFlag: false, isDefault: true},            // Not used default value
 			kpccapCtTtcFldVsn:              {index: 7, value: ttcFldVsnMax, isFlag: false, isDefault: true}, // Can the client and server understand the same anonymous fields: Latest supported version
 			kpccapCt82pisal8:               {index: 8, value: 1, isFlag: false, isDefault: true},            // Not used default value
@@ -290,15 +273,16 @@ func newCapabilityMetadata() *capability {
 			kpccapCtbTtc4BigTztc:           {index: 40, value: 0x10, isFlag: true, isDefault: true},          // understands 4 byte length DST tables
 			kpccapCtbTtc4ExplBound:         {index: 40, value: 0x40, isFlag: true, isDefault: true},          // Explicit request boundary support
 			kpccapCtSqlidLength:            {index: 41, value: sqlidLength, isFlag: false, isDefault: true},
-			koleLob2CapQuasi:               {index: 42, value: 0x01, isFlag: true, isDefault: true}, // flag used for V4 value based locator feature in 20c
-			koleLob2CapVbl32:               {index: 42, value: 0x02, isFlag: true, isDefault: true}, // For Value based locators, assume default prefetch of 32K
-			koleLob2Cap2gbPrefetch:         {index: 42, value: 0x04, isFlag: true, isDefault: true}, // LOB prefetch buffer can be up to 2G
-			kpccapCtbShrdKeys:              {index: 43, value: 0x00, isFlag: true, isDefault: true}, // Not used default value
-			kpccapCtbTtc5Vector:            {index: 44, value: 0x08, isFlag: true, isDefault: true}, // vector type supported
-			kpccapCtbTtc5FlexTxn:           {index: 44, value: 0x10, isFlag: true, isDefault: true}, // supports Flex transaction
-			kpccapCtbTtc5CqnPull:           {index: 44, value: 0x40, isFlag: true, isDefault: true}, // supports CQN pull model
-			kpccapCtbTtc5PdbParams:         {index: 44, value: 0x80, isFlag: true, isDefault: true}, // container params
-			kpccapCtbTtcspareAltsess:       {index: 45, value: 0x01, isFlag: true, isDefault: true}, // understands alter session pbk
+			koleLob2CapQuasi:               {index: 42, value: 0x01, isFlag: true, isDefault: true},  // flag used for V4 value based locator feature in 20c
+			koleLob2CapVbl32:               {index: 42, value: 0x02, isFlag: true, isDefault: true},  // For Value based locators, assume default prefetch of 32K
+			koleLob2Cap2gbPrefetch:         {index: 42, value: 0x04, isFlag: true, isDefault: true},  // LOB prefetch buffer can be up to 2G
+			kpccapCtbShrdKeys:              {index: 43, value: 0x00, isFlag: true, isDefault: true},  // Not used default value
+			kpccapCtbTtc5Vector:            {index: 44, value: 0x08, isFlag: true, isDefault: true},  // vector type supported
+			kpccapCtbTtc5PipelineBreak:     {index: 44, value: 0x10, isFlag: true, isDefault: false}, // supports pipeline break
+			kpccapCtbTtc5SessionlessTxn:    {index: 44, value: 0x20, isFlag: true, isDefault: true},  // supports sessionless transactions
+			kpccapCtbTtc5CqnPull:           {index: 44, value: 0x40, isFlag: true, isDefault: true},  // supports CQN pull model
+			kpccapCtbTtc5PdbParams:         {index: 44, value: 0x80, isFlag: true, isDefault: true},  // container params
+			kpccapCtbTtcspareAltsess:       {index: 45, value: 0x01, isFlag: true, isDefault: true},  // understands alter session pbk
 			kpccapCtbFeatureBackportSpare2: {index: 46, value: 0x00, isFlag: true, isDefault: true},
 			kpccapCtbFeatureBackportSpare3: {index: 47, value: 0x00, isFlag: true, isDefault: true},
 			kpccapCtbFeatureBackportSpare4: {index: 48, value: 0x00, isFlag: true, isDefault: true},
@@ -307,7 +291,7 @@ func newCapabilityMetadata() *capability {
 			kpccapCtRaft:                   {index: 51, value: 0x00, isFlag: true, isDefault: true},
 			kpccapCtVectorFeatureBinary:    {index: 52, value: 0x01, isFlag: true, isDefault: true}, // BINARY dimension type for VECTOR is supported
 			kpccapCtVectorFeatureSparse:    {index: 52, value: 0x02, isFlag: true, isDefault: true}, // Sparse encoding format for VECTOR is supported
-			kpccapCtResetState:             {index: 53, value: 0x35, isFlag: true, isDefault: true}, // supports reset of session state on connection reuse
+			kpccapCtResetLogin:             {index: 53, value: 0x02, isFlag: true, isDefault: true}, // supports LOGIN-level reset state
 		},
 		// Runtime capabilities
 		knownUsedRuntimeCapabilities: map[string]capabilityMetadata{
@@ -342,8 +326,20 @@ func newCapabilityMetadata() *capability {
 // newCapability creates and initializes a new capability instance with default client capabilities.
 func newCapability() *capability {
 	capability := newCapabilityMetadata()
-	capability.runTimeCapabilities = assumedSrvRtCaps
-	capability.compileTimeCapabilities = assumedSrvCtCaps
+	capability.runTimeCapabilities = []byte{
+		0x02, 0x01, 0x00, 0x01, 0x18, 0x00,
+		0x7f, 0x01, 0x00, 0x00, 0x00, 0x00,
+	}
+	capability.compileTimeCapabilities = []byte{
+		0x06, 0x01, 0x01, 0x01, 0xef, 0x0f, 0x01,
+		ttcFldVsn231, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+		0x01, 0x7f, 0xff, 0x03, 0x10, 0x03, 0x03,
+		0x01, 0x01, 0xff, 0x01, 0xff, 0xff, 0x01,
+		0x0c, 0x01, 0x01, 0xff, 0x01, 0x06, 0x0c,
+		0xf6, 0x01, 0x7f, 0x05, 0x0f, 0xff, 0x0d,
+		0x0b, 0x00, 0x27, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00,
+	}
 	return capability
 }
 
@@ -367,8 +363,8 @@ func newDefaultCapability() *capability {
 	return capability
 }
 
-// UnMarshalFrom reads server capabilities from the marshal engine.
-func (cap *capability) UnMarshalFrom(ctx context.Context, mar driverCommon.Marshaller) error {
+// UnmarshalFrom reads server capabilities from the marshal engine.
+func (cap *capability) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshaller) error {
 	// Read server's compile time capabilities
 	length, err := mar.UnmarshalUB1(ctx)
 	if err != nil {

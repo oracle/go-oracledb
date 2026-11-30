@@ -2,6 +2,38 @@
 ** Copyright (c) 2026 Oracle and/or its affiliates.
 **
 ** The Universal Permissive License (UPL), Version 1.0
+**
+** Subject to the condition set forth below, permission is hereby granted to any
+** person obtaining a copy of this software, associated documentation and/or data
+** (collectively the "Software"), free of charge and under any and all copyright
+** rights in the Software, and any and all patent rights owned or freely
+** licensable by each licensor hereunder covering either (i) the unmodified
+** Software as contributed to or provided by such licensor, or (ii) the Larger
+** Works (as defined below), to deal in both
+**
+** (a) the Software, and
+** (b) any piece of software and/or hardware listed in the lrgrwrks.txt file if
+** one is included with the Software (each a "Larger Work" to which the Software
+** is contributed by such licensors),
+**
+** without restriction, including without limitation the rights to copy, create
+** derivative works of, display, perform, and distribute the Software and make,
+** use, sell, offer for sale, import, export, have made, and have sold the
+** Software and the Larger Work(s), and to sublicense the foregoing rights on
+** either these or other terms.
+**
+** This license is subject to the following condition:
+** The above copyright notice and either this complete permission notice or at
+** a minimum a reference to the UPL must be included in all copies or
+** substantial portions of the Software.
+**
+** THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+** IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+** FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+** AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+** LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+** OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+** SOFTWARE.
  */
 
 package transport
@@ -192,17 +224,34 @@ func TestVerifyDNWithMultiValuedRDN(t *testing.T) {
 	}
 }
 
-// TestVerifyDNAllowsAliases verifies that S and E use the same OIDs as ST and emailAddress.
+// TestVerifyDNAllowsAliases verifies that S and the PKCS #9 email aliases use
+// the same OIDs as ST and emailAddress, while MAIL uses the LDAP mail OID.
 func TestVerifyDNAllowsAliases(t *testing.T) {
 	t.Parallel()
-	cert := testCertificateWithSubject(t, pkix.RDNSequence{
-		{{Type: asn1.ObjectIdentifier{2, 5, 4, 6}, Value: "US"}},
-		{{Type: asn1.ObjectIdentifier{2, 5, 4, 8}, Value: "California"}},
-		{{Type: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 1}, Value: "admin@example.com"}},
-	})
 
-	if err := verifyDN(cert, `E=admin@example.com,S=California,C=US`); err != nil {
-		t.Fatalf("verifyDN with S and E aliases failed: %v", err)
+	tests := []struct {
+		name string
+		oid  asn1.ObjectIdentifier
+	}{
+		{name: "E", oid: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 1}},
+		{name: "EMAIL", oid: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 1}},
+		{name: "EmailAddress", oid: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 1}},
+		{name: "MAIL", oid: asn1.ObjectIdentifier{0, 9, 2342, 19200300, 100, 1, 3}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cert := testCertificateWithSubject(t, pkix.RDNSequence{
+				{{Type: asn1.ObjectIdentifier{2, 5, 4, 6}, Value: "US"}},
+				{{Type: asn1.ObjectIdentifier{2, 5, 4, 8}, Value: "California"}},
+				{{Type: tt.oid, Value: "admin@example.com"}},
+			})
+			dn := tt.name + `=admin@example.com,S=California,C=US`
+			if err := verifyDN(cert, dn); err != nil {
+				t.Fatalf("verifyDN with S and %s failed: %v", tt.name, err)
+			}
+		})
 	}
 }
 
