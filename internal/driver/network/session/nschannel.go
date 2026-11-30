@@ -62,10 +62,7 @@ func (ns *networkSession) PrepareReadBuffer(ctx context.Context) error {
 	//If the current receive packet has no remaining data, it resets
 	if ns.rcvDatapkt.len-ns.rcvDatapkt.offset == 0 {
 		ns.rcvDatapkt.offset = NSPDADAT
-		// No payload remains in the current DATA packet. Keep it logically empty
-		// until recvPacket successfully receives and unmarshals a complete new
-		// DATA packet; buffer capacity and partial or failed receive contents are
-		// not readable TTC data.
+		// Mark the receive packet empty before fetching the next one.
 		ns.rcvDatapkt.len = NSPDADAT
 		// fillReadBuffer to populate the buffer with new data from the network.
 		return ns.fillReadBuffer(ctx)
