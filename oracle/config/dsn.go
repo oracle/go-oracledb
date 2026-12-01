@@ -1085,7 +1085,7 @@ func parseRemoteAccessPoint(node *Node) (RemoteAccessPoint, error) {
 			var port int
 			port, err = strconv.Atoi(child.Value)
 			if err == nil && (port < 0 || port > 65535) {
-				err = common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil, child.Value, "port", "0 to 65535")
+				err = common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil, port, "port", "0 to 65535")
 			}
 			if err == nil {
 				address.HTTPSProxyPort = &port

@@ -1343,7 +1343,7 @@ func validatePort(value reflect.Value, valueName string) (any, error) {
 	}
 	if port < 1 || port > 65535 {
 		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
-			port, valueName, "integer from 1 through 65535")
+			strconv.Itoa(int(port)), valueName, "integer from 1 through 65535")
 	}
 	return int(port), nil
 }
