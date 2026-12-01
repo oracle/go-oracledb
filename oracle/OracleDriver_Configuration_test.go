@@ -772,7 +772,7 @@ func TestDriver_OpenConnectorTransportConnectTimeoutFromEZCDSN(t *testing.T) {
 		TestingConfig.Credentials.Username, TestingConfig.Credentials.Password,
 		protocol, TestingConfig.Database.Host, TestingConfig.Database.Port,
 		serviceName, timeoutSeconds)
-	connector, err := NewDriver().openConnector(dsn)
+	connector, err := NewDriver().OpenConnector(dsn)
 	if err != nil {
 		t.Fatalf("creating connector: %v", err)
 	}
