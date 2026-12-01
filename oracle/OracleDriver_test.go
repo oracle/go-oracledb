@@ -62,7 +62,7 @@ func TestDriver_SimpleConnection(t *testing.T) {
 	}
 	defer db.Close()
 }
-manu 
+
 // TestDriver_Functional_SelectDual executes a trivial SELECT to validate basic query flow.
 func TestDriver_Functional_SelectDual(t *testing.T) {
 	t.Parallel()
