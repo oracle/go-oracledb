@@ -1363,7 +1363,6 @@ func executeExpandedResourceRetention(config oracleTest.ResourceRetentionConfig,
 	metadata["executable_path"] = executable
 	if testConfig != nil {
 		metadata["config_name"] = testConfig.ConfigName
-		metadata["database_version"] = testConfig.DatabaseVersion
 		// Inspect the test connector's assigned configuration (including env and
 		// flags), not just the constructor defaults. No database call is made.
 		c, e := openTestConnectorWithConfig(testConfig)
