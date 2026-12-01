@@ -157,6 +157,8 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
+	var poolName string = "DRCP_POOL_GOORACLEDB_1"
+
 	tests := []struct {
 		name      string
 		cfunc     func(poolName string, className string, purity string, config *TestConfig) (*sql.DB, error)
@@ -180,7 +182,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := tt.cfunc("", tt.className, "", TestingConfig)
+			db, err := tt.cfunc(poolName, tt.className, "", TestingConfig)
 			if err != nil {
 				t.Fatalf("open of DB failed [%v]", err)
 			}
