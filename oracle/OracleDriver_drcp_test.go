@@ -157,7 +157,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
-	var poolName string = "DRCP_POOL_GOORACLEDB_1"
+	//var poolName string = "DRCP_POOL_GOORACLEDB_1"
 
 	tests := []struct {
 		name      string
@@ -182,7 +182,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := tt.cfunc(poolName, tt.className, "", TestingConfig)
+			db, err := tt.cfunc("", tt.className, "", TestingConfig)
 			if err != nil {
 				t.Fatalf("open of DB failed [%v]", err)
 			}
@@ -668,7 +668,7 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 	}
 
 	db, err := getDBUsingConfig("", "", "", TestingConfig)
-	db.SetMaxOpenConns(5)
+	db.SetMaxOpenConns(10)
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
 	}
@@ -693,26 +693,31 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 		}
 	}()
 
+
+
 	ins, err := db.Prepare("INSERT INTO " + table + " (count) VALUES (:count)")
 	if err != nil {
 		t.Fatalf("prepare on insert has failed: %v", err)
 	}
 
-	for n := 1; n <= 3; n++ {
+	for n := 1; n <= 30; n++ {
 		if _, err := ins.Exec(n); err != nil {
 			t.Fatalf("insert(%d) = %v", n, err)
 		}
 	}
-
+	ins.Close()
+	if err != nil {
+		return 
+	}
 	sel, err := db.Prepare("SELECT count FROM " + table + " ORDER BY count DESC")
 	if err != nil {
 		t.Fatalf("prepare on select has failed: %v", err)
 	}
 
-	for n := 1; n <= 3; n++ {
+	for n := 1; n <= 30; n++ {
 		if _, err := sel.Query(); err != nil {
 			t.Fatalf("select(%d) = %v", n, err)
 		}
 	}
-
+    sel.Close()
 }

@@ -142,7 +142,7 @@ func (e *statementProcessor) notify(event eventType, data eventData) {
 		// remote session have changed. all open cursors are now invalid
 		// next execution of this statement should start over.
 		common.Odl.Fine("clearing  statementParsedByServer flag")
-		e.opts &^= statementParsedByServer
+		e.opts &= statementParsedByServer
 	}
 }
 
