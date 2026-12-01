@@ -414,7 +414,7 @@ func TestColumnUnwrapExecutors(t *testing.T) {
 	messageFactory := NewMessageFactoryForProtocol(20, nil).(*SimpleFactory)
 	messageFactory.codecFactory.(*CodecFactoryImpl).decoders = registry
 	shelf.RegisterMessageFactory(messageFactory)
-	processor := statementProcessor{shelf: shelf, sessCtx: driverCommon.NewSessionContext()}
+	processor := statementProcessor{shelf: shelf, sessCtx: driverCommon.NewSessionContext(), logger: &common.Odl}
 	exec := statementExecutorExec{statementProcessor: processor, outDestPtrs: []any{new(string)}, outColumnContexts: []columnContext{{DataType: DtyCur}}}
 	plsql := &statementExecutorPlSql{statementExecutorExec: exec}
 	dml := &statementExecutorDML{statementExecutorExec: exec}

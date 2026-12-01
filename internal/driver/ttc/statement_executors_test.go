@@ -1069,7 +1069,11 @@ func TestStatementExecutor_PLSQL_Factory_GetMessageForFunction_Error(t *testing.
 	vs := &versatileStreamer{}
 	shelf.RegisterMessageStreamer(vs)
 
-	exec := &statementExecutorPlSql{}
+	exec := &statementExecutorPlSql{statementExecutorExec: statementExecutorExec{
+		statementProcessor: statementProcessor{
+			logger: common2.OdlT("ExecutorPlSql"),
+		},
+	}}
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	plsql, _ := newQualifiedSQLStatement("BEGIN NULL; END;")
