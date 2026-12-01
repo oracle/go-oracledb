@@ -62,7 +62,6 @@ func TestCategoryExecutor(t *testing.T) {
 	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
 }
 
-type Version = oracleTest.Version
 type TestConfig = oracleTest.TestConfig
 type TestingEnvironment = oracleTest.TestingEnvironment
 
@@ -113,4 +112,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestConstants_Protocol", Categories: "unitary", Exclusive: false, Fn: TestConstants_Protocol},
 	{Name: "TestConstants_ProtocolString", Categories: "unitary", Exclusive: false, Fn: TestConstants_ProtocolString},
 	{Name: "TestGenUUID", Categories: "unitary", Exclusive: false, Fn: TestGenUUID},
+	{Name: "TestReadBuffer", Categories: "unitary", Exclusive: false, Fn: TestReadBuffer},
+	{Name: "TestWriteBuffer", Categories: "unitary", Exclusive: false, Fn: TestWriteBuffer},
+	{Name: "TestInvalidBufferOperation", Categories: "unitary", Exclusive: false, Fn: TestInvalidBufferOperation},
 }
