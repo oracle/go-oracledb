@@ -175,14 +175,14 @@ func (p *tTIdty) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshaller)
 	}
 
 	isTimeZoneInfoSupported := p.negotiatedCapsMap[kpccapRtTzEx].IsSet
-	isTtc3Capability := p.negotiatedCapsMap[kpccapCtbTtc3Tzver].IsSet
+	isTimeZoneVersionSupported := p.negotiatedCapsMap[kpccapCtbTtc3Tzver].IsSet
 	if isTimeZoneInfoSupported {
 		p.timeZoneBytes, err = mar.UnmarshalB1Array(ctx, converters.IntervalDSEncodingLen)
 		if err != nil {
 			common.Odl.Warn("Failed to unmarshal ldiIntDaySecond", "error", err)
 			return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[p.GetMsgCode()])
 		}
-		if isTtc3Capability {
+		if isTimeZoneVersionSupported {
 			// it is a ub4 but not as universal byte format yet
 			b2, err := mar.UnmarshalB1Array(ctx, 4) // ttchnrtzver
 			if err != nil {
