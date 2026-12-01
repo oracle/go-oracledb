@@ -1448,3 +1448,63 @@ func TestParseAddressGroups_EmptyString(t *testing.T) {
 		t.Fatal("expected error for empty address groups")
 	}
 }
+
+func TestHandleDsnParsesEZConnectAddressGroups(t *testing.T) {
+	t.Parallel()
+
+	dsn := "tcps://192.0.2.10:2484,192.0.2.11;[2001:db8::1]:2485/orders:dedicated/inst1?transport_connect_timeout=5&retry_count=2"
+	plans, err := HandleDsn(dsn, NewOracleDriverConfig())
+	if err != nil {
+		t.Fatalf("HandleDsn failed: %v", err)
+	}
+
+	if len(plans.Plan.Descriptions) != 1 {
+		t.Fatalf("descriptions = %d, want 1", len(plans.Plan.Descriptions))
+	}
+	description := plans.Plan.Descriptions[0]
+	if len(description.AddressGroups) != 2 {
+		t.Fatalf("address groups = %d, want 2", len(description.AddressGroups))
+	}
+
+	firstGroup := description.AddressGroups[0].AccessPoints
+	if len(firstGroup) != 2 {
+		t.Fatalf("first group access points = %d, want 2", len(firstGroup))
+	}
+	wantFirstGroup := []struct {
+		host string
+		port int
+	}{
+		{"192.0.2.10", 2484},
+		{"192.0.2.11", 1521}, // omitted port gets the default
+	}
+	for i, want := range wantFirstGroup {
+		if got := firstGroup[i]; got.Host != want.host || got.Port != want.port || got.Protocol != driverCommon.ProtocolTCPS {
+			t.Errorf("first group access point %d = %+v, want host=%q port=%d TCPS",
+				i, got, want.host, want.port)
+		}
+	}
+
+	secondGroup := description.AddressGroups[1].AccessPoints
+	if len(secondGroup) != 1 {
+		t.Fatalf("second group access points = %d, want 1", len(secondGroup))
+	}
+	if got := secondGroup[0]; got.Host != "2001:db8::1" || got.Port != 2485 || got.Protocol != driverCommon.ProtocolTCPS {
+		t.Errorf("second group access point = %+v, want IPv6 host, port 2485, TCPS", got)
+	}
+
+	if description.ConnectData == nil {
+		t.Fatal("CONNECT_DATA is missing")
+	}
+	if description.ConnectData.ServiceName != "orders" ||
+		description.ConnectData.Server != "DEDICATED" ||
+		description.ConnectData.InstanceName != "inst1" {
+		t.Errorf("CONNECT_DATA = %+v, want service=orders server=DEDICATED instance=inst1",
+			description.ConnectData)
+	}
+
+	props := plans.BaseConfig.ConnectionProperties
+	if props.TransportConnectTimeout != 5 || props.RetryCount != 2 {
+		t.Errorf("query settings: transport timeout=%d, retry count=%d; want 5 and 2",
+			props.TransportConnectTimeout, props.RetryCount)
+	}
+}

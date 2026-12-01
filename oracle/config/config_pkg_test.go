@@ -128,6 +128,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestParseHostList_DefaultPort_InMiddle", Categories: "unitary", Fn: TestParseHostList_DefaultPort_InMiddle},
 	{Name: "TestParseAddressGroups_MultipleGroups", Categories: "unitary", Fn: TestParseAddressGroups_MultipleGroups},
 	{Name: "TestParseAddressGroups_EmptyString", Categories: "unitary", Fn: TestParseAddressGroups_EmptyString},
+	{Name: "TestHandleDsnParsesEZConnectAddressGroups", Categories: "unitary", Fn: TestHandleDsnParsesEZConnectAddressGroups},
 }
 
 func TestCategoryExecutor(t *testing.T) {
