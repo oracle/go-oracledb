@@ -16,10 +16,7 @@ on:
         default: sanity
 env:
   VALIDATION_USER_NAME: ogd_test_user
-  ORACLE_DRIVER_MODULE: "github.com/oracle/go-oracledb/v26/oracle"
-  TEST_CATEGORY: ${{ case(github.event.inputs.test_category == '', 'sanity', github.event.inputs.test_category) }}
-
-
+  
 concurrency:
   group: "${{ github.ref }}"
   cancel-in-progress: true
@@ -104,6 +101,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-go-env
+      - uses: ./.github/actions/list-go-packages
+        id: go-packages
       - uses: gvenzl/setup-oracle-free@v1
         with:
           app-user: $VALIDATION_USER_NAME
@@ -120,7 +119,7 @@ jobs:
           database-protocol: "tcp"
       - run: |
           mkdir -p ${{ github.workspace }}/coverage/sanity
-          go test -parallel=10  -shuffle=on -v $ORACLE_DRIVER_MODULE -coverpkg=./... -cover -run TestCategoryExecutor  -args -test.gocoverdir=${{ github.workspace }}/coverage/sanity -driver.config.filename=${{ github.workspace }}/go-driver-config.json -driver.config.name=pipeline_test  -test.category="${{ env.TEST_CATEGORY }}"
+          go test -parallel=10  -shuffle=on -v ${{ steps.go-packages.outputs.packages }} -coverpkg=./... -cover -run TestCategoryExecutor  -args -test.gocoverdir=${{ github.workspace }}/coverage/sanity -driver.config.filename=${{ github.workspace }}/go-driver-config.json -driver.config.name=pipeline_test  -test.category="${{ github.event.inputs.test_category }}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-sanity
