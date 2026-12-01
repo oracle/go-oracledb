@@ -488,6 +488,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIShelf_NewShelf", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_NewShelf},
 	{Name: "TestTTIShelf_RegisterCodecFactoryAndGetter", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_RegisterCodecFactoryAndGetter},
 
+	{Name: "TestPrepareBindsAndOAC_Float64Range", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Float64Range},
 	{Name: "TestPrepareBindsAndOAC_Normalize_Supported", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Normalize_Supported},
 	{Name: "TestPrepareBindsAndOAC_Normalize_Errors", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Normalize_Errors},
 	{Name: "TestPrepareBindsAndOAC_Encode_Supported", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Encode_Supported},

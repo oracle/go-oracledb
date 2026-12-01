@@ -172,6 +172,10 @@ type bindValueMetadata struct {
 	isOutOnly bool
 }
 
+// binaryDoubleBind selects the IEEE-754 encoder and its matching OAC for a
+// float64 input that cannot travel as an Oracle NUMBER.
+type binaryDoubleBind float64
+
 /*
 extractBindValueMetadata returns the metadata used for codec selection and bind
 OAC lookup without retaining the bind value itself.
@@ -281,6 +285,10 @@ func normalizeBindValue(bindValue driver.Value) (bindValueMetadata, driver.Value
 		n.goType = reflect.TypeOf(nullValue.Time)
 	}
 
+	if f, ok := value.(float64); ok && !n.isOutOnly && !converters.InNumberRange(f) {
+		value = binaryDoubleBind(f)
+		n.goType = reflect.TypeFor[binaryDoubleBind]()
+	}
 	n.isNull = value == nil
 	return n, value
 }

@@ -40,6 +40,7 @@ package ttc
 
 import (
 	"container/list"
+	"database/sql/driver"
 	"reflect"
 	"strconv"
 	"time"
@@ -857,6 +858,11 @@ func init() {
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(float64(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeFloat)); err != nil {
 		common.Odl.Warn("Failed to register float64 encoder", "error", err)
 	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[binaryDoubleBind]()}, MinTTCProtocolVersion, newCLRBindEncoder(func(v driver.Value) (driverCommon.B1Array, error) {
+		return converters.EncodeBinaryDouble(float64(v.(binaryDoubleBind)))
+	})); err != nil {
+		common.Odl.Warn("Failed to register binary double encoder", "error", err)
+	}
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(time.Time{})}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeTimestampWithTimeZone)); err != nil {
 		common.Odl.Warn("Failed to register time.Time encoder", "error", err)
 	}
@@ -1056,6 +1062,14 @@ func init() {
 	}
 	if err := BindOacRegistry.Register(reflect.TypeOf(float64(0)), MinTTCProtocolVersion, bindOacType{bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable { return newTTIOacNumber() }, maxLength: converters.MaxNumberLength, scale: driverCommon.SB1(NumberScaleFloatSentinel)}); err != nil {
 		common.Odl.Warn("Failed to register float64 bind OAC", "error", err)
+	}
+	if err := BindOacRegistry.Register(reflect.TypeFor[binaryDoubleBind](), MinTTCProtocolVersion, bindOacType{
+		bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable {
+			return newTTIoac(DtyIbDouble, converters.BinaryDoubleLength)
+		},
+		maxLength: converters.BinaryDoubleLength,
+	}); err != nil {
+		common.Odl.Warn("Failed to register binary double bind OAC", "error", err)
 	}
 	if err := BindOacRegistry.Register(reflect.TypeOf([]byte(nil)), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacBytes, maxLength: 32767}); err != nil {
 		common.Odl.Warn("Failed to register []byte bind OAC", "error", err)

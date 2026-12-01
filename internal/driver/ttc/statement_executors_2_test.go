@@ -41,9 +41,11 @@ package ttc
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
 	"maps"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -157,6 +159,55 @@ func prepareBindDataForTest(sp *statementProcessor, args []sqldriver.Value) ([][
 // ------------------------------
 // Bind preparation - normalization
 // ------------------------------
+
+func TestPrepareBindsAndOAC_Float64Range(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf[common.MessageType]().RegisterCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
+	sp := &statementProcessor{shelf: shelf}
+	max := math.MaxFloat64
+	for _, tc := range []struct {
+		name string
+		arg  sqldriver.Value
+		dty  DtyType
+		want float64
+	}{
+		{"positive infinity", math.Inf(1), DtyIbDouble, math.Inf(1)},
+		{"negative infinity", math.Inf(-1), DtyIbDouble, math.Inf(-1)},
+		{"NaN", math.NaN(), DtyIbDouble, math.NaN()},
+		{"max pointer", &max, DtyIbDouble, max},
+		{"negative max", -max, DtyIbDouble, -max},
+		{"nullable subnormal", sql.NullFloat64{Float64: math.SmallestNonzeroFloat64, Valid: true}, DtyIbDouble, math.SmallestNonzeroFloat64},
+		{"below NUMBER minimum", math.Nextafter(1e-130, 0), DtyIbDouble, math.Nextafter(1e-130, 0)},
+		{"NUMBER upper limit", 1e126, DtyIbDouble, 1e126},
+		{"NUMBER minimum", 1e-130, DtyNum, 0},
+		{"below NUMBER upper limit", math.Nextafter(1e126, 0), DtyNum, 0},
+		{"ordinary decimal", 0.1, DtyNum, 0},
+		{"zero", 0.0, DtyNum, 0},
+		{"negative zero", math.Copysign(0, -1), DtyNum, 0},
+		{"OUT ignores destination value", sql.Out{Dest: &max}, DtyNum, 0},
+		{"IN OUT uses input value", sql.Out{Dest: &max, In: true}, DtyIbDouble, max},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, _, oacs, err := prepareBindDataForTest(sp, []sqldriver.Value{tc.arg})
+			if err != nil {
+				t.Fatal(err)
+			}
+			oac := oacs[0].(*tTIoac)
+			if DtyType(oac.dataType) != tc.dty {
+				t.Fatalf("bind type = %d, want %d", oac.dataType, tc.dty)
+			}
+			if tc.dty == DtyIbDouble {
+				if oac.maxLength != converters.BinaryDoubleLength {
+					t.Fatalf("bind length = %d, want %d", oac.maxLength, converters.BinaryDoubleLength)
+				}
+				got, err := converters.DecodeBinaryDouble(rows[0][0])
+				if err != nil || math.Float64bits(got) != math.Float64bits(tc.want) {
+					t.Fatalf("decoded %x as %v, want %v (error %v)", rows[0][0], got, tc.want, err)
+				}
+			}
+		})
+	}
+}
 
 func TestPrepareBindsAndOAC_Normalize_Supported(t *testing.T) {
 	t.Parallel()
