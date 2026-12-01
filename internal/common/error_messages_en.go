@@ -695,11 +695,10 @@ func initMessagesEn() {
 	// Action:   Enable DRCP
 	// Comment:  N/A
 	message.SetString(language.English, string(oracleErrors.DRCPNotEnabled), "DRCP is not enabled")
-  // Document: No
+	// Document: No
 	// Cause:    The driver performed an invalid operation on an internal buffer.
 	// Action:   Enable FINEST logging to see the failing buffer operation.
 	// Comment:  N/A
 	message.SetString(language.English, string(oracleErrors.InvalidBufferOperation), "invalid buffer operation")
-
 
 }

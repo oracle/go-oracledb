@@ -208,7 +208,7 @@ func (e *statementExecutorSelect) newQueryRunState() *queryRunState {
 // initializes AL8I4 for SELECT, and disables PL/SQL mode.
 func newStatementExecutorSelect() *statementExecutorSelect {
 	return &statementExecutorSelect{
-		statementProcessor: statementProcessor{logger: common.OdlT("ExecutorSelect"),},
+		statementProcessor: statementProcessor{logger: common.OdlT("ExecutorSelect")},
 	}
 }
 
@@ -389,8 +389,8 @@ func newStatementExecutorDML() *statementExecutorDML {
 	return &statementExecutorDML{
 		statementExecutorExec: statementExecutorExec{
 			statementProcessor: statementProcessor{
-				opts:  driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution | noPLSQLMode),
-				al8i4: buildAl8i4(1, false, _al8exImplResultsClient|_al8exGetPidmlrc, 1),
+				opts:   driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution | noPLSQLMode),
+				al8i4:  buildAl8i4(1, false, _al8exImplResultsClient|_al8exGetPidmlrc, 1),
 				logger: common.OdlT("ExecutorDML"),
 			},
 			_currentRank: 1,
@@ -409,8 +409,8 @@ func newStatementExecutorOthers() *statementExecutorOthers {
 	return &statementExecutorOthers{
 		statementExecutorExec: statementExecutorExec{
 			statementProcessor: statementProcessor{
-				opts:  driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution | noPLSQLMode),
-				al8i4: buildAl8i4(1, false, _al8exImplResultsClient, 1),
+				opts:   driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution | noPLSQLMode),
+				al8i4:  buildAl8i4(1, false, _al8exImplResultsClient, 1),
 				logger: common.OdlT("ExecutorOthers"),
 			},
 			_currentRank: 1,
@@ -428,8 +428,8 @@ func newStatementExecutorPlSql() *statementExecutorPlSql {
 	return &statementExecutorPlSql{
 		statementExecutorExec: statementExecutorExec{
 			statementProcessor: statementProcessor{
-				opts:  driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution),
-				al8i4: buildAl8i4(1, false, _al8exImplResultsClient, 1),
+				opts:   driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution),
+				al8i4:  buildAl8i4(1, false, _al8exImplResultsClient, 1),
 				logger: common.OdlT("ExecutorPlSql"),
 			},
 			_currentRank: 1,

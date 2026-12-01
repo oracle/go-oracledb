@@ -566,7 +566,7 @@ func (c *connection) handleSessionPropertyChange(eventData eventData) {
 //	parameter:
 //	 - ctx the context to use
 //	returns:
-//	  error : if detach failed can be also DRCPNotEnabled or DRCPInvalidState
+//	  error : if detach failed can be also DRCPNotEnabled
 func (c *connection) DetachFromResidentPool(ctx context.Context) error {
 	c._logger.Info("releasing from DRCP")
 	if c._drcpState == _drcpDisabled {
@@ -576,7 +576,7 @@ func (c *connection) DetachFromResidentPool(ctx context.Context) error {
 
 	function, err := c.shelf.Shelf.GetMessageFactory().GetMessageForFunction(TTIONEWAYFN, ocsessrls)
 	if err != nil {
-		return err
+		return common.NewOracleError(oracleErrors.DRCPDettachFailed, err)
 	}
 
 	relMsg := function.(*ttiOCSessrel)
@@ -584,12 +584,12 @@ func (c *connection) DetachFromResidentPool(ctx context.Context) error {
 	err = c.shelf.GetMessageStreamer().Push(ctx, relMsg)
 	if err != nil {
 		c._logger.Debug("Connection.DetachFromResidentPool failed to send detach request")
-		return err
+		return common.NewOracleError(oracleErrors.DRCPDettachFailed, err)
 	}
 	err = c.shelf.GetMessageStreamer().Flush(ctx)
 	if err != nil {
 		c._logger.Debug("Connection.DetachFromResidentPool failed to flush detach request")
-		return err
+		return common.NewOracleError(oracleErrors.DRCPDettachFailed, err)
 	}
 
 	c._logger.Debug("DRCP release done")

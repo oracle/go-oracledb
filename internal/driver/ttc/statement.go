@@ -209,7 +209,7 @@ func (stmt *Statement) notify(event eventType, _ eventData) {
 	if event == sessionChangedEvent {
 		// remote session have changed. all open cursors are now invalid
 		// next execution of this statement should start over.
-		common.Odl.Fine("resetting cursorID","previousID",stmt.qualifiedQuery.cursorID)
+		common.Odl.Fine("resetting cursorID", "previousID", stmt.qualifiedQuery.cursorID)
 		stmt.qualifiedQuery.cursorID = 0
 	}
 }

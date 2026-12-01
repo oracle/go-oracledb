@@ -62,7 +62,6 @@ const (
 	sessionChangedEvent
 )
 
-
 // eventData carries the optional payload associated with a dispatched event.
 type eventData interface{}
 
@@ -88,7 +87,6 @@ func (p propertiesEventData) sessionProperties() *driverCommon.Properties[string
 		return driverCommon.NewProperties[string]()
 	}
 }
-
 
 // eventService dispatches events to listeners registered for each event type.
 type eventService struct {

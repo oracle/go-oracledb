@@ -61,9 +61,9 @@ type ttiSPFOCSessret struct {
 }
 
 const (
-	sessgetTagMismatch    driverCommon.UB4   = 0x00000001
-	sessgetPurityNew      driverCommon.UB4 = 0x00000002
-	sessgetSessionChanged driverCommon.UB4 = 0x00000004
+	sessgetTagMismatch      driverCommon.UB4 = 0x00000001
+	sessgetPurityNew        driverCommon.UB4 = 0x00000002
+	sessgetSessionChanged   driverCommon.UB4 = 0x00000004
 	sessgetStmtCacheDestroy driverCommon.UB4 = 0x00000008
 )
 
@@ -139,20 +139,17 @@ func (spf *ttiSPFOCSessret) UnmarshalFrom(ctx context.Context, engine driverComm
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "session ret")
 	}
 
-
 	spf.sessretidx, err = engine.UnmarshalUB4(ctx)
 	if err != nil {
 		common.Odl.Warn("Error unmarshalling UB4 for Server-To-Client Piggyback session ID", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "session ret")
 	}
 
-
 	spf.sessretser, err = engine.UnmarshalUB2(ctx)
 	if err != nil {
 		common.Odl.Warn("Error unmarshalling UB2 for Server-To-Client Piggyback session serial", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "session ret")
 	}
-
 
 	return nil
 }
