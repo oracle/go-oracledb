@@ -38,6 +38,7 @@
 package tests
 
 import (
+	"log"
 	"strings"
 	"testing"
 )
@@ -71,6 +72,7 @@ func RunCategoryExecutor(t *testing.T, categories TestCategoryList, cases []Cate
 	var exclusiveCases []CategorizedTestCase
 
 	for _, c := range cases {
+		log.Printf("Running test case %v, categories: %v", c, categories)
 		if isTestCategoryEnabled(c.Categories, categories) {
 			if c.Exclusive {
 				exclusiveCases = append(exclusiveCases, c)
