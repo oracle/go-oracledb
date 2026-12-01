@@ -659,9 +659,9 @@ func TestDriver_OpenConnectorTransportConnectTimeoutFromConf(t *testing.T) {
 
 	const timeoutSeconds = 30
 	config := NewOracleDriverConfig()
-	config.ConnectDescriptor = TestingConfig.GetConnectionDSN()
-	config.Credentials.User = TestingConfig.Credentials.Username
-	config.Credentials.Password = TestingConfig.Credentials.Password
+	// Keep credentials in the DSN so a process-level empty credentials flag
+	// cannot mask this test's purpose of checking the config-sourced timeout.
+	config.ConnectDescriptor = TestingConfig.GetConnectionString()
 	config.ConnectionProperties.TransportConnectTimeout = timeoutSeconds
 
 	connector, err := NewOracleConnector(config)
