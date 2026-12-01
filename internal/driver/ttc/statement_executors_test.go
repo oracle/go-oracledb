@@ -213,7 +213,7 @@ func TestStatementExecutorExec_HandleRXDRow_UsesScannerDestination(t *testing.T)
 	dest := &testStringScanner{}
 	exec := &statementExecutorExec{
 		statementProcessor: statementProcessor{
-			shelf: shelf,
+			shelf:  shelf,
 			logger: &common2.Odl,
 		},
 		outDestPtrs: []any{dest},
@@ -261,7 +261,7 @@ func TestStatementExecutorExec_HandleRXDRow_PropagatesScannerError(t *testing.T)
 	dest := &sql.NullInt64{}
 	exec := &statementExecutorExec{
 		statementProcessor: statementProcessor{
-			shelf: shelf,
+			shelf:  shelf,
 			logger: &common2.Odl,
 		},
 		outDestPtrs: []any{dest},

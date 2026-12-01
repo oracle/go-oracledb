@@ -430,7 +430,7 @@ func TestHandleRXDRow_AssignsDecodedValue(t *testing.T) {
 
 	exec := &statementExecutorDML{
 		statementExecutorExec: statementExecutorExec{
-			statementProcessor: statementProcessor{shelf: shelf,  logger: &common2.Odl},
+			statementProcessor: statementProcessor{shelf: shelf, logger: &common2.Odl},
 		},
 	}
 
