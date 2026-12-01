@@ -201,7 +201,7 @@ func TestStatementHandleContextCancelledRunsBreakReset(t *testing.T) {
 	defer cleanup()
 
 	cancelParent()
-	msg, err := (&statementProcessor{shelf: shelf}).handleContextCancelled(subCtx)
+	msg, err := (&statementProcessor{shelf: shelf, logger: &common.Odl}).handleContextCancelled(subCtx)
 	if err != nil {
 		t.Fatalf("handleContextCancelled returned error: %v", err)
 	}
