@@ -693,8 +693,6 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 		}
 	}()
 
-
-
 	ins, err := db.Prepare("INSERT INTO " + table + " (count) VALUES (:count)")
 	if err != nil {
 		t.Fatalf("prepare on insert has failed: %v", err)
@@ -707,7 +705,7 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 	}
 	ins.Close()
 	if err != nil {
-		return 
+		return
 	}
 	sel, err := db.Prepare("SELECT count FROM " + table + " ORDER BY count DESC")
 	if err != nil {
@@ -719,5 +717,5 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 			t.Fatalf("select(%d) = %v", n, err)
 		}
 	}
-    sel.Close()
+	sel.Close()
 }
