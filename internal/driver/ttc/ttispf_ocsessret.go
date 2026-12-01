@@ -61,10 +61,10 @@ type ttiSPFOCSessret struct {
 }
 
 const (
-	sessgetTagMismatch      = 0x00000001
-	sessgetPurityNew        = 0x00000002
-	sessgetSessionChanged   = 0x00000004
-	sessgetStmtCacheDestroy = 0x00000008
+	sessgetTagMismatch    driverCommon.UB4   = 0x00000001
+	sessgetPurityNew      driverCommon.UB4 = 0x00000002
+	sessgetSessionChanged driverCommon.UB4 = 0x00000004
+	sessgetStmtCacheDestroy driverCommon.UB4 = 0x00000008
 )
 
 func (spf *ttiSPFOCSessret) getSessretidx() driverCommon.UB4 {
@@ -98,7 +98,7 @@ func (spf *ttiSPFOCSessret) GetFuncCode() driverCommon.FunctionType {
 // UnmarshalFrom reads a TTISPF/OCSSESSRET payload from the wire.
 // Expected layout (as observed from network traces):
 func (spf *ttiSPFOCSessret) UnmarshalFrom(ctx context.Context, engine driverCommon.Marshaller) error {
-	common.Odl.Debug("Unmarshal ttiSPFOCSessret")
+	common.Odl.Fine("Unmarshal ttiSPFOCSessret")
 	// Reserved/length (ignored)
 	_, err := engine.UnmarshalUB2(ctx)
 	if err != nil {
@@ -139,24 +139,20 @@ func (spf *ttiSPFOCSessret) UnmarshalFrom(ctx context.Context, engine driverComm
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "session ret")
 	}
 
-	if (spf.sessretflags & sessgetTagMismatch) > 0 {
-		// the requested tag was not found in server pool
-		common.Odl.Info("tag mismatch received", "error", err)
-	}
 
 	spf.sessretidx, err = engine.UnmarshalUB4(ctx)
 	if err != nil {
 		common.Odl.Warn("Error unmarshalling UB4 for Server-To-Client Piggyback session ID", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "session ret")
 	}
-	common.Odl.Debug("ttiSPFOCSessret.Unmarshal", "sessionID", spf.sessretidx)
+
 
 	spf.sessretser, err = engine.UnmarshalUB2(ctx)
 	if err != nil {
 		common.Odl.Warn("Error unmarshalling UB2 for Server-To-Client Piggyback session serial", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "session ret")
 	}
-	common.Odl.Debug("ttiSPFOCSessret.Unmarshal", "sessionSerial", spf.sessretser)
+
 
 	return nil
 }

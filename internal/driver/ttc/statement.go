@@ -183,7 +183,35 @@ func newStatement(
 		execStatementExecutor:  execExecutor,
 		_rows:                  nil,
 	}
+
+	// register event listener for session changed
+	shelf.getEventService().register(stmt, sessionChangedEvent)
+	// register event listener for session changed
+	listener, _ := queryExecutor.(eventListener)
+	shelf.getEventService().register(listener, sessionChangedEvent)
+
+	// register event listener for session changed
+	listener, _ = execExecutor.(eventListener)
+	shelf.getEventService().register(listener, sessionChangedEvent)
+
 	return stmt, nil
+}
+
+// notify implements eventListener.
+//
+// Parameters:
+//   - event: Event received by the connection.
+//
+// Returns:
+//   - None. Connection state and transaction state may be updated in place.
+func (stmt *Statement) notify(event eventType, _ eventData) {
+	common.Odl.Fine("Statement.notify", "evt", event)
+	if event == sessionChangedEvent {
+		// remote session have changed. all open cursors are now invalid
+		// next execution of this statement should start over.
+		common.Odl.Fine("resetting cursorID","previousID",stmt.qualifiedQuery.cursorID)
+		stmt.qualifiedQuery.cursorID = 0
+	}
 }
 
 /*

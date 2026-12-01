@@ -57,7 +57,11 @@ const (
 	streamerStaleEvent
 	// sessionPropertiesUpdateEvent signals that session properties have changed.
 	sessionPropertiesUpdateEvent
+	// remote session has been changed. This is for instance possible when using DRCP
+	// and remote attachment have been done on different session
+	sessionChangedEvent
 )
+
 
 // eventData carries the optional payload associated with a dispatched event.
 type eventData interface{}
@@ -84,6 +88,7 @@ func (p propertiesEventData) sessionProperties() *driverCommon.Properties[string
 		return driverCommon.NewProperties[string]()
 	}
 }
+
 
 // eventService dispatches events to listeners registered for each event type.
 type eventService struct {

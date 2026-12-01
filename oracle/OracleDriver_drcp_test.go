@@ -658,3 +658,59 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 	}
 
 }
+
+func TestDriver_DRCP_SessionChanged(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	db, err := getDBUsingConfig("", "", "", TestingConfig)
+	db.SetMaxOpenConns(5)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	defer db.Close()
+
+	err = db.Ping()
+	if err != nil {
+		t.Fatalf("failed to create table: %v", err)
+	}
+
+	table := createObjectName("prepareStmt")
+
+	t.Logf("New table for test %v", table)
+
+	_, err = db.ExecContext(context.Background(), "CREATE TABLE "+table+" (count INT)")
+	if err != nil {
+		t.Fatalf("failed to create table: %v", err)
+	}
+	defer func() {
+		if e := dropTable(context.Background(), db, table); e != nil {
+			t.Errorf("cleanup drop table %s failed: %v", table, e)
+		}
+	}()
+
+	ins, err := db.Prepare("INSERT INTO " + table + " (count) VALUES (:count)")
+	if err != nil {
+		t.Fatalf("prepare on insert has failed: %v", err)
+	}
+
+	for n := 1; n <= 3; n++ {
+		if _, err := ins.Exec(n); err != nil {
+			t.Fatalf("insert(%d) = %v", n, err)
+		}
+	}
+
+	sel, err := db.Prepare("SELECT count FROM " + table + " ORDER BY count DESC")
+	if err != nil {
+		t.Fatalf("prepare on select has failed: %v", err)
+	}
+
+	for n := 1; n <= 3; n++ {
+		if _, err := sel.Query(); err != nil {
+			t.Fatalf("select(%d) = %v", n, err)
+		}
+	}
+
+}
