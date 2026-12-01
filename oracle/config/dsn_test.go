@@ -538,6 +538,113 @@ func TestHandleDsnAppliesEZConnectQuerySettings(t *testing.T) {
 	}
 }
 
+// TestHandleDsnAppliesEZConnectTokenSettings verifies that EZConnect query
+// parameters for token authentication override connector credential defaults.
+// The resolved attempt must expose those values through its effective
+// credentials and security settings, and its generated connect descriptor
+// must retain both TOKEN_AUTH and TOKEN_LOCATION.
+func TestHandleDsnAppliesEZConnectTokenSettings(t *testing.T) {
+	t.Parallel()
+
+	tokenLocation := t.TempDir()
+	baseConfig := NewOracleDriverConfig()
+	baseConfig.Credentials.TokenAuth = "OCI_TOKEN"
+	baseConfig.Credentials.TokenLocation = t.TempDir()
+	dsn := "tcps://192.0.2.61:2484/orders?token_auth=OAUTH&token_location=" + tokenLocation
+
+	plans, err := HandleDsn(dsn, baseConfig)
+	if err != nil {
+		t.Fatalf("HandleDsn failed: %v", err)
+	}
+	if plans.BaseConfig.Credentials.TokenAuth != "OAUTH" || plans.BaseConfig.Credentials.TokenLocation != tokenLocation {
+		t.Fatalf("query token settings = (%q, %q), want (%q, %q)",
+			plans.BaseConfig.Credentials.TokenAuth, plans.BaseConfig.Credentials.TokenLocation,
+			"OAUTH", tokenLocation)
+	}
+
+	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "ezconnect-token-settings-test")
+	if err != nil {
+		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
+	}
+	attempt, err := iterator.Next()
+	if err != nil {
+		t.Fatalf("iterator.Next failed: %v", err)
+	}
+	credentials := attempt.GetEffectiveConfig().Credentials
+	if credentials.TokenAuth != "OAUTH" || credentials.TokenLocation != tokenLocation {
+		t.Errorf("effective token credentials = (%q, %q), want (%q, %q)",
+			credentials.TokenAuth, credentials.TokenLocation, "OAUTH", tokenLocation)
+	}
+	security := attempt.GetSecurity()
+	if security.TokenAuth != "OAUTH" || security.TokenLocation != tokenLocation {
+		t.Errorf("effective token security = (%q, %q), want (%q, %q)",
+			security.TokenAuth, security.TokenLocation, "OAUTH", tokenLocation)
+	}
+	connectDescriptor := attempt.GetConnectDescriptor()
+	if !strings.Contains(connectDescriptor, "(TOKEN_AUTH=OAUTH)") ||
+		!strings.Contains(connectDescriptor, "(TOKEN_LOCATION="+tokenLocation+")") {
+		t.Errorf("connect descriptor does not preserve EZConnect token settings: %s", connectDescriptor)
+	}
+}
+
+// TestHandleDsnAppliesTNSecurityTokenSettings verifies that token settings in
+// a TNS SECURITY section are parsed and applied to the selected connection
+// attempt, overriding connector credential defaults. The parsed plan must
+// record both settings as explicitly supplied, and the effective credentials,
+// security settings, and generated connect descriptor must contain their
+// descriptor values.
+func TestHandleDsnAppliesTNSecurityTokenSettings(t *testing.T) {
+	t.Parallel()
+
+	baseTokenLocation := t.TempDir()
+	descriptorTokenLocation := t.TempDir()
+	baseConfig := NewOracleDriverConfig()
+	baseConfig.Credentials.TokenAuth = "OAUTH"
+	baseConfig.Credentials.TokenLocation = baseTokenLocation
+	dsn := `(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=192.0.2.62)(PORT=1521))` +
+		`(CONNECT_DATA=(SERVICE_NAME=orders))` +
+		`(SECURITY=(SSL_SERVER_DN_MATCH=yes)(TOKEN_AUTH=OCI_TOKEN)(TOKEN_LOCATION=` + descriptorTokenLocation + `)))`
+
+	plans, err := HandleDsn(dsn, baseConfig)
+	if err != nil {
+		t.Fatalf("HandleDsn failed: %v", err)
+	}
+	if len(plans.Plan.Descriptions) != 1 {
+		t.Fatalf("description count = %d, want 1", len(plans.Plan.Descriptions))
+	}
+	description := plans.Plan.Descriptions[0]
+	if description.Security == nil || description.Security.TokenAuth != "OCI_TOKEN" ||
+		description.Security.TokenLocation != descriptorTokenLocation {
+		t.Fatalf("parsed SECURITY token settings = %+v, want OCI_TOKEN and %q", description.Security, descriptorTokenLocation)
+	}
+	if !description.SecuritySet["TOKEN_AUTH"] || !description.SecuritySet["TOKEN_LOCATION"] {
+		t.Fatalf("SECURITY token presence = %v, want both token fields", description.SecuritySet)
+	}
+
+	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "tns-token-settings-test")
+	if err != nil {
+		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
+	}
+	attempt, err := iterator.Next()
+	if err != nil {
+		t.Fatalf("iterator.Next failed: %v", err)
+	}
+	credentials := attempt.GetEffectiveConfig().Credentials
+	if credentials.TokenAuth != "OCI_TOKEN" || credentials.TokenLocation != descriptorTokenLocation {
+		t.Errorf("effective token credentials = (%q, %q), want (%q, %q)",
+			credentials.TokenAuth, credentials.TokenLocation, "OCI_TOKEN", descriptorTokenLocation)
+	}
+	security := attempt.GetSecurity()
+	if !security.SSLServerDNMatch || security.TokenAuth != "OCI_TOKEN" || security.TokenLocation != descriptorTokenLocation {
+		t.Errorf("effective SECURITY values = %+v, want DN matching and TNS token settings", security)
+	}
+	connectDescriptor := attempt.GetConnectDescriptor()
+	if !strings.Contains(connectDescriptor, "(TOKEN_AUTH=OCI_TOKEN)") ||
+		!strings.Contains(connectDescriptor, "(TOKEN_LOCATION="+descriptorTokenLocation+")") {
+		t.Errorf("connect descriptor does not preserve TNS token settings: %s", connectDescriptor)
+	}
+}
+
 // TestHandleDsnPreservesQuotedSecurityValues covers values that were
 // previously checked from the naming iterator tests. These are DSN parsing and
 // configuration behaviors; iteration is only used to inspect the resolved

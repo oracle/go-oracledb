@@ -81,6 +81,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestHandleDsnRejectsInvalidTNSValues", Categories: "unitary", Fn: TestHandleDsnRejectsInvalidTNSValues},
 	{Name: "TestHandleDsnNormalizesNegativeRetryCount", Categories: "unitary", Fn: TestHandleDsnNormalizesNegativeRetryCount},
 	{Name: "TestHandleDsnAppliesEZConnectQuerySettings", Categories: "unitary", Fn: TestHandleDsnAppliesEZConnectQuerySettings},
+	{Name: "TestHandleDsnAppliesEZConnectTokenSettings", Categories: "unitary", Fn: TestHandleDsnAppliesEZConnectTokenSettings},
+	{Name: "TestHandleDsnAppliesTNSecurityTokenSettings", Categories: "unitary", Fn: TestHandleDsnAppliesTNSecurityTokenSettings},
 	{Name: "TestHandleDsnPreservesQuotedSecurityValues", Categories: "unitary", Fn: TestHandleDsnPreservesQuotedSecurityValues},
 	{Name: "TestHandleDsnAppliesQueryPropertiesAndParsesTNS", Categories: "unitary", Fn: TestHandleDsnAppliesQueryPropertiesAndParsesTNS},
 	{Name: "TestHandleDsnAcceptsDescriptorWithoutCredentials", Categories: "unitary", Fn: TestHandleDsnAcceptsDescriptorWithoutCredentials},
@@ -135,7 +137,6 @@ func TestCategoryExecutor(t *testing.T) {
 	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
 }
 
-type Version = oracleTest.Version
 type TestConfig = oracleTest.TestConfig
 type TestingEnvironment = oracleTest.TestingEnvironment
 

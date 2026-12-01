@@ -63,6 +63,39 @@ func TestConnectionAttemptIteratorPrioritizesHealthyDescriptionsAndTargets(t *te
 	}
 }
 
+func TestConnectionAttemptIteratorUsesResolvedIPForDownHostCache(t *testing.T) {
+	t.Parallel()
+	const (
+		host      = "scan.example.com"
+		downIP    = "198.51.100.10"
+		healthyIP = "198.51.100.11"
+	)
+	markDownHostsForAttemptTest(t, downIP)
+
+	accessPoint := RemoteAccessPoint{
+		Protocol: driverCommon.ProtocolTCP,
+		Host:     host,
+		Port:     1521,
+	}
+	group := ConnectionAddressGroup{}
+	targets := []attemptTarget{
+		newAttemptTarget(group, accessPoint, downIP, false),
+		newAttemptTarget(group, accessPoint, healthyIP, false),
+	}
+
+	reorderTargetsByDownHostStatus(targets)
+
+	if got := targets[0].resolvedIP; got != healthyIP {
+		t.Fatalf("first resolved IP = %q, want healthy IP %q", got, healthyIP)
+	}
+	if got := targets[0].accessPoint.Host; got != host {
+		t.Fatalf("original host = %q, want %q", got, host)
+	}
+	if got := targets[1].resolvedIP; got != downIP {
+		t.Fatalf("second resolved IP = %q, want cached-down IP %q", got, downIP)
+	}
+}
+
 func TestConnectionAttemptIteratorRotatesTargetsOnRetry(t *testing.T) {
 	plans := newAttemptTestPlans(newAttemptTestDescription(
 		"192.0.2.21", "192.0.2.22", "192.0.2.23",

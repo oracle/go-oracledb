@@ -533,7 +533,8 @@ type ConnectData struct {
 	StructuredSettings map[string]map[string]string
 }
 
-// Security contains TLS and wallet parameters from a SECURITY section.
+// Security contains TLS, wallet, and token-authentication parameters from a
+// SECURITY section or the resolved connection configuration.
 type Security struct {
 	// SSLServerCertDN is the distinguished name expected in the server certificate.
 	SSLServerCertDN string `ns_name:"ssl_server_cert_dn"`
@@ -545,6 +546,10 @@ type Security struct {
 	WalletLocation string `ns_name:"wallet_location"`
 	// MyWalletDirectory is the Oracle Net alias for WalletLocation.
 	MyWalletDirectory string `ns_name:"my_wallet_directory"`
+	// TokenAuth selects the token authentication mode carried in SECURITY.
+	TokenAuth string `ns_name:"token_auth" validator:"validateTokenAuth"`
+	// TokenLocation identifies the token file or directory carried in SECURITY.
+	TokenLocation string `ns_name:"token_location" validator:"validateTokenLocation"`
 	// AdditionalSettings preserves other scalar SECURITY parameters.
 	AdditionalSettings map[string]string
 	// StructuredSettings preserves nested SECURITY parameters as serialized TNS

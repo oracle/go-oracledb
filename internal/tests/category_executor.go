@@ -71,6 +71,8 @@ func RunCategoryExecutor(t *testing.T, categories TestCategoryList, cases []Cate
 	var regularCases []CategorizedTestCase
 	var exclusiveCases []CategorizedTestCase
 
+	var testCount = 0
+
 	for _, c := range cases {
 		log.Printf("Running test case %v, categories: %v", c, categories)
 		if isTestCategoryEnabled(c.Categories, categories) {
@@ -79,10 +81,13 @@ func RunCategoryExecutor(t *testing.T, categories TestCategoryList, cases []Cate
 			} else {
 				regularCases = append(regularCases, c)
 			}
+			testCount++
 		} else {
 			t.Logf("No enabled category for test case %s", c.Name)
 		}
 	}
+
+	t.Logf("Running %d test(s) within %v categories", testCount, categories)
 
 	if len(regularCases) > 0 {
 		t.Run("parallel", func(t *testing.T) {

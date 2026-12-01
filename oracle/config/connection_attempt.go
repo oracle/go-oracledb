@@ -346,13 +346,13 @@ func (attempt *ConnectionAttempt) GetUseSNI() bool {
 	return attempt.transportOptions.UseSNI
 }
 
-// GetSecurity returns the effective TLS and wallet settings.
+// GetSecurity returns the effective TLS, wallet, and token settings.
 //
 // Input:
 //   - attempt: the resolved connection attempt.
 //
 // Output:
-//   - Security: a copy of the TLS and wallet options, including copied maps.
+//   - Security: a copy of the TLS, wallet, and token options, including copied maps.
 func (attempt *ConnectionAttempt) GetSecurity() Security {
 	security := attempt.transportOptions.Security
 	security.AdditionalSettings = cloneStringMap(security.AdditionalSettings)
@@ -808,7 +808,8 @@ func (attempt *ConnectionAttempt) getConnectDescriptor(sessionInfo *connectDescr
 	}
 	security := options.Security
 	if security.SSLServerCertDN != "" || security.SSLServerDNMatch || security.SSLAllowWeakDNMatch ||
-		security.WalletLocation != "" || security.MyWalletDirectory != "" || len(description.SecuritySet) > 0 ||
+		security.WalletLocation != "" || security.MyWalletDirectory != "" || security.TokenAuth != "" ||
+		security.TokenLocation != "" || len(description.SecuritySet) > 0 ||
 		len(security.AdditionalSettings) > 0 || len(security.StructuredSettings) > 0 {
 		result.WriteString("(SECURITY=")
 		if security.SSLServerCertDN != "" || description.SecuritySet["SSL_SERVER_CERT_DN"] {
@@ -819,6 +820,12 @@ func (attempt *ConnectionAttempt) getConnectDescriptor(sessionInfo *connectDescr
 		}
 		if security.SSLAllowWeakDNMatch || description.SecuritySet["SSL_ALLOW_WEAK_DN_MATCH"] {
 			appendDescriptorField(&result, "SSL_ALLOW_WEAK_DN_MATCH", strconv.FormatBool(security.SSLAllowWeakDNMatch))
+		}
+		if security.TokenAuth != "" || description.SecuritySet["TOKEN_AUTH"] {
+			appendDescriptorField(&result, "TOKEN_AUTH", security.TokenAuth)
+		}
+		if security.TokenLocation != "" || description.SecuritySet["TOKEN_LOCATION"] {
+			appendDescriptorField(&result, "TOKEN_LOCATION", security.TokenLocation)
 		}
 		if security.WalletLocation != "" || description.SecuritySet["WALLET_LOCATION"] {
 			walletDescriptor := ""
@@ -1777,6 +1784,12 @@ func applyDescriptionConfig(config *OracleDriverConfig, description ConnectionDe
 	if description.SecuritySet["MY_WALLET_DIRECTORY"] {
 		props.WalletLocation = security.MyWalletDirectory
 	}
+	if description.SecuritySet["TOKEN_AUTH"] {
+		config.Credentials.TokenAuth = security.TokenAuth
+	}
+	if description.SecuritySet["TOKEN_LOCATION"] {
+		config.Credentials.TokenLocation = security.TokenLocation
+	}
 }
 
 // applyAddressConfig applies endpoint-level proxy and socket-buffer overrides.
@@ -1902,7 +1915,8 @@ func buildTransportOptions(config *OracleDriverConfig, cursor *descriptionCursor
 		SendTimeout:    sendTimeout,
 		Security: Security{SSLServerCertDN: props.SSLServerCertDN,
 			SSLServerDNMatch: props.SSLServerDNMatch, SSLAllowWeakDNMatch: props.SSLAllowWeakDNMatch,
-			WalletLocation: props.WalletLocation, MyWalletDirectory: props.WalletLocation},
+			WalletLocation: props.WalletLocation, MyWalletDirectory: props.WalletLocation,
+			TokenAuth: config.Credentials.TokenAuth, TokenLocation: config.Credentials.TokenLocation},
 		Compression: props.Compression, Enable: props.Enable,
 		CompressionLevels: parseStringList(props.CompressionLevels),
 		SourceRoute:       target.sourceRoute,

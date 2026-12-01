@@ -107,7 +107,7 @@ func (c *TTLCache[T]) Get(key string) (value T, found bool) {
 		Odl.Finest("cache miss", "key", key)
 		return zero, false
 	}
-
+	Odl.Finest("cache hit", "key", key)
 	return entry.value, true
 }
 
