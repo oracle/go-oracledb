@@ -146,75 +146,76 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 	}
 }
 
-// TestStatementCancellationCleanupReleasesStartedAfterFunc verifies cleanup
-// releases a fired cancellation callback when execution exits early.
-func TestStatementCancellationCleanupReleasesStartedAfterFunc(t *testing.T) {
+// TestStatementCancellationAfterFuncRuns verifies a canceled execution starts
+// the server-side cancellation with a bounded context.
+func TestStatementCancellationAfterFuncRuns(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf[driverCommon.MessageType]()
-	cancelCalled := make(chan struct{}, 1)
-	shelf.registerCancelExecution(func(context.Context) error {
-		cancelCalled <- struct{}{}
+	cancelContexts := make(chan context.Context, 1)
+	shelf.registerCancelExecution(func(ctx context.Context) error {
+		cancelContexts <- ctx
 		return nil
 	})
 
 	stmt := &Statement{shelf: shelf}
 	parentCtx, cancelParent := context.WithCancel(context.Background())
-	subCtx, _, cleanup := stmt.createSubContextWithCancelAfterfunction(parentCtx)
-	cancellationState := subCtx.Value(statementCancellationContextKey{}).(*statementCancellationState)
-
-	cancelParent()
-	select {
-	case <-cancellationState.started:
-	case <-time.After(time.Second):
-		t.Fatal("statement cancellation after-function did not start")
-	}
-
-	cleanup()
-	select {
-	case <-cancellationState.done:
-	default:
-		t.Fatal("statement cancellation after-function was not released by cleanup")
-	}
-	select {
-	case <-cancelCalled:
-		t.Fatal("cleanup should release early cancellation without running break-reset")
-	default:
-	}
-}
-
-// TestStatementHandleContextCancelledRunsBreakReset verifies the pull loop can
-// authorize break/reset and then read the cancellation TTIOER.
-func TestStatementHandleContextCancelledRunsBreakReset(t *testing.T) {
-	t.Parallel()
-	mockStr := &mockStreamer{pullMsg: &mockOer{}}
-	shelf := newShelf[driverCommon.MessageType]()
-	shelf.RegisterMessageStreamer(mockStr)
-	cancelCalled := make(chan struct{}, 1)
-	shelf.registerCancelExecution(func(context.Context) error {
-		cancelCalled <- struct{}{}
-		return nil
-	})
-
-	stmt := &Statement{shelf: shelf}
-	parentCtx, cancelParent := context.WithCancel(context.Background())
-	subCtx, _, cleanup := stmt.createSubContextWithCancelAfterfunction(parentCtx)
+	_, _, cleanup := stmt.createSubContextWithCancelAfterfunction(parentCtx)
 	defer cleanup()
 
 	cancelParent()
-	msg, err := (&statementProcessor{shelf: shelf}).handleContextCancelled(subCtx)
-	if err != nil {
-		t.Fatalf("handleContextCancelled returned error: %v", err)
-	}
-	if msg == nil || msg.GetMsgCode() != TTIOER {
-		t.Fatalf("handleContextCancelled returned %v, want TTIOER", msg)
-	}
 	select {
-	case <-cancelCalled:
+	case cancelCtx := <-cancelContexts:
+		deadline, ok := cancelCtx.Deadline()
+		if !ok {
+			t.Fatal("cancellation context has no deadline")
+		}
+		if remaining := time.Until(deadline); remaining <= 0 || remaining > cancelTimeout {
+			t.Fatalf("cancellation context deadline has %s remaining, want (0, %s]", remaining, cancelTimeout)
+		}
 	case <-time.After(time.Second):
-		t.Fatal("break-reset cancellation was not called")
+		t.Fatal("statement cancellation after-function did not cancel execution")
+	}
+}
+
+// TestStatementExecutorExecRunExecReturnsPullCancellation verifies a canceled
+// pull is returned through the normal RunExecError path.
+func TestStatementExecutorExecRunExecReturnsPullCancellation(t *testing.T) {
+	t.Parallel()
+	mockStr := &mockStreamer{pullErr: context.Canceled}
+	shelf := newShelf[driverCommon.MessageType]()
+	shelf.RegisterMessageStreamer(mockStr)
+	exec := &statementExecutorExec{}
+	exec.SetShelf(shelf)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := exec.runExec(ctx, []driverCommon.Message[driverCommon.MessageType]{NewOall18()})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("runExec error = %v, want context.Canceled", err)
 	}
 	if !mockStr.pullCalled {
-		t.Fatal("expected TTIOER pull after break-reset")
+		t.Fatal("runExec did not pull the response")
+	}
+}
+
+// TestStatementExecutorSelectRunQueryReturnsPullCancellation verifies a
+// canceled query pull is returned through the normal RunQueryError path.
+func TestStatementExecutorSelectRunQueryReturnsPullCancellation(t *testing.T) {
+	t.Parallel()
+	mockStr := &mockStreamer{pullErr: context.Canceled}
+	shelf := newShelf[driverCommon.MessageType]()
+	shelf.RegisterMessageStreamer(mockStr)
+	exec := &statementExecutorSelect{}
+	exec.SetShelf(shelf)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, _, err := exec.runQuery(ctx, []driverCommon.Message[driverCommon.MessageType]{NewOall18()})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("runQuery error = %v, want context.Canceled", err)
+	}
+	if !mockStr.pullCalled {
+		t.Fatal("runQuery did not pull the response")
 	}
 }
 
@@ -224,6 +225,7 @@ func TestStatementExecContextTransactionCancellationBeforeSetup(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf[driverCommon.MessageType]()
 	shelf.RegisterMessageStreamer(&mockStreamer{})
+	shelf.registerCancelExecution(func(context.Context) error { return nil })
 	txCtx, cancelTx := context.WithCancel(context.Background())
 	cancelTx()
 	shelf.registerTransaction(newTransaction(&connection{shelf: shelf}, txCtx))

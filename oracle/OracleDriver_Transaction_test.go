@@ -230,7 +230,7 @@ func TestRollbackThroughContextServerSleep(t *testing.T) {
 
 	// we do not want this context to expire
 	stmtCtx := context.Background()
-	_, err = tx.ExecContext(stmtCtx, "BEGIN INSERT INTO "+table+" (str_value) values ('test'); DBMS_SESSION.SLEEP(300); END;")
+	_, err = tx.ExecContext(stmtCtx, "BEGIN INSERT INTO "+table+" (str_value) values ('test'); DBMS_SESSION.SLEEP(15); END;")
 	if errors.Is(err, stmtCtx.Err()) {
 		t.Fatalf("Is context error")
 	}

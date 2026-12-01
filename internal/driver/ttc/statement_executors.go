@@ -44,6 +44,7 @@ import (
 	"database/sql/driver"
 	sqldriver "database/sql/driver"
 	"errors"
+	"fmt"
 	"reflect"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
@@ -982,6 +983,22 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 	return state, returnedCursorID, err
 }
 
+func (e *statementProcessor) handleContextCancelled(ctx context.Context) (driverCommon.Message[driverCommon.MessageType], error) {
+	var msg driverCommon.Message[driverCommon.MessageType]
+	var err error
+	if cancelTimeout > 0 {
+		fmt.Printf("cancel timeout %d\n", cancelTimeout)
+		cancelContext, cancel := context.WithTimeout(context.Background(), cancelTimeout)
+		defer cancel()
+		msg, err = e.shelf.GetMessageStreamer().Pull(cancelContext, TTIOER)
+		if err != nil {
+			fmt.Printf("Error reading message %v", err)
+			err = common.NewOracleError(oracleErrors.RowsCloseFailed, err)
+		}
+	}
+	return msg, err
+}
+
 // ExecContext executes DDLs/Others.
 func (e *statementExecutorExec) ExecContext(ctx context.Context, query *qualifiedSQLStatement, namedValues []driver.NamedValue) (sqldriver.Result, error) {
 	// validate the arguments against the parsed bind placeholders.
@@ -1203,27 +1220,6 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 	common.Odl.Fine("runExec: End of function", "rowsAffected", rowsAffected)
 	execResult.result = &ttcResult{rowsAffected: rowsAffected, shelf: e.shelf}
 	return execResult, nil
-}
-
-// handleContextCancelled cancels statement execution and reads TTIOER message
-//
-//	returned by the server
-func (e *statementProcessor) handleContextCancelled(ctx context.Context) (driverCommon.Message[driverCommon.MessageType], error) {
-	cancellationState, ok := ctx.Value(statementCancellationContextKey{}).(*statementCancellationState)
-	if ok && cancellationState != nil {
-		common.Odl.Fine("Context error received using break-reset protocol, allow after function to start")
-		// allow after func to start break-reset
-		cancellationCtx, started := cancellationState.requestBreakReset()
-		if !started {
-			return nil, ctx.Err()
-		}
-		defer cancellationCtx.CancelFunc()
-		common.Odl.Fine("Break-reset completed, fetch OER")
-		// The context has been cancelled, cancel current execution and return
-		// error
-		return e.shelf.GetMessageStreamer().Pull(cancellationCtx.Context, TTIOER)
-	}
-	return nil, ctx.Err()
 }
 
 // handleDCB refreshes the SELECT statement's result metadata and creates a
