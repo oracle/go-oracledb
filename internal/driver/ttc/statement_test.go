@@ -47,6 +47,7 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 	"golang.org/x/text/language"
 )
@@ -79,6 +80,8 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 	}
 	mockStr := &mockStreamer{}
 	shelf := newShelf[driverCommon.MessageType]()
+	properties := oracleconfig.OracleDriverProperties{StatementCancellationTimeout: 100}
+	shelf.UpdateConnectionProperties(&properties)
 	shelf.RegisterMessageStreamer(mockStr)
 	shelf.RegisterMessageFactory(mockFac)
 
@@ -143,37 +146,6 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 				t.Errorf("_isValid = %v, want %v", conn._isValid, !tt.wantInvalid)
 			}
 		})
-	}
-}
-
-// TestStatementCancellationAfterFuncRuns verifies a canceled execution starts
-// the server-side cancellation with a bounded context.
-func TestStatementCancellationAfterFuncRuns(t *testing.T) {
-	t.Parallel()
-	shelf := newShelf[driverCommon.MessageType]()
-	cancelContexts := make(chan context.Context, 1)
-	shelf.registerCancelExecution(func(ctx context.Context) error {
-		cancelContexts <- ctx
-		return nil
-	})
-
-	stmt := &Statement{shelf: shelf}
-	parentCtx, cancelParent := context.WithCancel(context.Background())
-	_, _, cleanup := stmt.createSubContextWithCancelAfterfunction(parentCtx)
-	defer cleanup()
-
-	cancelParent()
-	select {
-	case cancelCtx := <-cancelContexts:
-		deadline, ok := cancelCtx.Deadline()
-		if !ok {
-			t.Fatal("cancellation context has no deadline")
-		}
-		if remaining := time.Until(deadline); remaining <= 0 || remaining > cancelTimeout {
-			t.Fatalf("cancellation context deadline has %s remaining, want (0, %s]", remaining, cancelTimeout)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("statement cancellation after-function did not cancel execution")
 	}
 }
 

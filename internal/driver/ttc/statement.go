@@ -41,16 +41,10 @@ package ttc
 import (
 	"context"
 	"database/sql/driver"
-	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
-)
-
-const (
-	// The timeout for statement cancellation
-	cancelTimeout = time.Second * 100
 )
 
 // Statement represents a SQL statement bound to a connection and query text.
@@ -132,8 +126,8 @@ Implementation details:
 Callers must fully consume and Close the returned Rows.
 */
 func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	subContext, cancelSubContext, cleanup := s.createSubContextWithCancelAfterfunction(ctx)
-	defer cleanup()
+	subContext, cancelSubContext := context.WithCancel(ctx)
+	defer cancelSubContext()
 
 	if s.shelf.isInTransaction() {
 		// if in a transaction, add an after function on the transaction context
@@ -231,8 +225,8 @@ Implementation details:
 The returned Result may expose rows-affected metadata when the server provides it.
 */
 func (s *Statement) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	subContext, cancelSubContext, cleanup := s.createSubContextWithCancelAfterfunction(ctx)
-	defer cleanup()
+	subContext, cancelSubContext := context.WithCancel(ctx)
+	defer cancelSubContext()
 
 	if s.shelf.isInTransaction() {
 		// if in a transaction, add an after function on the transaction context
@@ -278,40 +272,4 @@ func (s *Statement) Query(args []driver.Value) (driver.Rows, error) {
 		nvs[i] = driver.NamedValue{Ordinal: i + 1, Value: v}
 	}
 	return s.QueryContext(context.Background(), nvs)
-}
-
-// createSubContextWithCancelAfterfunction creates a sub context and attaches an
-// after function that will handle the statement cancellation in case of context
-// cancellation. When the context is canceled, the after-function attempts a
-// server-side break/reset. Cleanup stops the after-function and cancels the
-// child context.
-//
-// Parameters:
-//   - ctx the parent context
-//
-// Returns:
-//   - the new child context
-//   - function that cancels the sub-context
-//   - cleanup function that stops the after-function and cancels the child context
-func (s *Statement) createSubContextWithCancelAfterfunction(ctx context.Context) (context.Context, context.CancelFunc, func()) {
-
-	common.Odl.Debug("Creating cancellable sub context")
-	subContext, cancelSubContext := context.WithCancel(ctx)
-
-	// attach and after function to the new context
-	stop := context.AfterFunc(subContext, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
-		defer cancel()
-		common.Odl.Debug("Break-reset after function started")
-		err := s.shelf.cancelExecution(ctx)
-		if err != nil {
-			common.Odl.Error("Error during statement cancellation.", "error", err)
-		}
-	})
-	cleanup := func() {
-		stop()
-		cancelSubContext()
-	}
-	// return the subcontext, its cancel function, and after-function cleanup
-	return subContext, cancelSubContext, cleanup
 }

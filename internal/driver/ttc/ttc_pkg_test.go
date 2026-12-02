@@ -649,7 +649,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestNeedToSendOACs_TypeChanged", Categories: "unitary", Exclusive: false, Fn: TestNeedToSendOACs_TypeChanged},
 	{Name: "TestNewConnectionReturnsServerTimezoneError", Categories: "unitary", Exclusive: false, Fn: TestNewConnectionReturnsServerTimezoneError},
 	{Name: "TestPasswordAuthenticatorValidatePasswordLength", Categories: "unitary", Exclusive: false, Fn: TestPasswordAuthenticatorValidatePasswordLength},
-	{Name: "TestStatementCancellationAfterFuncRuns", Categories: "unitary", Exclusive: false, Fn: TestStatementCancellationAfterFuncRuns},
 	{Name: "TestStatementExecContextTransactionCancellationBeforeSetup", Categories: "unitary", Exclusive: false, Fn: TestStatementExecContextTransactionCancellationBeforeSetup},
 	{Name: "TestStatementExecutor_Select_SuccessOERWithoutDCB", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutor_Select_SuccessOERWithoutDCB},
 	{Name: "TestStatementExecutorExecRunExecReturnsPullCancellation", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutorExecRunExecReturnsPullCancellation},

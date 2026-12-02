@@ -69,6 +69,9 @@ type OracleDriverProperties struct {
 	//
 	// The default is 32 MiB.
 	DefaultLobPrefetchSize int `default:"33554432" validator:"validateZeroOrPositive"  help:"default prefetch size"`
+	// StatementCancellationTimeout sets the timeout, in seconds, for cancelling
+	// a statement after its context is cancelled.
+	StatementCancellationTimeout int `propertyName:"statementCancellationTimeout" default:"10" validator:"validateZeroOrPositive" help:"sets the timeout duration in seconds for statement cancellation"`
 }
 
 func (config OracleDriverProperties) String() string {
@@ -81,6 +84,10 @@ func (config OracleDriverProperties) IsStrictNullValueHandling() bool {
 
 func (config OracleDriverProperties) GetDefaultLobPrefetchSize() int {
 	return config.DefaultLobPrefetchSize
+}
+
+func (config OracleDriverProperties) GetStatementCancellationTimeout() int {
+	return config.StatementCancellationTimeout
 }
 
 // OracleConnectionProperties contains Oracle Net connection properties used to

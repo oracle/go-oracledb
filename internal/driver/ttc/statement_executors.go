@@ -44,7 +44,6 @@ import (
 	"database/sql/driver"
 	sqldriver "database/sql/driver"
 	"errors"
-	"fmt"
 	"reflect"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
@@ -228,10 +227,6 @@ func (e *refCursorExecutor) SetSessionContext(session *driverCommon.SessionConte
 // Fetch reads the opened server cursor through the normal SELECT protocol path
 // and stores the returned data in rows.
 func (e *refCursorExecutor) Fetch(ctx context.Context, rows *ttcRowsRefCursor) error {
-	// The statement is created to be able to create a cancellable sub-context.
-	statement := &Statement{shelf: e.selectExecutor.shelf}
-	fetchCtx, _, cleanup := statement.createSubContextWithCancelAfterfunction(ctx)
-	defer cleanup()
 	// The statement is already executed, the next operation is fetch only.
 	e.selectExecutor.opts = fetchRows | noPLSQLMode
 	e.selectExecutor.al8i4 = buildAl8i4(_maxfetchSize, true, 0, 0)
@@ -243,7 +238,7 @@ func (e *refCursorExecutor) Fetch(ctx context.Context, rows *ttcRowsRefCursor) e
 		return common.NewOracleError(oracleErrors.RunQueryError, err, "create-messages")
 	}
 	// Fetch the rows. The ignored argument is the cursor ID, which won't be resent.
-	state, _, err := e.selectExecutor.runQuery(fetchCtx, messages)
+	state, _, err := e.selectExecutor.runQuery(ctx, messages)
 	if err != nil && !isNoDataFoundError(err) {
 		return err
 	}
@@ -931,12 +926,9 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 			if errors.Is(err, ctx.Err()) {
 				// The context has been cancelled, cancel current execution and return
 				// error
-				msg, err = e.handleContextCancelled(ctx)
+				return nil, -1, e.shelf.cancelExecution(ctx)
 			}
-			if err != nil {
-				// Return error
-				return nil, -1, common.NewOracleError(oracleErrors.RunQueryError, err, "pull")
-			}
+			return nil, -1, common.NewOracleError(oracleErrors.RunQueryError, err, "pull")
 		}
 		common.Odl.Fine("runQuery: Pulled message", "msgCode", msg.GetMsgCode())
 		switch msg.GetMsgCode() {
@@ -981,22 +973,6 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 		state.rows.numOfRows = len(state.rows.rowData)
 	}
 	return state, returnedCursorID, err
-}
-
-func (e *statementProcessor) handleContextCancelled(ctx context.Context) (driverCommon.Message[driverCommon.MessageType], error) {
-	var msg driverCommon.Message[driverCommon.MessageType]
-	var err error
-	if cancelTimeout > 0 {
-		fmt.Printf("cancel timeout %d\n", cancelTimeout)
-		cancelContext, cancel := context.WithTimeout(context.Background(), cancelTimeout)
-		defer cancel()
-		msg, err = e.shelf.GetMessageStreamer().Pull(cancelContext, TTIOER)
-		if err != nil {
-			fmt.Printf("Error reading message %v", err)
-			err = common.NewOracleError(oracleErrors.RowsCloseFailed, err)
-		}
-	}
-	return msg, err
 }
 
 // ExecContext executes DDLs/Others.
@@ -1157,12 +1133,9 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 		// map pull failure -> OGD-00060 RunExecError("pull")
 		if err != nil {
 			if errors.Is(err, ctx.Err()) {
-				msg, err = e.handleContextCancelled(ctx)
+				return nil, e.shelf.cancelExecution(ctx)
 			}
-			if err != nil {
-				// Return error
-				return nil, common.NewOracleError(oracleErrors.RunExecError, err, "pull")
-			}
+			return nil, common.NewOracleError(oracleErrors.RunExecError, err, "pull")
 		}
 		common.Odl.Fine("runExec: Pulled message", "msgCode", msg.GetMsgCode())
 
