@@ -386,10 +386,12 @@ func dumpActivePooledConnections(privdb *sql.DB, t *testing.T) {
 	var tag sql.NullString
 	var connection_status sql.NullString
 
-	allRows, _ := privdb.QueryContext(context.Background(),
+	allRows, err := privdb.QueryContext(context.Background(),
 		"SELECT cclass_name, pool_name, purity, tag, connection_status FROM v$cpool_conn_info")
 	defer allRows.Close()
-
+	if err != nil {
+		t.Fatalf("select v$cpool_conn_info failed: %v", err)
+	}
 	for allRows.Next() {
 		err := allRows.Scan(&attachedClass, &poolName, &purity, &tag, &connection_status)
 		if err == nil {
