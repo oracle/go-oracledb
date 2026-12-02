@@ -452,8 +452,8 @@ func (r *ttcRows) ColumnTypeLength(index int) (int64, bool) {
 		}
 	case DtyLng, DtyLbi, DtyClob,
 		DtyBlob, DtyBFil, DtyJSON, DtyVec:
-		// These types have no declared byte length. A TTC buffer or locator
-		// size does not describe the maximum length of the value.
+		// These types have no declared byte length. A type with locator
+		// does not describe the maximum length of the value.
 		return math.MaxInt64, true
 	}
 	// for other types, the length is fixed, hence 0.
