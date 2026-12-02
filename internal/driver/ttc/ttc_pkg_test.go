@@ -682,7 +682,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIlob_SetDefinition_NilDefinition", Categories: "unitary", Exclusive: false, Fn: TestTTIlob_SetDefinition_NilDefinition},
 	{Name: "TestTTIoer_getConnectionShouldBeDropped", Categories: "unitary", Exclusive: false, Fn: TestTTIoer_getConnectionShouldBeDropped},
 	{Name: "TestTTIrxd_MarshalTo_LargeCLR", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_LargeCLR},
-	{Name: "TestTTIrxd_ProcessDMLPlSqlIndicator_ReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_ProcessDMLPlSqlIndicator_ReadError},
+	{Name: "TestTTIrxd_UnmarshalColumn_OUTBindIndicatorReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalColumn_OUTBindIndicatorReadError},
 	{Name: "TestTTIrxd_SetNumberofReturningArgs_SwitchesMode", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_SetNumberofReturningArgs_SwitchesMode},
 	{Name: "TestTTIrxd_UnmarshalFrom_Returning_DataReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalFrom_Returning_DataReadError},
 	{Name: "TestTTIrxd_UnmarshalFrom_Returning_IndicatorReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalFrom_Returning_IndicatorReadError},

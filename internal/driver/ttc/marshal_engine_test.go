@@ -1148,8 +1148,8 @@ func TestUnmarshalCLRColumnDataRejectsInvalidLongChunkLengths(t *testing.T) {
 
 func TestUnmarshalCLRColumnDataRejectsAggregateLengthAboveMaximum(t *testing.T) {
 	t.Parallel()
-	fullChunks := _maximumLongCLRAggregateLength / _maximumLongCLRChunkLength
-	finalLength := (_maximumLongCLRAggregateLength % _maximumLongCLRChunkLength) + 1
+	fullChunks := _maxCLRColumnLength / _maximumLongCLRChunkLength
+	finalLength := (_maxCLRColumnLength % _maximumLongCLRChunkLength) + 1
 	dataBuffer := &aggregateLimitDataBuffer{
 		chunkLength: _maximumLongCLRChunkLength,
 		fullChunks:  fullChunks,

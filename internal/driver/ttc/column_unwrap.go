@@ -81,7 +81,7 @@ type columnUnwrapContext struct {
 	index        int              // Zero-based column position used in diagnostics.
 	sessCharSet  driverCommon.UB2 // Session database character set used when the LOB omits its charset ID.
 	sessNCharSet driverCommon.UB2 // Session national character set used for the NCLOB charset fallback.
-	plSqlBind    bool             // Column is a PL/SQL OUT bind rather than a SQL result row.
+	isPlSql      bool             // Current RXD operation carries PL/SQL OUT-bind results.
 }
 
 /*
@@ -91,8 +91,8 @@ Description:
 
 	Implementations consume exactly one column's wire representation and return its
 	raw bytes or constructed value together with optional LOB metadata. They normalize
-	SQL NULL data to nil and leave row storage to the caller. Type-specific framing,
-	such as JSON indicators, belongs to the handler; outer PL/SQL indicators do not.
+	SQL NULL data to nil, consume any applicable PL/SQL OUT-bind indicator, and leave
+	row storage to the caller.
 
 Parameters:
   - ctx: Request context used while reading from the wire.
@@ -108,6 +108,19 @@ Errors:
 */
 type columnUnwrapFunc func(context.Context, driverCommon.Marshaller, columnUnwrapContext) (columnPayload, error)
 
+// consumePlSqlOutBindIndicator consumes the generic indicator after a PL/SQL OUT bind.
+func consumePlSqlOutBindIndicator(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext, payload columnPayload) (columnPayload, error) {
+	if !env.isPlSql || !env.column.isOutBind {
+		return payload, nil
+	}
+	if _, err := mar.UnmarshalSB2(ctx); err != nil {
+		common.Odl.Error("consumePlSqlOutBindIndicator: failed to read PL/SQL OUT-bind indicator",
+			"error", err, "stage", "plsql-out-bind-indicator", "index", env.index)
+		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
+	}
+	return payload, nil
+}
+
 // unwrapRefCursorColumn decodes a REF CURSOR using the protocol-specific DCB
 // supplied by its registered versioned unwrap handler.
 func unwrapRefCursorColumn(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext, dcb *tTIdcb) (columnPayload, error) {
@@ -122,16 +135,16 @@ func unwrapRefCursorColumn(ctx context.Context, mar driverCommon.Marshaller, env
 		if cursorID != 0 {
 			return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, nil, TTCMsgTypeDescription[TTIRXD])
 		}
-		return columnPayload{}, nil
+		return consumePlSqlOutBindIndicator(ctx, mar, env, columnPayload{})
 	}
 	if cursorID == 0 {
-		return columnPayload{}, nil
+		return consumePlSqlOutBindIndicator(ctx, mar, env, columnPayload{})
 	}
 	columns, err := dcb.getColumnContexts()
 	if err != nil {
 		return columnPayload{}, err
 	}
-	return columnPayload{data: newRefCursorRows(driverCommon.SB4(cursorID), columns)}, nil
+	return consumePlSqlOutBindIndicator(ctx, mar, env, columnPayload{data: newRefCursorRows(driverCommon.SB4(cursorID), columns)})
 }
 
 // unwrapRefCursorColumn12 decodes REF CURSOR metadata for TTC versions 12-16.
@@ -188,7 +201,7 @@ func unwrapCLRColumn(ctx context.Context, mar driverCommon.Marshaller, env colum
 		"length", length,
 		"data", colData)
 	payload = byteColumnPayload(colData)
-	return payload, nil
+	return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
 }
 
 /*
@@ -227,7 +240,7 @@ func unwrapClobColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 	if lob.LobLength == 0 {
 		payload.data = nil
 		payload.lob = lob
-		return payload, nil
+		return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
 	}
 
 	// prefetched: always for V1
@@ -300,7 +313,7 @@ func unwrapClobColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 
 	payload.lob = lob
 
-	return payload, nil
+	return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
 
 }
 
@@ -338,7 +351,7 @@ func unwrapBlobColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 	if lob.LobLength == 0 {
 		payload.data = nil
 		payload.lob = lob
-		return payload, nil
+		return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
 	}
 
 	// prefetched: always for V1
@@ -378,7 +391,7 @@ func unwrapBlobColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 
 	payload.lob = lob
 
-	return payload, nil
+	return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
 
 }
 
@@ -415,7 +428,7 @@ func unwrapJSONColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 	}
 	if lob.LobLength == 0 {
 		payload.lob = lob
-		return payload, nil
+		return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
 	}
 
 	if lob.PrefetchLength, err = mar.UnmarshalUB8(ctx); err != nil {
@@ -448,7 +461,7 @@ func unwrapJSONColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 	}
 
 	payload.lob = lob
-	return payload, nil
+	return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
 }
 
 /*
@@ -482,7 +495,7 @@ func unwrapLongColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 
-	if env.plSqlBind {
+	if env.isPlSql && env.column.isOutBind {
 		if len(data) == 0 {
 			// A NULL LONG OUT value has an SB2 indicator followed by a UB4 return code.
 			if _, err := mar.UnmarshalSB2(ctx); err != nil {

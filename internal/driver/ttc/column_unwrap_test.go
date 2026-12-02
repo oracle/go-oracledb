@@ -223,8 +223,8 @@ func TestColumnUnwrapWire(t *testing.T) {
 	}
 }
 
-// TestColumnUnwrapDispatch verifies that the dispatcher publishes only a
-// successfully read payload, and that PL/SQL indicators remain outside handlers.
+// TestColumnUnwrapDispatch verifies that the selected handler decodes a payload
+// and consumes its applicable PL/SQL OUT-bind indicator.
 func TestColumnUnwrapDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -252,7 +252,8 @@ func TestColumnUnwrapDispatch(t *testing.T) {
 	}
 	rxd.setCodecFactory(factory)
 	rxd.setNumberofReturningArgs(1)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyJSON}})
+	rxd.isPlSql = true
+	rxd.setColumnContexts([]columnContext{{DataType: DtyJSON, isOutBind: true}})
 	// Native JSON has no inner indicators; only the outer PL/SQL indicator follows.
 	mar := createMarshaller([]byte{0, 0, 0x55}, 0, 0)
 	if err := rxd.UnmarshalFrom(ctx, mar); err != nil {
@@ -460,8 +461,7 @@ func TestColumnUnwrapExecutors(t *testing.T) {
 	}
 }
 
-// TestColumnUnwrapPLSQLFailures checks the row-level indicator boundary for
-// fresh and BVC rows; indicator bytes must not be consumed by scalar handlers.
+// TestColumnUnwrapPLSQLFailures checks indicator reads for fresh and BVC-present rows.
 func TestColumnUnwrapPLSQLFailures(t *testing.T) {
 	t.Parallel()
 	for _, bvc := range []bool{false, true} {
@@ -469,7 +469,8 @@ func TestColumnUnwrapPLSQLFailures(t *testing.T) {
 			rxd := newTTIrxd().(*tTIrxd)
 			rxd.setCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
 			rxd.setNumberofReturningArgs(1)
-			rxd.setColumnContexts([]columnContext{{DataType: DtyVCS}})
+			rxd.isPlSql = true
+			rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, isOutBind: true}})
 			rxd.setPrevRow([]columnPayload{{}})
 			bits := driverCommon.NewBitSet(1)
 			bits.SetBytes(0, []byte{1})

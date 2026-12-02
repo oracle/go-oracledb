@@ -54,9 +54,6 @@ type unmarshalTypes interface {
 	driverCommon.UB1 | driverCommon.UB2 | driverCommon.UB4 | driverCommon.UB8 | driverCommon.SB1 | driverCommon.SB2 | driverCommon.SB4
 }
 
-// MaxCLRColumnLength is the maximum payload length accepted for a CLR column.
-const MaxCLRColumnLength driverCommon.UB4 = 2_147_483_647
-
 // numericTypeRepresentation describes how a TTC numeric type is encoded and
 // bounds.
 type numericTypeRepresentation struct {
@@ -113,14 +110,14 @@ const (
 	// Chunk size
 	_chunkSize = 32767
 
+	// _maxCLRColumnLength is the maximum payload length accepted for a CLR column.
+	_maxCLRColumnLength = 2_147_483_647
+
 	// maximum accepted long-CLR chunk size
 	_maximumLongCLRChunkLength = _chunkSize * _longCLRAggregateLengthMultiplier
 
 	// multiplier used to leave additional permissible space for long-CLR aggregate limits.
 	_longCLRAggregateLengthMultiplier = 2
-
-	// maximum accepted aggregate long-CLR size for scalar values.
-	_maximumLongCLRAggregateLength = 2_147_483_647
 
 	// UNIVERSAL negative number flag
 	_negativeValueIndicator byte = 0x80
@@ -896,12 +893,12 @@ func (m *MarshalEngine) UnmarshalCLR(ctx context.Context, bytes driverCommon.B1A
 // Parameters:
 //   - ctx: The request context used for buffer reads.
 func (m *MarshalEngine) UnmarshalCLRColumnData(ctx context.Context) (driverCommon.B1Array, int, error) {
-	// Long CLR data should stay within _maximumLongCLRAggregateLength for scalar
+	// Long CLR data should stay within _maxCLRColumnLength for scalar
 	// data or the configured LOB prefetch allowance, including the shared
 	// _longCLRAggregateLengthMultiplier headroom. Larger payloads suggest the
 	// server is possibly compromised.
 	maxAllowedCLRLength := math.Max(
-		_maximumLongCLRAggregateLength,
+		_maxCLRColumnLength,
 		float64(m._defaultLobPrefetchSize)*_longCLRAggregateLengthMultiplier,
 	)
 	// first byte is either length or marker (0xFE)
