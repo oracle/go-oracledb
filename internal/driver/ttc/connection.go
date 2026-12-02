@@ -261,6 +261,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 		}
 		return c.shelf.LocalizeError(err)
 	}
+	c._isValid = false
 	return ctx.Err()
 }
 

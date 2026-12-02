@@ -70,43 +70,97 @@ func (f queryContextFunc) QueryContext(ctx context.Context, query *qualifiedSQLS
 	return f(ctx, query, args)
 }
 
-// Tests cancelCurrentExecution
-// Checks that ns.CancelOperation has been called and that possible errors have
-// been treated correctly
+// TestConnection_cancelCurrentExecution verifies cancellation responses, error
+// handling, timeout behavior, and connection validity.
 func TestConnection_cancelCurrentExecution(t *testing.T) {
 	t.Parallel()
-	mockFac := &mockFactory{
-		returnMsg: NewOall18(),
-	}
-	mockStr := &mockStreamer{}
-	shelf := newShelf[driverCommon.MessageType]()
-	properties := oracleconfig.OracleDriverProperties{StatementCancellationTimeout: 100}
-	shelf.UpdateConnectionProperties(&properties)
-	shelf.RegisterMessageStreamer(mockStr)
-	shelf.RegisterMessageFactory(mockFac)
+	pullError := errors.New("mock pull error")
 
 	tests := []struct {
-		name        string
-		cancelErr   error
-		wantErr     bool
-		wantInvalid bool
+		name            string
+		timeout         int
+		noProperties    bool
+		cancelErr       error
+		pullErr         error
+		responseErr     error
+		callerCancelled bool
+		wantErr         error
+		wantErrorCode   string
+		wantCancelCalls int32
+		wantPullCalled  bool
+		wantInvalid     bool
 	}{
 		{
-			name:        "successful cancel",
-			cancelErr:   nil,
-			wantErr:     false,
-			wantInvalid: false,
+			name:            "server cancellation response",
+			timeout:         100,
+			responseErr:     common.NewOERMessageError("ORA-01013", "user requested cancel of current operation"),
+			wantErrorCode:   "ORA-01013",
+			wantCancelCalls: 1,
+			wantPullCalled:  true,
 		},
 		{
-			name:        "cancel with error",
-			cancelErr:   errors.New("mock cancel error"),
-			wantErr:     true,
-			wantInvalid: true,
+			name:            "cancel with error",
+			timeout:         100,
+			cancelErr:       errors.New("mock cancel error"),
+			wantErrorCode:   string(oracleErrors.CancelOperationError),
+			wantCancelCalls: 1,
+			wantInvalid:     true,
+		},
+		{
+			name:            "pull error",
+			timeout:         100,
+			pullErr:         pullError,
+			wantErr:         pullError,
+			wantCancelCalls: 1,
+			wantPullCalled:  true,
+			wantInvalid:     true,
+		},
+		{
+			name:            "caller cancellation does not interrupt configured cancellation",
+			timeout:         100,
+			callerCancelled: true,
+			responseErr:     common.NewOERMessageError("ORA-01013", "user requested cancel of current operation"),
+			wantErrorCode:   "ORA-01013",
+			wantCancelCalls: 1,
+			wantPullCalled:  true,
+		},
+		{
+			name:            "unexpected empty cancellation response",
+			timeout:         100,
+			wantErrorCode:   string(oracleErrors.ProtocolViolation),
+			wantCancelCalls: 1,
+			wantPullCalled:  true,
+			wantInvalid:     true,
+		},
+		{
+			name:            "zero timeout returns caller context error",
+			timeout:         0,
+			callerCancelled: true,
+			wantErr:         context.Canceled,
+			wantInvalid:     true,
+		},
+		{
+			name:            "properties unavailable returns caller context error",
+			noProperties:    true,
+			callerCancelled: true,
+			wantErr:         context.Canceled,
+			wantInvalid:     true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			mockStr := &mockStreamer{
+				pullMsg: &mockOer{err: tt.responseErr},
+				pullErr: tt.pullErr,
+			}
+			shelf := newShelf[driverCommon.MessageType]()
+			if !tt.noProperties {
+				properties := oracleconfig.OracleDriverProperties{StatementCancellationTimeout: tt.timeout}
+				shelf.UpdateConnectionProperties(&properties)
+			}
+			shelf.RegisterMessageStreamer(mockStr)
+
 			ns := &mockNetworkSession{
 				disconnectErr: nil,
 				sleepDuration: 0,
@@ -115,31 +169,46 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 			ns.disconnectCalls.Store(0)
 			conn := newTestConnection(shelf, nil, ns)
 
-			// Clean error message so that connection close succeeds
-			mockStr.pullMsg = &mockOer{}
 			ctx := context.Background()
+			if tt.callerCancelled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
 			err := conn.cancelCurrentExecution(ctx)
 
-			if ns.cancelCalls.Load() != 1 {
-				t.Errorf("Wrong number of calls to CancelOperations expected 1 but was %d", ns.cancelCalls.Load())
+			if got := ns.cancelCalls.Load(); got != tt.wantCancelCalls {
+				t.Errorf("CancelOperation calls = %d, want %d", got, tt.wantCancelCalls)
 			}
-			if (err != nil) != tt.wantErr {
-				t.Errorf("cancelCurrentExecution() error = %v, wantErr %v", err, tt.wantErr)
+			if mockStr.pullCalled != tt.wantPullCalled {
+				t.Errorf("Pull called = %v, want %v", mockStr.pullCalled, tt.wantPullCalled)
 			}
-			if tt.wantErr && err != nil {
-				if sqlError, ok := err.(oracleErrors.SQLError); ok {
-					if sqlError.ErrorCode() != string(oracleErrors.CancelOperationError) {
-						t.Errorf("Wrong error code, expected %s but was %s", string(oracleErrors.CancelOperationError), sqlError.ErrorCode())
-					}
-					cause := errors.Unwrap(sqlError)
-					if cause == nil {
-						t.Errorf("Expected error to have a cause")
-					}
-					if !errors.Is(cause, tt.cancelErr) {
-						t.Errorf("Expected cause to be cancelErr")
-					}
-				} else {
-					t.Errorf("Expected error to be SQLError")
+			if tt.wantErrorCode != "" {
+				if err == nil {
+					t.Fatal("cancelCurrentExecution() error = nil, want a SQL error")
+				}
+				sqlError, ok := err.(oracleErrors.SQLError)
+				if !ok {
+					t.Fatalf("Expected error to be SQLError, got %T", err)
+				}
+				if sqlError.ErrorCode() != tt.wantErrorCode {
+					t.Errorf("Error code = %s, want %s", sqlError.ErrorCode(), tt.wantErrorCode)
+				}
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Errorf("cancelCurrentExecution() error = %v, want error matching %v", err, tt.wantErr)
+			}
+			if tt.cancelErr != nil && err != nil {
+				sqlError, ok := err.(oracleErrors.SQLError)
+				if !ok {
+					t.Fatalf("Expected error to be SQLError, got %T", err)
+				}
+				cause := errors.Unwrap(sqlError)
+				if cause == nil {
+					t.Fatal("Expected error to have a cause")
+				}
+				if !errors.Is(cause, tt.cancelErr) {
+					t.Error("Expected cause to be cancelErr")
 				}
 			}
 			if conn._isValid != !tt.wantInvalid {
