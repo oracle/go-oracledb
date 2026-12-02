@@ -82,8 +82,6 @@ func RunCategoryExecutor(t *testing.T, categories TestCategoryList, cases []Cate
 				regularCases = append(regularCases, c)
 			}
 			testCount++
-		} else {
-			t.Logf("No enabled category for test case %s", c.Name)
 		}
 	}
 
