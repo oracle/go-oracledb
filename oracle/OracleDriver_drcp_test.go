@@ -157,7 +157,6 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
-
 	// waiting for this to be merged in workflow from main
 	var poolName string = "DRCP_POOL_GOORACLEDB_1"
 	if len(TestingConfig.Database.DrcpPoolName) > 0 {
