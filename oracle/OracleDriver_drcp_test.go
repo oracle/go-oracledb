@@ -159,7 +159,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 
 	// waiting for this to be merged in workflow from main
 	var poolName string = "DRCP_POOL_GOORACLEDB_1"
-	if len(TestingConfig.Database.DrcpPoolName) > 0{
+	if len(TestingConfig.Database.DrcpPoolName) > 0 {
 		poolName = TestingConfig.Database.DrcpPoolName
 	}
 
@@ -243,7 +243,7 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 
 	// waiting for this to be merged in workflow from main
 	var poolName string = "DRCP_POOL_GOORACLEDB_1"
-	if len(TestingConfig.Database.DrcpPoolName) > 0{
+	if len(TestingConfig.Database.DrcpPoolName) > 0 {
 		poolName = TestingConfig.Database.DrcpPoolName
 	}
 
