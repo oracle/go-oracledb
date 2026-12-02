@@ -84,7 +84,9 @@ const (
 // driver.ErrBadConn.
 func (c *connection) IsValid() bool {
 
-	c.isValid()
+	if !c.isValid() {
+		return false
+	}
 
 	// Use one timeout context for all request-end callbacks.
 	ctx, cancel := context.WithTimeout(common.BackgroundContext, _isValidTimeout)
@@ -92,6 +94,7 @@ func (c *connection) IsValid() bool {
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
 	common.Odl.Finest("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
+		c._isValid = false
 		return false
 	}
 
