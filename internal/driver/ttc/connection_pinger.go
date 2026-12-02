@@ -84,7 +84,9 @@ const (
 // driver.ErrBadConn.
 func (c *connection) IsValid() bool {
 
-	c.isValid()
+	if !c.isValid() {
+		return false
+	}
 
 	if c._drcpState == _drcpEnabled {
 		ctx, cancel := context.WithTimeout(context.Background(), _isValidTimeout)
@@ -103,6 +105,7 @@ func (c *connection) IsValid() bool {
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
 	common.Odl.Finest("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
+		c._isValid = false
 		return false
 	}
 
