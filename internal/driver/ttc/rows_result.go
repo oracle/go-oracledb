@@ -42,6 +42,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"io"
+	"math"
 	"reflect"
 	"time"
 
@@ -443,10 +444,20 @@ func (r *ttcRows) ColumnTypeLength(index int) (int64, bool) {
 	if index < 0 || index >= len(r.columnContexts) {
 		return 0, false
 	}
-	if r.columnContexts[index].Length <= 0 {
-		return 0, false
+	column := r.columnContexts[index]
+	switch column.DataType {
+	case DtyChr, DtyBin, DtyBuri: // VARCHAR2/NVARCHAR2, RAW, UROWID
+		if column.Length > 0 {
+			return column.Length, true
+		}
+	case DtyLng, DtyLbi, DtyClob,
+		DtyBlob, DtyBFil, DtyJSON, DtyVec:
+		// These types have no declared byte length. A type with locator
+		// does not describe the maximum length of the value.
+		return math.MaxInt64, true
 	}
-	return r.columnContexts[index].Length, true
+	// for other types, the length is fixed, hence 0.
+	return 0, false
 }
 
 // ColumnTypeNullable implements RowsColumnTypeNullable. It returns whether the
