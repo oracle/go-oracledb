@@ -192,7 +192,7 @@ func (ms *MessageStreamer) Pull(ctx context.Context, expectedMessageTypes ...dri
 			return nil, common.NewOracleError(oracleErrors.StreamerReadError, errHeader, nil)
 		}
 
-		common.Odl.Info("new incoming message ", "header", nextHeader)
+		common.Odl.Debug("new incoming message", "header", nextHeader)
 
 		var isExpectedMessageType = _isExpectedType(expectedMessageTypes, nextHeader.GetType())
 

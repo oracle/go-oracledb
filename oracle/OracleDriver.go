@@ -41,13 +41,10 @@ package oracle
 import (
 	"database/sql"
 	"database/sql/driver"
-	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
-	"github.com/oracle/go-oracledb/v26/internal/driver/network/naming"
 	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
@@ -169,6 +166,8 @@ func (drv *Driver) OpenConnector(dsn string) (driver.Connector, error) {
 
 	var confToUse *oracleconfig.OracleDriverConfig
 	if drv.connectorConfig != nil {
+		// Apply process-level overlays to a private config copy, never to the
+		// caller-owned configuration passed to NewDriverWithConfig.
 		confToUse = drv.connectorConfig.Clone()
 	} else {
 		confToUse = NewOracleDriverConfig()
@@ -182,80 +181,21 @@ func (drv *Driver) OpenConnector(dsn string) (driver.Connector, error) {
 		return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, err, dsn)
 	}
 
-	var cred = make([]string, 2)
-	var dsnToUse = dsn
-
-	if len(dsnToUse) != 0 {
-		// grab user/password if any
-		parts := strings.SplitN(dsn, "@", 2)
-		if len(parts) == 2 {
-			cred = strings.SplitN(parts[0], "/", 2)
-			if len(cred) != 2 {
-				return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, nil, dsn)
-			}
-			if len(cred[0]) == 0 {
-				return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, nil, dsn)
-			}
-			dsnToUse = parts[1]
-
-			// Credentials in config is not authorized when also specified
-			// in dsn
-			if confToUse.Credentials.User != "" || confToUse.Credentials.Password != "" {
-				return nil, common.NewOracleError(oracleErrors.ConflictingConnectionParameterSource, nil, "credentials")
-			}
-
-			// assign credentials
-			// precedence is given to foreign source
-			// initialize with what we have in the Data Source Name if any
-			if len(cred[0]) != 0 {
-				confToUse.Credentials.User = cred[0]
-			}
-			if len(cred[1]) != 0 {
-				confToUse.Credentials.Password = cred[1]
-			}
-		}
-	} else {
-		// fallback to DNS in config then
-		if len(confToUse.ConnectDescriptor) > 0 {
-			common.Odl.Debug("falling back to Data Source Name from configuration")
-			dsnToUse = confToUse.ConnectDescriptor
-		}
-	}
-
-	if len(dsnToUse) == 0 {
-		// no way we can go on there
-		return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, nil, "Data Source Name is empty")
-	}
-
-	connectionParts := strings.SplitN(dsnToUse, "?", 2)
-	connectDescriptor := connectionParts[0]
-	if len(connectionParts) == 2 && len(connectionParts[1]) > 0 {
-		queryMap, err := oracleconfig.QueryStringToMap(connectionParts[1])
-		if err != nil {
-			return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, err, dsn)
-		}
-		if err := confToUse.AssignFromMap(queryMap); err != nil {
-			return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, err, dsn)
-		}
-	}
-
-	confToUse.ConnectDescriptor = connectDescriptor
-
-	if validateErr := confToUse.Validate(); validateErr != nil {
-		return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, validateErr, dsn)
-	}
-
-	// let network layer parse it now.
-	// build again a Data Source Name that network layer can understand
-	// TODO: make network layer use the same and do not parse again.
-	parsed, err := naming.ParseDSNString(fmt.Sprintf("%s?%s", connectDescriptor, confToUse.ToNSConnectionParameters()))
+	connectionPlans, err := oracleconfig.HandleDsn(dsn, confToUse)
 	if err != nil {
 		common.Odl.Debug("Failed to parse DSN", "err", err)
 		return nil, err
 	}
+
 	if common.Odl.Enabled(common.BackgroundContext, slog.LevelDebug) {
-		common.Odl.Debug("new connector created", "configuration", confToUse.String())
+		common.Odl.Debug("new connector created", "configuration", connectionPlans.BaseConfig)
 	}
 
-	return buildOracleConnector(drv, parsed, confToUse), nil
+	if validateErr := connectionPlans.BaseConfig.Validate(); validateErr != nil {
+		return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, validateErr, dsn)
+	}
+
+	common.Odl.Fine("connection descriptions", "count", len(connectionPlans.Plan.Descriptions))
+
+	return buildOracleConnector(drv, connectionPlans)
 }

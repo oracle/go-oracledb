@@ -189,7 +189,7 @@ func (c *TTLCache[T]) removeOldest() {
 	}
 
 	if !first {
-		Odl.Debug("oldest discarded", "key", oldestKey)
+		Odl.Finest("oldest discarded", "key", oldestKey)
 		delete(c.entries, oldestKey)
 		c.recomputeNextExpiration()
 	}
@@ -323,7 +323,7 @@ func (c *LRUCache[T]) Put(key string, value T) T {
 
 	// Evict the least recently used entry when the cache exceeds its capacity.
 	if c.order.Len() == c.maxSize {
-		Odl.Debug("cache overflow")
+		Odl.Finest("cache overflow")
 		c.removeOldest()
 	}
 

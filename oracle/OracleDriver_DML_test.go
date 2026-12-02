@@ -270,7 +270,6 @@ func TestDriver_Prepared_Insert_Select_Named(t *testing.T) {
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
 	}
-
 	db, err := openTestDBWithConfig(TestingConfig)
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)

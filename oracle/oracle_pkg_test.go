@@ -59,6 +59,7 @@ func TestMain(m *testing.M) {
 }
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestDriver_ConfigurationConnectsWithDifferentDSNs", Categories: "functional", Exclusive: true, Fn: TestDriver_ConfigurationConnectsWithDifferentDSNs},
 	{Name: "TestDriver_ConfigurationWithConnectorBasic", Categories: "functional", Exclusive: true, Fn: TestDriver_ConfigurationWithConnectorBasic},
 	{Name: "TestDriver_ConfigurationWithConnectorWithEnvOverwrite", Categories: "functional", Exclusive: true, Fn: TestDriver_ConfigurationWithConnectorWithEnvOverwrite},
 	{Name: "TestDriver_ConfigurationWithConnectorWithFlagOverwrite", Categories: "functional", Exclusive: true, Fn: TestDriver_ConfigurationWithConnectorWithFlagOverwrite},
@@ -326,6 +327,12 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_OSON_NullDistinction", Categories: "functional", Exclusive: false, Fn: TestDriver_OSON_NullDistinction},
 	{Name: "TestDriver_OpenConnectorPreservesQuotedInParameters", Categories: "unitary", Exclusive: false, Fn: TestDriver_OpenConnectorPreservesQuotedInParameters},
 	{Name: "TestDriver_Select_BLOB_Type", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BLOB_Type},
+	{Name: "TestDriver_OpenConnectorCommonParamsFromConf", Categories: "functional", Exclusive: false, Fn: TestDriver_OpenConnectorCommonParamsFromConf},
+	{Name: "TestDriver_OpenConnectorCommonParamsFromTSNDSN", Categories: "functional", Exclusive: false, Fn: TestDriver_OpenConnectorCommonParamsFromTSNDSN},
+	{Name: "TestDriver_OpenConnectorCommonParamsFromEZCDSN", Categories: "functional", Exclusive: false, Fn: TestDriver_OpenConnectorCommonParamsFromEZCDSN},
+	{Name: "TestDriver_OpenConnectorTransportConnectTimeoutFromConf", Categories: "functional", Exclusive: false, Fn: TestDriver_OpenConnectorTransportConnectTimeoutFromConf},
+	{Name: "TestDriver_OpenConnectorTransportConnectTimeoutFromTSNDSN", Categories: "functional", Exclusive: false, Fn: TestDriver_OpenConnectorTransportConnectTimeoutFromTSNDSN},
+	{Name: "TestDriver_OpenConnectorTransportConnectTimeoutFromEZCDSN", Categories: "functional", Exclusive: false, Fn: TestDriver_OpenConnectorTransportConnectTimeoutFromEZCDSN},
 }
 
 func TestCategoryExecutor(t *testing.T) {
