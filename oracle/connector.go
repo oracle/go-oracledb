@@ -196,8 +196,8 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 			attemptCtx, cancel = context.WithTimeoutCause(ctx, timeout,
 				common.NewCtxTimeoutCauseError("ConnectTimeout", uint(timeout/time.Millisecond), sessionUid))
 		}
-		if common.OdlT(sessionUid).Enabled(context.Background(), common.OlFine) {
-			common.OdlT(sessionUid).Fine("Connector.Connect",
+		if common.OdlT(sessionUid).Enabled(context.Background(), common.OlInfo) {
+			common.OdlT(sessionUid).Info("Connector.Connect",
 				"transportOptions",
 				attempt.GetTransportOptions())
 		}

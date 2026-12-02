@@ -99,7 +99,10 @@ type connectRequest struct {
 	// listener refusal errors. These values are not transmitted in the packet.
 	errorData connectErrorData
 }
-
+func (cr connectRequest) String() string {
+	return fmt.Sprintf("connectRequest {descriptor:%s, connectionID: %s}",
+		string(cr.descriptor), cr.connectionID)
+}
 // connectErrorData contains CONNECT_DATA values needed in localized listener
 // refusal messages.
 type connectErrorData struct {
@@ -526,6 +529,9 @@ func (ns *networkSession) handleResend(ctx context.Context, p *resendPacket, con
 }
 func (ns *networkSession) connect(ctx context.Context, address transport.Address, request connectRequest) error {
 	var err error
+
+	common.OdlT("NS").Info("connect", "address", address.String(),"request",request.String())
+
 	err = ns.transportConnect(ctx, address)
 	if err != nil {
 		return err
