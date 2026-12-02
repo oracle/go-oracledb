@@ -157,6 +157,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
+
 	// waiting for this to be merged in workflow from main
 	var poolName string = "DRCP_POOL_GOORACLEDB_1"
 	if len(TestingConfig.Database.DrcpPoolName) > 0 {
@@ -196,6 +197,15 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 					t.Errorf("close db: %v", err)
 				}
 			}()
+
+			dbInfo, err := getRemoteDBDetails(db)
+			if err != nil {
+				t.Fatalf("get details of DB failed [%v]", err)
+			}
+			if !dbInfo.IsPrivileged {
+				t.Skipf("DB connection is not privileged")
+			}
+
 			t.Logf("Grabbing cnx from DB")
 			cnx, err := db.Conn(context.Background())
 			if err != nil {
@@ -275,6 +285,15 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 					t.Errorf("close db: %v", err)
 				}
 			}()
+
+			dbInfo, err := getRemoteDBDetails(db)
+			if err != nil {
+				t.Fatalf("get details of DB failed [%v]", err)
+			}
+			if !dbInfo.IsPrivileged {
+				t.Skipf("DB connection is not privileged")
+			}
+
 			cnx, err := db.Conn(context.Background())
 			if err != nil {
 				t.Fatalf("get dedicated sql connection failed: %v", err)
