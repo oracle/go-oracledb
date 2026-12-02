@@ -160,6 +160,10 @@ func prepareBindDataForTest(sp *statementProcessor, args []sqldriver.Value) ([][
 // Bind preparation - normalization
 // ------------------------------
 
+// TestPrepareBindsAndOAC_Float64Range verifies that float64 inputs within the
+// Oracle NUMBER range use a NUMBER bind. Non-finite and out-of-range inputs
+// must use an eight-byte BINARY_DOUBLE bind and round-trip bit for bit.
+// OUT-only destinations ignore their initial value, while IN OUT binds use it.
 func TestPrepareBindsAndOAC_Float64Range(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf[common.MessageType]().RegisterCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
