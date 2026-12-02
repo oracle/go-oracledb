@@ -55,22 +55,29 @@ import (
 	osql "github.com/oracle/go-oracledb/v26/oracle/sql"
 )
 
+// euscHashSupported marks server support for end-user security context hashes.
+const euscHashSupported = 0x01
+
 // deepDataSecurity holds connection-wide end-user security context selection.
 type deepDataSecurity struct {
-	connection      *connection
-	context         osql.EndUserSecurityContext
-	hashSupported   bool
-	previousContext *[sha256.Size]byte
+	connection    *connection
+	context       osql.EndUserSecurityContext
+	hashSupported bool
 }
 
 // newDeepDataSecurity initializes the connection state from the authentication response.
 func newDeepDataSecurity(conn *connection) *deepDataSecurity {
 	dds := &deepDataSecurity{connection: conn}
-	if flag, err := conn.sessCtx.GetSessionProperties().GetTrimmedString("AUTH_CLIENT_EUSC_FLAG"); err == nil {
-		if value, err := strconv.Atoi(flag); err == nil {
-			dds.hashSupported = value&0x01 != 0
-		}
+	flag, err := conn.sessCtx.GetSessionProperties().GetTrimmedString("AUTH_CLIENT_EUSC_FLAG")
+	if err != nil {
+		return dds
 	}
+	value, err := strconv.Atoi(flag)
+	if err != nil {
+		common.Odl.Warn("Unable to parse AUTH_CLIENT_EUSC_FLAG", "error", err)
+		return dds
+	}
+	dds.hashSupported = value&euscHashSupported != 0
 	return dds
 }
 
@@ -116,7 +123,6 @@ func (c *connection) clearEndUserSecurityContext() {
 	}
 
 	c.shelf._deepDataSecurity.context = osql.EndUserSecurityContext{}
-	c.shelf._deepDataSecurity.previousContext = nil
 }
 
 // checkDeepDataSecuritySupport requires server support and a TLS connection.
@@ -133,21 +139,21 @@ func (c *connection) checkDeepDataSecuritySupport() error {
 
 // preparePiggyback selects a context and creates its OXSCTX message.
 // It returns nil when neither an explicit context nor a provider is present.
-func (dds *deepDataSecurity) preparePiggyback(ctx context.Context) (*ttiOXSCTX, *[sha256.Size]byte, error) {
+func (dds *deepDataSecurity) preparePiggyback(ctx context.Context) (*ttiOXSCTX, error) {
 	// an explicitly selected context takes precedence over the provider
 	selected := dds.context
 	if selected.DatabaseAccessToken == "" {
 		registry := dds.connection.shelf.getProviderRegistry()
 		if registry == nil {
-			return nil, nil, nil
+			return nil, nil
 		}
 		provider, err := registry.Get(reflect.TypeOf((*providers.DeepDataSecurityProvider)(nil)).Elem())
 		if err != nil {
-			return nil, nil, common.NewOracleError(oracleErrors.InternalError, err)
+			return nil, common.NewOracleError(oracleErrors.InternalError, err)
 		}
 		if provider == nil {
 			// no explicit context or provider is available
-			return nil, nil, nil
+			return nil, nil
 		}
 		if common.Odl.Enabled(context.Background(), common.OlDebug) {
 			common.Odl.Debug("Deep Data Security: calling context provider")
@@ -155,16 +161,16 @@ func (dds *deepDataSecurity) preparePiggyback(ctx context.Context) (*ttiOXSCTX, 
 		selected, err = provider.(providers.DeepDataSecurityProvider).EndUserSecurityContext(ctx)
 		if err != nil {
 			common.Odl.Debug("Deep Data Security: provider failed")
-			return nil, nil, common.NewOracleError(oracleErrors.InternalError, err)
+			return nil, common.NewOracleError(oracleErrors.InternalError, err)
 		}
 	}
 
 	// check support for provider contexts as well as explicit contexts
 	if err := dds.connection.checkDeepDataSecuritySupport(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !isValidEndUserSecCtx(selected) {
-		return nil, nil, common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, nil)
+		return nil, common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, nil)
 	}
 	useHash := dds.hashSupported && selected.NamedUser.Username == ""
 	var authHash string
@@ -172,24 +178,15 @@ func (dds *deepDataSecurity) preparePiggyback(ctx context.Context) (*ttiOXSCTX, 
 		authHash = secCtxHash(selected)
 	}
 
-	// compare the full payload before selecting the smaller representation
-	fullPayload, err := encodeEndUserSecCtx(selected, true)
+	// Always send the full context; the database discards it when the hash matches.
+	payload, err := encodeEndUserSecCtx(selected)
 	if err != nil {
-		return nil, nil, err
-	}
-	fingerprint := sha256.Sum256(fullPayload)
-	sendFull := !useHash || dds.previousContext == nil || *dds.previousContext != fingerprint
-	payload := fullPayload
-	if !sendFull {
-		payload, err = encodeEndUserSecCtx(selected, false)
-		if err != nil {
-			return nil, nil, err
-		}
+		return nil, err
 	}
 
 	message, err := dds.connection.shelf.GetMessageFactory().GetMessageForFunction(TTIPFN, oXsctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	msg := message.(*ttiOXSCTX)
 	msg.pairs = nil
@@ -198,36 +195,26 @@ func (dds *deepDataSecurity) preparePiggyback(ctx context.Context) (*ttiOXSCTX, 
 	}
 	msg.pairs = append(msg.pairs, newKeywordValuePairWithName("ORCL_XS_AUTHZ_CONTEXT", "", payload, 0))
 	if common.Odl.Enabled(context.Background(), common.OlDebug) {
-		common.Odl.Debug("Deep Data Security: context prepared", "hash enabled", useHash, "full context", sendFull)
+		common.Odl.Debug("Deep Data Security: context prepared", "hash enabled", useHash)
 	}
-	if !useHash {
-		return msg, nil, nil
-	}
-	return msg, &fingerprint, nil
+	return msg, nil
 }
 
-// queueSecurityContext queues the context and returns a function that records the round trip outcome.
-func (dds *deepDataSecurity) queueSecurityContext(ctx context.Context, streamer MessageStreamerInterface, code oracleErrors.ErrorCode) (func(bool), error) {
+// queueSecurityContext queues any selected context before the statement.
+func (dds *deepDataSecurity) queueSecurityContext(ctx context.Context, streamer MessageStreamerInterface, code oracleErrors.ErrorCode) error {
 	if dds == nil {
-		return func(bool) {}, nil
+		return nil
 	}
-	msg, pending, err := dds.preparePiggyback(ctx)
+	msg, err := dds.preparePiggyback(ctx)
 	if err != nil {
-		dds.previousContext = nil
-		return nil, dds.connection.shelf.LocalizeError(err)
+		return dds.connection.shelf.LocalizeError(err)
 	}
 	if msg != nil {
 		if err := streamer.Push(ctx, msg); err != nil {
-			dds.previousContext = nil
-			return nil, common.NewOracleError(code, err, "push")
+			return common.NewOracleError(code, err, "push")
 		}
 	}
-	return func(success bool) {
-		dds.previousContext = nil
-		if success {
-			dds.previousContext = pending
-		}
-	}, nil
+	return nil
 }
 
 // secCtxHash computes the hash of the context tokens and data roles
@@ -275,33 +262,31 @@ func isValidEndUserSecCtx(selected osql.EndUserSecurityContext) bool {
 }
 
 // encodeEndUserSecCtx encodes a previously validated security context as OSON.
-func encodeEndUserSecCtx(secCtx osql.EndUserSecurityContext, full bool) ([]byte, error) {
+func encodeEndUserSecCtx(secCtx osql.EndUserSecurityContext) ([]byte, error) {
 	// prepare the payload map with the required fields
 	payload := map[string]any{"ver": "1.0"}
 
-	if full {
-		payload["database_access_token"] = secCtx.DatabaseAccessToken
-		if secCtx.EndUserToken != "" {
-			payload["end_user_token"] = secCtx.EndUserToken
+	payload["database_access_token"] = secCtx.DatabaseAccessToken
+	if secCtx.EndUserToken != "" {
+		payload["end_user_token"] = secCtx.EndUserToken
+	}
+	if secCtx.NamedUser.Username != "" {
+		payload["end_user_name"] = secCtx.NamedUser.Username
+		if secCtx.NamedUser.LookupKey != "" {
+			payload["end_user_contextid"] = secCtx.NamedUser.LookupKey
 		}
-		if secCtx.NamedUser.Username != "" {
-			payload["end_user_name"] = secCtx.NamedUser.Username
-			if secCtx.NamedUser.LookupKey != "" {
-				payload["end_user_contextid"] = secCtx.NamedUser.LookupKey
-			}
-		}
+	}
 
-		// sort and deduplicate a copy to preserve the selected roles
-		if len(secCtx.DataRoles) > 0 {
-			roles := slices.Clone(secCtx.DataRoles)
-			slices.Sort(roles)
-			roles = slices.Compact(roles)
-			values := make([]any, len(roles))
-			for i, role := range roles {
-				values[i] = role
-			}
-			payload["data_roles"] = values
+	// sort and deduplicate a copy to preserve the selected roles
+	if len(secCtx.DataRoles) > 0 {
+		roles := slices.Clone(secCtx.DataRoles)
+		slices.Sort(roles)
+		roles = slices.Compact(roles)
+		values := make([]any, len(roles))
+		for i, role := range roles {
+			values[i] = role
 		}
+		payload["data_roles"] = values
 	}
 
 	// prepare attributes in a stable order

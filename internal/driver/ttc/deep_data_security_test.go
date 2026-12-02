@@ -166,7 +166,7 @@ func TestDDSProviderAndReset(t *testing.T) {
 	if err := conn.SetEndUserSecurityContext(osql.EndUserSecurityContext{DatabaseAccessToken: "explicit"}); err != nil {
 		t.Fatal(err)
 	}
-	msg, _, err := state.preparePiggyback(ctx)
+	msg, err := state.preparePiggyback(ctx)
 	if err != nil || provider.calls != 0 {
 		t.Fatalf("prepare error = %v, calls = %d", err, provider.calls)
 	}
@@ -174,7 +174,7 @@ func TestDDSProviderAndReset(t *testing.T) {
 
 	// the transport is checked again before an already selected context is sent
 	conn.ns.(*mockNetworkSession).tls = false
-	if msg, _, err := state.preparePiggyback(ctx); msg != nil {
+	if msg, err := state.preparePiggyback(ctx); msg != nil {
 		t.Fatal("insecure transport prepared a context")
 	} else {
 		ddsAssertError(t, err, oracleErrors.DeepDataSecurityRequiresTLS)
@@ -190,7 +190,7 @@ func TestDDSProviderAndReset(t *testing.T) {
 	}
 	for _, token := range []string{"provider-one", "provider-two"} {
 		provider.selected.DatabaseAccessToken = token
-		msg, _, err = state.preparePiggyback(ctx)
+		msg, err = state.preparePiggyback(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestDDSProviderAndReset(t *testing.T) {
 		t.Fatalf("provider calls = %d, request context = %v", provider.calls, provider.ctx == ctx)
 	}
 	provider.err = common.NewOracleError(oracleErrors.InternalError, nil)
-	if msg, _, err := state.preparePiggyback(ctx); msg != nil || !errors.Is(err, provider.err) {
+	if msg, err := state.preparePiggyback(ctx); msg != nil || !errors.Is(err, provider.err) {
 		t.Fatalf("message = %v, error = %v", msg, err)
 	}
 }
@@ -301,7 +301,7 @@ func TestDDSPayload(t *testing.T) {
 	// caller changes must not alter the selected roles or attributes
 	selected.DataRoles[0] = "changed"
 	delete(attributes, "A.CONTEXT")
-	msg, _, err := state.preparePiggyback(context.Background())
+	msg, err := state.preparePiggyback(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestDDSPayload(t *testing.T) {
 	if err := conn.SetEndUserSecurityContext(osql.EndUserSecurityContext{DatabaseAccessToken: "db", EndUserToken: "user-token"}); err != nil {
 		t.Fatal(err)
 	}
-	msg, _, err = state.preparePiggyback(context.Background())
+	msg, err = state.preparePiggyback(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,9 +430,8 @@ func TestDDSHashNegotiation(t *testing.T) {
 		want  bool
 	}{
 		{name: "absent"},
-		{name: "disabled", value: driverCommon.B1Array("0")},
-		{name: "enabled", value: driverCommon.B1Array("1"), want: true},
-		{name: "other bits", value: "3", want: true},
+		{name: "disabled", value: driverCommon.B1Array("2")},
+		{name: "enabled", value: "3", want: true},
 		{name: "invalid", value: "bad"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -485,7 +484,7 @@ func ddsAssertHashMessage(t *testing.T, msg *ttiOXSCTX, hash string, payload map
 	ddsAssertPayload(t, &ttiOXSCTX{pairs: msg.pairs[1:]}, payload)
 }
 
-// TestDDSHashRoundTrips checks full and reduced contexts across query and exec.
+// TestDDSHashRoundTrips checks full contexts and hashes across query and exec.
 func TestDDSHashRoundTrips(t *testing.T) {
 	t.Parallel()
 	for _, operation := range []string{"query", "exec"} {
@@ -529,14 +528,14 @@ func TestDDSHashRoundTrips(t *testing.T) {
 				t.Fatal(err)
 			}
 			ddsAssertHashMessage(t, msg, expectedHash, full)
-			// the next use retains the hash and omits unchanged credentials
+			// repeated use still sends the full context with the hash
 			msg, err = run()
 			if err != nil {
 				t.Fatal(err)
 			}
-			ddsAssertHashMessage(t, msg, expectedHash, map[string]any{"ver": "1.0"})
+			ddsAssertHashMessage(t, msg, expectedHash, full)
 
-			// changed attributes require a full context and remain in reduced sends
+			// changed attributes are included on every send
 			doc, err := json.NewJSON(map[string]any{"department": "sales"})
 			if err != nil {
 				t.Fatal(err)
@@ -556,7 +555,7 @@ func TestDDSHashRoundTrips(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ddsAssertHashMessage(t, msg, expectedHash, map[string]any{"ver": "1.0", "attributes": full["attributes"]})
+			ddsAssertHashMessage(t, msg, expectedHash, full)
 
 			// a refreshed token must replace the full context and its hash
 			provider.selected.EndUserToken = "refreshed"
@@ -596,22 +595,19 @@ func TestDDSHashRoundTrips(t *testing.T) {
 			}
 			ddsAssertHashMessage(t, msg, expectedHash, full)
 
-			// a cancelled request cannot leave reusable state
+			// a cancelled request does not affect the next full context
 			cancelled, cancel := context.WithCancel(context.Background())
 			cancel()
 			runCtx = cancelled
 			_, _ = run()
 			runCtx = context.Background()
-			if state.previousContext != nil {
-				t.Fatal("cancelled call retained the previous context")
-			}
 			msg, err = run()
 			if err != nil {
 				t.Fatal(err)
 			}
 			ddsAssertHashMessage(t, msg, expectedHash, full)
 
-			// a failed call forces a full context on the next call
+			// a failed call is followed by another full context
 			for _, stage := range []string{"push", "flush", "pull", "server"} {
 				failure := common.NewOracleError(oracleErrors.InternalError, nil)
 				switch stage {
@@ -624,8 +620,8 @@ func TestDDSHashRoundTrips(t *testing.T) {
 				case "server":
 					streamer.pullMsg = &mockOer{err: failure}
 				}
-				if _, err = run(); err == nil || state.previousContext != nil {
-					t.Fatalf("%s failure left reusable state: %v", stage, err)
+				if _, err = run(); err == nil {
+					t.Fatalf("%s failure returned unexpected error: %v", stage, err)
 				}
 				streamer.pushErr, streamer.flushErr, streamer.pullErr = nil, nil, nil
 				streamer.pullMsg = &mockOer{}
@@ -636,11 +632,11 @@ func TestDDSHashRoundTrips(t *testing.T) {
 				ddsAssertHashMessage(t, msg, expectedHash, full)
 			}
 
-			// a no data response is treated conservatively as an uncertain result
+			// a no data response is followed by another full context
 			if operation == "query" {
 				streamer.pullMsg = &mockOer{err: common.NewOracleError(oracleErrors.NoDataFound, nil)}
-				if _, err = run(); !isNoDataFoundError(err) || state.previousContext != nil {
-					t.Fatalf("no data left reusable state: %v", err)
+				if _, err = run(); !isNoDataFoundError(err) {
+					t.Fatalf("unexpected no data error: %v", err)
 				}
 				streamer.pullMsg = &mockOer{}
 				msg, err = run()
@@ -650,7 +646,7 @@ func TestDDSHashRoundTrips(t *testing.T) {
 				ddsAssertHashMessage(t, msg, expectedHash, full)
 			}
 
-			// explicit clear and session reset forget prior optimization state
+			// explicit clear and session reset keep provider contexts complete
 			conn.ClearEndUserSecurityContext()
 			msg, err = run()
 			if err != nil {
@@ -666,10 +662,10 @@ func TestDDSHashRoundTrips(t *testing.T) {
 			}
 			ddsAssertHashMessage(t, msg, expectedHash, full)
 
-			// a call without a provider forgets the previous context
+			// a call without a provider sends no context
 			conn.shelf.registerProviderRegistry(nil)
-			if _, err = run(); err != nil || state.previousContext != nil {
-				t.Fatalf("call without context retained state: %v", err)
+			if msg, err = run(); err != nil || msg != nil {
+				t.Fatalf("call without context: message = %v, error = %v", msg, err)
 			}
 			conn.shelf.registerProviderRegistry(registry)
 			msg, err = run()
