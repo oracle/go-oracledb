@@ -156,6 +156,11 @@ func TestStatementExecutorExecRunExecReturnsPullCancellation(t *testing.T) {
 	mockStr := &mockStreamer{pullErr: context.Canceled}
 	shelf := newShelf[driverCommon.MessageType]()
 	shelf.RegisterMessageStreamer(mockStr)
+	cancelExecutionCalled := false
+	shelf.registerCancelExecution(func(ctx context.Context) error {
+		cancelExecutionCalled = true
+		return ctx.Err()
+	})
 	exec := &statementExecutorExec{}
 	exec.SetShelf(shelf)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -168,6 +173,9 @@ func TestStatementExecutorExecRunExecReturnsPullCancellation(t *testing.T) {
 	if !mockStr.pullCalled {
 		t.Fatal("runExec did not pull the response")
 	}
+	if !cancelExecutionCalled {
+		t.Fatal("runExec did not cancel the execution")
+	}
 }
 
 // TestStatementExecutorSelectRunQueryReturnsPullCancellation verifies a
@@ -177,6 +185,11 @@ func TestStatementExecutorSelectRunQueryReturnsPullCancellation(t *testing.T) {
 	mockStr := &mockStreamer{pullErr: context.Canceled}
 	shelf := newShelf[driverCommon.MessageType]()
 	shelf.RegisterMessageStreamer(mockStr)
+	cancelExecutionCalled := false
+	shelf.registerCancelExecution(func(ctx context.Context) error {
+		cancelExecutionCalled = true
+		return ctx.Err()
+	})
 	exec := &statementExecutorSelect{}
 	exec.SetShelf(shelf)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -188,6 +201,9 @@ func TestStatementExecutorSelectRunQueryReturnsPullCancellation(t *testing.T) {
 	}
 	if !mockStr.pullCalled {
 		t.Fatal("runQuery did not pull the response")
+	}
+	if !cancelExecutionCalled {
+		t.Fatal("runQuery did not cancel the execution")
 	}
 }
 
