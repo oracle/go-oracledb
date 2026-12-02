@@ -1065,9 +1065,9 @@ func init() {
 	}
 	if err := BindOacRegistry.Register(reflect.TypeFor[converters.BinaryDoubleBind](), MinTTCProtocolVersion, bindOacType{
 		bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable {
-			return newTTIoac(DtyIbDouble, converters.BinaryDoubleLength)
+			return newTTIoac(DtyIbDouble, converters.MaxBinaryDoubleLength)
 		},
-		maxLength: converters.BinaryDoubleLength,
+		maxLength: converters.MaxBinaryDoubleLength,
 	}); err != nil {
 		common.Odl.Warn("Failed to register binary double bind OAC", "error", err)
 	}

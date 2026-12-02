@@ -201,8 +201,8 @@ func TestPrepareBindsAndOAC_Float64Range(t *testing.T) {
 				t.Fatalf("bind type = %d, want %d", oac.dataType, tc.dty)
 			}
 			if tc.dty == DtyIbDouble {
-				if oac.maxLength != converters.BinaryDoubleLength {
-					t.Fatalf("bind length = %d, want %d", oac.maxLength, converters.BinaryDoubleLength)
+				if oac.maxLength != converters.MaxBinaryDoubleLength {
+					t.Fatalf("bind length = %d, want %d", oac.maxLength, converters.MaxBinaryDoubleLength)
 				}
 				got, err := converters.DecodeBinaryDouble(rows[0][0])
 				if err != nil || math.Float64bits(got) != math.Float64bits(tc.want) {
