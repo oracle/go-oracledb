@@ -697,25 +697,69 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare on insert has failed: %v", err)
 	}
-
+	t.Logf("Insert prepare done")
 	for n := 1; n <= 30; n++ {
-		if _, err := ins.Exec(n); err != nil {
+		_, err := ins.Exec(n)
+		if err != nil {
 			t.Fatalf("insert(%d) = %v", n, err)
+			t.Logf("Insert exec [%v] done", n)
 		}
+
 	}
 	ins.Close()
 	if err != nil {
 		return
 	}
+
 	sel, err := db.Prepare("SELECT count FROM " + table + " ORDER BY count DESC")
 	if err != nil {
 		t.Fatalf("prepare on select has failed: %v", err)
 	}
-
+	defer sel.Close()
+	t.Logf("select prepare done")
 	for n := 1; n <= 30; n++ {
-		if _, err := sel.Query(); err != nil {
+		rows, err := sel.Query()
+		if err != nil || rows.Err() != nil {
 			t.Fatalf("select(%d) = %v", n, err)
+			t.Logf("select exec [%v] done", n)
+		}
+		rows.Close()
+	}
+
+	// now try with bound select
+	bsel, err := db.Prepare("SELECT count FROM " + table + " WHERE count = :n")
+	if err != nil {
+		t.Fatalf("prepare SELECT: %v", err)
+	}
+	defer bsel.Close()
+
+	for _, want := range []int64{1, 2} {
+		var got int64
+		if err := bsel.QueryRow(want).Scan(&got); err != nil {
+			t.Fatalf("SELECT with n=%d: %v", want, err)
+		}
+		if got != want {
+			t.Fatalf("SELECT with n=%d returned %d", want, got)
 		}
 	}
-	sel.Close()
+
+	plsql, err := db.Prepare("BEGIN :result := :input + 1; END;")
+	if err != nil {
+		t.Fatalf("prepare PL/SQL: %v", err)
+	}
+	defer plsql.Close()
+
+	for _, input := range []int64{10, 20} {
+		var got int64
+		if _, err := plsql.Exec(
+			sql.Named("result", sql.Out{Dest: &got}),
+			sql.Named("input", input),
+		); err != nil {
+			t.Fatalf("PL/SQL with input=%d: %v", input, err)
+		}
+		if want := input + 1; got != want {
+			t.Fatalf("PL/SQL with input=%d returned %d, want %d", input, got, want)
+		}
+	}
+
 }

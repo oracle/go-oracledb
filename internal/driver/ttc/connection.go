@@ -216,9 +216,14 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
+	defer func() {
+		err := stmt.Close()
+		if err != nil {
+			c._logger.Warn("Connection.ExecContext: failed to close statement", "error", err)
+		}
+	}()
 	result, err := stmt.QueryContext(ctx, args)
 	if err != nil {
-		_ = stmt.Close()
 		return nil, c.shelf.LocalizeError(err)
 	}
 	return result, nil

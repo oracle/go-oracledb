@@ -40,6 +40,8 @@ package ttc
 
 import (
 	"context"
+	"maps"
+	"weak"
 
 	internalCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	common "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -65,6 +67,7 @@ type ttiShelf[T any] struct {
 	*common.Shelf[T]
 	codecFactory             codecFactory
 	_providerRegistry        internalCommon.Registry[providers.Provider]
+	_statements              map[*Statement]weak.Pointer[Statement]
 	_refCursors              map[*ttcRowsRefCursor]struct{}
 	_currentTransaction      oracleTx
 	_cancelExecutionFunction StmtCancellationFunction
@@ -81,6 +84,7 @@ func newShelf[T any]() *ttiShelf[T] {
 	return &ttiShelf[T]{
 		Shelf:              base,
 		codecFactory:       nil,
+		_statements:        make(map[*Statement]weak.Pointer[Statement]),
 		_refCursors:        make(map[*ttcRowsRefCursor]struct{}),
 		_eventService:      newEventService(),
 		_validatorRegistry: internalCommon.NewRegistry[stateValidator](),
@@ -226,4 +230,35 @@ func (s *ttiShelf[T]) checkCurrentState(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// GetStatements gets all opened statements
+//
+//	returns a slice of statements
+func (s *ttiShelf[T]) GetStatements() []*Statement {
+	ss := make([]*Statement, len(s._statements))
+	var i = 0
+	for v := range maps.Values(s._statements) {
+		if v.Value() != nil {
+			ss[i] = v.Value()
+			i++
+		}
+	}
+	return ss[:i]
+}
+
+// AddStatement adds a statement to this shelf
+// parameter:
+//
+//	statement the statement to be added
+func (s *ttiShelf[T]) AddStatement(statement *Statement) {
+	s._statements[statement] = weak.Make(statement)
+}
+
+// RemoveStatement removes a statement from this shelf
+// parameter:
+//
+//	statement the statement to be removed
+func (s *ttiShelf[T]) RemoveStatement(statement *Statement) {
+	delete(s._statements, statement)
 }

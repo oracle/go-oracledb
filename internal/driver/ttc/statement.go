@@ -185,33 +185,23 @@ func newStatement(
 	}
 
 	// register event listener for session changed
-	shelf.getEventService().register(stmt, sessionChangedEvent)
+	//shelf.getEventService().register(stmt, sessionChangedEvent)
+
 	// register event listener for session changed
 	listener, _ := queryExecutor.(eventListener)
-	shelf.getEventService().register(listener, sessionChangedEvent)
-
+	if listener != nil {
+		shelf.getEventService().register(listener, sessionChangedEvent)
+	}
 	// register event listener for session changed
 	listener, _ = execExecutor.(eventListener)
-	shelf.getEventService().register(listener, sessionChangedEvent)
+	if listener != nil {
+		shelf.getEventService().register(listener, sessionChangedEvent)
+	}
+
+	// register myself to the shelf so connection close can garbage me.
+	stmt.shelf.AddStatement(stmt)
 
 	return stmt, nil
-}
-
-// notify implements eventListener.
-//
-// Parameters:
-//   - event: Event received by the connection.
-//
-// Returns:
-//   - None. Connection state and transaction state may be updated in place.
-func (stmt *Statement) notify(event eventType, _ eventData) {
-	common.Odl.Fine("Statement.notify", "evt", event)
-	if event == sessionChangedEvent {
-		// remote session have changed. all open cursors are now invalid
-		// next execution of this statement should start over.
-		common.Odl.Fine("resetting cursorID", "previousID", stmt.qualifiedQuery.cursorID)
-		stmt.qualifiedQuery.cursorID = 0
-	}
 }
 
 /*
@@ -271,7 +261,7 @@ func (s *Statement) _closeCursor() error {
 
 	// Push (no flush; keep existing previous behavior).
 	stmr := s.shelf.GetMessageStreamer().(MessageStreamerInterface)
-	if err := stmr.Push(context.Background(), occaMsg); err != nil {
+	if err := stmr.Push(common.BackgroundContext, occaMsg); err != nil {
 		common.Odl.Error("Statement.Close: Push(OCCA) failed", "error", err)
 		return s.shelf.LocalizeError(err)
 	}
@@ -298,7 +288,7 @@ func (s *Statement) Close() error {
 		common.Odl.Debug("Failed to close statement", "error", err)
 		finalErr = s.shelf.LocalizeError(common.NewOracleError(oracleErrors.StatementCloseFailed, err)).(oracleErrors.SQLError)
 	}
-
+	s.shelf.RemoveStatement(s)
 	return finalErr
 }
 

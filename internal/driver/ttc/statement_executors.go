@@ -141,8 +141,8 @@ func (e *statementProcessor) notify(event eventType, data eventData) {
 	if event == sessionChangedEvent {
 		// remote session have changed. all open cursors are now invalid
 		// next execution of this statement should start over.
-		common.Odl.Fine("clearing  statementParsedByServer flag")
-		e.opts &= statementParsedByServer
+		common.Odl.Fine("adding statementParsedByServer flag")
+		e.opts |= statementParsedByServer
 	}
 }
 
@@ -564,7 +564,13 @@ func (e *statementProcessor) createMessages(query *qualifiedSQLStatement, args [
 			return nil, err
 		}
 	}
-	sendOACs := e.needToSendOACs(oacs)
+	// Executing without a cursor requires the SQL text for a fresh parse.
+	// no cursor ID can be for first execution or when DRCP is used (see IsValid()).
+	if query.cursorID == 0 && e.opts&executeStatement != 0 {
+		e.opts |= statementParsedByServer
+	}
+
+	sendOACs := query.cursorID == 0 || e.needToSendOACs(oacs)
 	functionType := config.functionType
 	if sendOACs {
 		functionType = oAll8
@@ -700,6 +706,18 @@ func (e *statementExecutorDML) ExecContext(ctx context.Context, query *qualified
 	if err != nil {
 		return nil, err
 	}
+
+	if query.cursorID == 0 {
+		// A new cursor needs the SQL and its bind descriptors.
+		// entering that method with cursorID == 0 may denote two situation
+		//  - we are here for the first time
+		//  - we are preforming further execution with DRCP enabled. When DRCP is on, we have to clear
+		//    cursor IDs when the connection goest back to the pool (see IsValid() method).
+		//    When that's done we have to  ensure that statement execution (parsing etc.. )
+		//    will start over.
+		e._currentRank = 1
+	}
+
 	e.initExecRunner(args)
 	e.initForTransaction()
 	rank := e._currentRank
