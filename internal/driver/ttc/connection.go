@@ -45,6 +45,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -360,8 +361,7 @@ func (c *connection) notify(event eventType, e eventData) {
 	}
 }
 
-// CheckNamedValue allows sql.Out binds to pass through database/sql conversion.
-// For all other values, we delegate back to database/sql default conversion.
+// CheckNamedValue handles binds that need driver-specific conversion.
 func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
 	return c.shelf.LocalizeError(checkNamedValue(nv))
 }
@@ -407,6 +407,24 @@ func checkNamedValue(nv *driver.NamedValue) error {
 
 		_, err := driver.DefaultParameterConverter.ConvertValue(out.Dest)
 		return err
+	}
+	// database/sql converts unsigned inputs to int64. Preserve large values
+	// for the TTC unsigned NUMBER encoder, including optional model fields.
+	value := reflect.ValueOf(nv.Value)
+	for value.Kind() == reflect.Pointer {
+		if _, ok := value.Interface().(driver.Valuer); ok {
+			return driver.ErrSkip
+		}
+		value = value.Elem()
+	}
+	if value.Kind() == reflect.Uint64 || value.Kind() == reflect.Uint {
+		if u := value.Uint(); u > math.MaxInt64 {
+			if _, ok := value.Interface().(driver.Valuer); ok {
+				return driver.ErrSkip
+			}
+			nv.Value = u
+			return nil
+		}
 	}
 	return driver.ErrSkip
 }
