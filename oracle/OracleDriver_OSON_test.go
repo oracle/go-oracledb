@@ -2775,31 +2775,16 @@ func openOSONTestDB(t *testing.T) *sql.DB {
 			t.Errorf("close OSON test database: %v", err)
 		}
 	})
-	var version string
-	if err := db.QueryRowContext(ctx, "SELECT version_full FROM product_component_version WHERE product LIKE 'Oracle%Database%'").Scan(&version); err != nil {
+	dbInfo, err := getRemoteDBDetails(db)
+	if err != nil {
 		t.Fatalf("detect actual database version: %v", err)
 	}
-	parts := strings.Split(version, ".")
-	if len(parts) < 3 {
-		t.Fatalf("unexpected database version %q", version)
-	}
-	var actual Version
-	for i, dst := range []*int{&actual.Major, &actual.Minor, &actual.Micro} {
-		value, err := strconv.Atoi(parts[i])
-		if err != nil {
-			t.Fatalf("parse database version %q: %v", version, err)
-		}
-		*dst = value
+	version := dbInfo.Version
+	if version.Major <= 0 {
+		t.Fatalf("unexpected database version %s", version)
 	}
 	t.Logf("OSON environment: config=%s actual_database_version=%s", TestingConfig.ConfigName, version)
-	configured := TestingConfig.DatabaseVersion
-	if configured.Major == 0 {
-		t.Fatalf("configuration %q needs database_version (JSON key uses underscores), e.g. %q for this server", TestingConfig.ConfigName, fmt.Sprintf("%d.%d.%d", actual.Major, actual.Minor, actual.Micro))
-	}
-	if configured != actual {
-		t.Fatalf("configured database_version=%d.%d.%d disagrees with actual database version %s", configured.Major, configured.Minor, configured.Micro, version)
-	}
-	if actual.Major < 21 {
+	if version.Major < 21 {
 		t.Skipf("native JSON requires Oracle Database 21c or later; actual database version=%s", version)
 	}
 	return db

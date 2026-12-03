@@ -63,10 +63,6 @@ const (
 	// Sign selector for math.IsInf: 0 accepts either +Inf or -Inf; +1 for +Inf only; -1 for -Inf only.
 	_signAny int = 0
 
-	// Wire lengths of Oracle binary floating types.
-	_binaryFloatLen  = 4
-	_binaryDoubleLen = 8
-
 	// Sign-bit masks used by Oracle's sortable bit transformation.
 	_signMask32 uint32 = 0x80000000
 	_signMask64 uint64 = 0x8000000000000000
@@ -74,6 +70,10 @@ const (
 	// Canonical zero used for comparisons that should treat +0.0 and -0.0 equally.
 	_zeroFloat64 = 0.0
 )
+
+// BinaryDoubleBind selects the IEEE-754 encoder and its matching OAC for a
+// float64 input that cannot travel as an Oracle NUMBER.
+type BinaryDoubleBind float64
 
 // DecodeFloat decodes an Oracle NUMBER wire representation to float64.
 //
@@ -99,18 +99,20 @@ const (
 //     the exact numeric value and relies on the server for rounding/truncation per p.
 //   - The returned float64 is subject to IEEE-754 53-bit mantissa precision limits.
 func DecodeFloat(inputData []byte, precision, scale int) (float64, error) {
-	// Decode NUMBER wire directly to mantissa/sign/exponent to avoid any
-	// presentation rounding based on (p,s). FLOAT should not be rounded per scale.
-	mantissa, negative, exponent, _, err := FromNumber(inputData)
-	if err != nil {
-		return 0, err
-	}
+
 	// Oracle zero wire => 0.0
 	if len(inputData) == 1 && inputData[0] == _numberZeroWireByte {
 		return 0, nil
 	}
+
+	// Decode NUMBER wire directly to mantissa/sign/exponent to avoid any
+	// presentation rounding based on (p,s). FLOAT should not be rounded per scale.
+	mantissa, negative, exponent, _, err := _fromNumberBig(inputData)
+	if err != nil {
+		return 0, err
+	}
 	// decoding has to go through string, to not lose precision.
-	mantissaStr := strconv.FormatUint(mantissa, 10)
+	mantissaStr := strconv.FormatUint(mantissa.Uint64(), 10)
 	if exponent > 0 {
 		mantissaStr += strings.Repeat("0", exponent)
 	} else if exponent < 0 {
@@ -307,8 +309,8 @@ func EncodeBinaryFloat(v driver.Value) ([]byte, error) {
 //
 // - Decoding reverses the transform. Special values (NaN, ±Inf, signed zeros) and subnormals round-trip.
 func DecodeBinaryDouble(inputData []byte) (float64, error) {
-	if len(inputData) != _binaryDoubleLen {
-		return 0, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "BINARY_DOUBLE", "Decode", driverCommon.ReasonInvalidLength, _binaryDoubleLen)
+	if len(inputData) != MaxBinaryDoubleLength {
+		return 0, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "BINARY_DOUBLE", "Decode", driverCommon.ReasonInvalidLength, MaxBinaryDoubleLength)
 	}
 	stored := binary.BigEndian.Uint64(inputData)
 	var bits uint64
@@ -347,7 +349,7 @@ func EncodeBinaryDouble(v driver.Value) ([]byte, error) {
 		stored = bits ^ _signMask64
 	}
 	// Allocate output buffer (big-endian) for wire representation
-	bytes := make([]byte, _binaryDoubleLen)
+	bytes := make([]byte, MaxBinaryDoubleLength)
 	binary.BigEndian.PutUint64(bytes, stored)
 	return bytes, nil
 }

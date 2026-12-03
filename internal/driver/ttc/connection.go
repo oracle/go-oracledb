@@ -42,10 +42,14 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"reflect"
 
@@ -80,6 +84,16 @@ type connection struct {
 
 // newConnection constructs a new Oracle connection wrapping negotiated state.
 // It returns an error when the server timezone cannot be initialized.
+//
+// Parameters:
+//   - ctx: Context used while initializing the connection.
+//   - shelf: TTC message, capability, and event state for the connection.
+//   - sessCtx: Session context negotiated with the server.
+//   - ns: Network session used by the connection.
+//
+// Returns:
+//   - *connection: Initialized connection.
+//   - error: Error if connection initialization fails.
 func newConnection(
 	ctx context.Context,
 	shelf *ttiShelf[driverCommon.MessageType],
@@ -94,12 +108,13 @@ func newConnection(
 		_isValid:  true,
 	}
 	conn.registerEventListeners(conn.shelf.getEventService())
-	conn._registerHandleConnectionShouldBeDropped()
+	conn._registerHandleEndOfCallStatus()
 	conn.shelf.registerCancelExecution(conn.cancelCurrentExecution)
-	if err := conn._registerServerTimezoneOffset(ctx); err != nil {
-		return nil, err
+	if !conn.shelf.hasServerTimeZoneDuration() {
+		if err := conn._registerServerTimezoneDuration(ctx); err != nil {
+			return nil, err
+		}
 	}
-
 	return conn, nil
 }
 
@@ -218,49 +233,117 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	return nil
 }
 
-// Handle invalidating connections when connectionStatusReceiver is received in
-// TTIOER or TTISTA due to planned-down.
-
-// connectionStatusProvider implemented by messages that may received end of
-// call status like TTIOER and TTISTA
+// connectionStatusProvider is implemented by messages that may receive
+// end-of-call status, such as TTIOER and TTISTA.
+//
+// An end-of-call status message contains information about the current
+// connection, such as whether it is being drained or has an active
+// transaction. Messages that implement this interface are handled by the
+// connection to update its status.
 type connectionStatusProvider interface {
-	// isBeingDrainned returns true if the connection should be dropped due to a
-	// planned-down, otherwise false
-	isBeingDrainned() bool
+	// isBeingDrained returns true if the connection should be dropped due to a
+	// planned-down; otherwise, it returns false.
+	//
+	// Returns:
+	//   - bool: Whether the connection should be dropped.
+	isBeingDrained() bool
+	// transactionState returns the End-of-Call transaction status reported by the server
+	//
+	// Returns:
+	//   - endOfCallStatusTransactionState: the status reported by the server
+	transactionState() endOfCallStatusTransactionState
 }
 
-// _registerHandleConnectionShouldBeDropped registers post-unmarshal callbacks
-// that invalidate the connection when the server marks it for a planned shutdown.
-func (c *connection) _registerHandleConnectionShouldBeDropped() {
+// _registerHandleEndOfCallStatus registers post-unmarshal callbacks that
+// handle end-of-call status messages.
+//
+// Parameters:
+//   - shelf: TTC shelf whose message streamer receives the callbacks.
+//   - connection: Connection whose validity is updated by the callbacks.
+//
+// Returns:
+//   - None. The callbacks are registered on the message streamer.
+func (c *connection) _registerHandleEndOfCallStatus() {
 	messageStreamer := c.shelf.GetMessageStreamer().(MessageStreamerInterface)
-	messageStreamer.RegisterPostUnmarshallCallback(TTIOER, c._handleConnectionShouldBeDropped)
-	messageStreamer.RegisterPostUnmarshallCallback(TTISTA, c._handleConnectionShouldBeDropped)
+	messageStreamer.RegisterPostUnmarshallCallback(TTIOER, c._handleEndOfCallStatus)
+	messageStreamer.RegisterPostUnmarshallCallback(TTISTA, c._handleEndOfCallStatus)
 }
 
-// _handleConnectionShouldBeDropped post unmarshal callback that invalidates
-// connections that should be dropped. Messages are kept in the queue to be
-// handled by the caller
-func (c *connection) _handleConnectionShouldBeDropped(msg driverCommon.Message[driverCommon.MessageType], _ error) (bool, error) {
-	// if connectionSouldBeDropped flag was received in TTISTA or TTIOER, it means
-	// that the connection is being drainned and it should be closed and not
+// _handleEndOfCallStatus is a post-unmarshal callback that handles end-of-call
+// messages. It can invalidate connections that should be dropped, or update the
+// connection's active transaction status. Messages are kept in the queue to be
+// handled by the caller.
+//
+// Parameters:
+//   - msg: Message containing end-of-call status.
+//   - _: Previous unmarshalling error, ignored by this callback.
+//
+// Returns:
+//   - bool: Always true so the message remains available to the caller.
+//   - error: Always nil.
+func (c *connection) _handleEndOfCallStatus(msg driverCommon.Message[driverCommon.MessageType], _ error) (bool, error) {
+	// If the connectionShouldBeDropped flag was received in TTISTA or TTIOER, it means
+	// that the connection is being drained and it should be closed and not
 	// released to the connection pool
-	c._isValid = !msg.(connectionStatusProvider).isBeingDrainned()
+	c._isValid = !msg.(connectionStatusProvider).isBeingDrained()
+	// check for active transaction
+	transactionState := msg.(connectionStatusProvider).transactionState()
+	currentTransaction := c.shelf.getTransaction()
+	switch transactionState {
+	case active:
+		common.Odl.Finest("There is an active transaction")
+		// The state is received on all round-trips, the state is only
+		// updated if it is still at transactionStartedClient.
+		if currentTransaction != nil && currentTransaction.currentTransactionState() == transactionStartedClient {
+			common.Odl.Fine("Transaction started on server")
+			// Standard transactions are acknowledged through End-of-Call
+			// status. Sessionless transactions use the SESSIONLESS_GTRID
+			// session-property event instead.
+			currentTransaction.transactionState(transactionStartedServer)
+		}
+	case inactive:
+		common.Odl.Finest("There is no active transaction")
+		if currentTransaction != nil {
+			common.Odl.Fine("Transaction ended on server")
+			// The server no longer has a standard transaction that was
+			// registered locally.
+			currentTransaction.endTransaction()
+		}
+	}
 	// return always true, the incoming message should be kept
 	return true, nil
 }
 
-// String implements the Stringer interface
+// String implements the Stringer interface.
+//
+// Returns:
+//   - string: Human-readable connection state.
 func (c *connection) String() string {
 	return fmt.Sprintf("Connection { isOpen: %v, isValid: %v }", !c._isClosed, c._isValid)
 }
 
+// registerEventListeners registers connection handlers for connection and
+// session-property events.
+//
+// Parameters:
+//   - service: Event service receiving the connection handlers.
+//
+// Returns:
+//   - None. The listeners are registered on service.
 func (c *connection) registerEventListeners(service *eventService) {
 	service.register(c, streamerStaleEvent)
 	service.register(c, streamerOverFlowEvent)
+	service.register(c, sessionPropertiesUpdateEvent)
 }
 
 // notify implements eventListener.
-func (c *connection) notify(event eventType) {
+//
+// Parameters:
+//   - event: Event received by the connection.
+//
+// Returns:
+//   - None. Connection state and transaction state may be updated in place.
+func (c *connection) notify(event eventType, e eventData) {
 	var wasValid = c._isValid == true
 	switch event {
 	case streamerStaleEvent:
@@ -269,16 +352,18 @@ func (c *connection) notify(event eventType) {
 	case streamerOverFlowEvent:
 		common.Odl.Fine("Connection.notify: streamer overflow received")
 		c._isValid = false
+	case sessionPropertiesUpdateEvent:
+		common.Odl.Debug("Connection.notify: session properties changed")
+		c.handleSessionPropertyChange(e)
 	default:
 		common.Odl.Fine("Connection.notify: received", "evt", event)
 	}
 	if wasValid == true && c._isValid == false {
-		c.shelf.getEventService().post(connectionInvalidatedEvent)
+		c.shelf.getEventService().post(connectionInvalidatedEvent, nil)
 	}
 }
 
-// CheckNamedValue allows sql.Out binds to pass through database/sql conversion.
-// For all other values, we delegate back to database/sql default conversion.
+// CheckNamedValue handles binds that need driver-specific conversion.
 func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
 	return c.shelf.LocalizeError(checkNamedValue(nv))
 }
@@ -286,6 +371,14 @@ func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
 // checkNamedValue validates sql.Out destinations and returns shelf-localized
 // Oracle errors for binding problems.
 func checkNamedValue(nv *driver.NamedValue) error {
+	// Keep the named types intact: database/sql's default converter would turn
+	// them into string or []byte, losing the type TTC uses to select the
+	// LONG/LONG RAW OAC and encoder.
+	switch nv.Value.(type) {
+	case datatype.Long, datatype.LongRaw:
+		return nil
+	}
+
 	// connectionWrapper.Fetch passes an already-decoded driver.Rows to the internal
 	// REF CURSOR statement executor. This is not a REF CURSOR OUT-bind destination.
 	if _, ok := nv.Value.(driver.Rows); ok {
@@ -325,6 +418,22 @@ func checkNamedValue(nv *driver.NamedValue) error {
 		_, err := driver.DefaultParameterConverter.ConvertValue(out.Dest)
 		return err
 	}
+	// Keep unsigned values that database/sql cannot fit in int64.
+	for value := reflect.ValueOf(nv.Value); value.IsValid(); value = value.Elem() {
+		if _, ok := value.Interface().(driver.Valuer); ok {
+			return driver.ErrSkip
+		}
+		switch value.Kind() {
+		case reflect.Pointer:
+			continue
+		case reflect.Uint, reflect.Uint64:
+			if u := value.Uint(); u > math.MaxInt64 {
+				nv.Value = u
+				return nil
+			}
+		}
+		break
+	}
 	return driver.ErrSkip
 }
 
@@ -334,7 +443,7 @@ func isRefCursorDestination(v any) bool {
 	return ok
 }
 
-func (c *connection) _registerServerTimezoneOffset(ctx context.Context) error {
+func (c *connection) _registerServerTimezoneDuration(ctx context.Context) error {
 	// DBTIMEZONE can return either a region name or an offset; TZ_OFFSET normalizes
 	// both forms to the +/-HH:MM format expected by parseTimeZone.
 	rows, err := c.QueryContext(ctx, "SELECT TZ_OFFSET(DBTIMEZONE) FROM SYS.DUAL", nil)
@@ -349,11 +458,11 @@ func (c *connection) _registerServerTimezoneOffset(ctx context.Context) error {
 		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "retrieve"))
 	}
 	serverTimeZoneValue := values[0].(string)
-	TZH, TZM, err := parseTimeZone(serverTimeZoneValue)
+	serverTimeZoneDuration, err := parseTimeZone(serverTimeZoneValue)
 	if err != nil {
 		return err
 	}
-	c.shelf.registerServerTimeZoneOffset(int16(TZH*3600 + TZM*60))
+	c.shelf.registerServerTimeZoneDuration(serverTimeZoneDuration)
 	return nil
 }
 
@@ -363,10 +472,9 @@ func (c *connection) _registerServerTimezoneOffset(ctx context.Context) error {
 //   - timezone: The timezone string to parse.
 //
 // Returns:
-//   - hours: The parsed hour offset.
-//   - minutes: The parsed minute offset.
+//   - duration: The parsed signed timezone offset.
 //   - err: An error describing why parsing failed, or nil on success.
-func parseTimeZone(timezone string) (int, int, error) {
+func parseTimeZone(timezone string) (time.Duration, error) {
 	var sign int = 1
 	trimmedTimezone := timezone
 	if strings.HasPrefix(trimmedTimezone, "-") {
@@ -378,17 +486,67 @@ func parseTimeZone(timezone string) (int, int, error) {
 
 	items := strings.Split(trimmedTimezone, ":")
 	if len(items) != 2 {
-		return 0, 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, nil, "parse")
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, nil, "parse")
 	}
 
 	TZH, err := strconv.Atoi(items[0])
 	if err != nil {
-		return 0, 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
 	}
 	TZM, err := strconv.Atoi(items[1])
 	if err != nil {
-		return 0, 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
 	}
 
-	return sign * TZH, sign * TZM, nil
+	duration, err := time.ParseDuration(strconv.Itoa(TZH) + "h" + strconv.Itoa(TZM) + "m")
+	if err != nil {
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
+	}
+	if sign < 0 {
+		duration = -duration
+	}
+	return duration, nil
+}
+
+// handleSessionPropertyChange applies a sessionless transaction state change
+// reported through the SESSIONLESS_GTRID session property.
+func (c *connection) handleSessionPropertyChange(eventData eventData) {
+	updateEventData, _ := eventData.(sessionPropertiesUpdateEventData)
+	newValue := updateEventData.sessionProperties().GetProperty(sessionlessGlobalTransactionIDProperty)
+	sync, ok := newValue.(*sessionlessGlobalTransactionIDSync)
+	if !ok || sync == nil {
+		common.Odl.Finest("Session properties have been updated, but it did not contain SESSIONLESS_GTRID property")
+		return
+	}
+
+	switch {
+	case sync.isSet() && sync.isStartSuspendClient():
+		// the client transaction has started on the server
+		common.Odl.Fine("Client transaction started", "global transaction ID", hex.EncodeToString(sync.globalTransactionID))
+		if sessionlessTx, ok := c.shelf.getTransaction().(*sessionlessTransaction); ok {
+			if !slices.Equal(sessionlessTx.globalTransactionID, sync.GlobalTransactionID()) {
+				sessionlessTx.globalTransactionID = sync.GlobalTransactionID()
+			}
+			common.Odl.Fine("Setting transaction state to started on server")
+			sessionlessTx.transactionState(transactionStartedServer)
+		}
+	case sync.isUnset() && sync.isStartSuspendClient():
+		// the client transaction has been suspended on the server
+		common.Odl.Fine("Client transaction suspended", "global transaction ID", hex.EncodeToString(sync.globalTransactionID))
+		if sessionlessTx, ok := c.shelf.getTransaction().(*sessionlessTransaction); ok {
+			common.Odl.Fine("Transaction suspended on server, ending transaction")
+			sessionlessTx.endTransaction()
+		}
+	case sync.isUnset() && sync.isEnded():
+		// the client transaction has ended on the server
+		common.Odl.Fine("Transaction ended", "global transaction ID", hex.EncodeToString(sync.globalTransactionID))
+		if sessionlessTx, ok := c.shelf.getTransaction().(*sessionlessTransaction); ok {
+			common.Odl.Fine("Transaction ended on server, ending transaction")
+			sessionlessTx.endTransaction()
+		}
+	case sync.isSet() && sync.isStartSuspendServer():
+		common.Odl.Finest("Server transaction started", "global transaction ID", hex.EncodeToString(sync.globalTransactionID))
+	case sync.isUnset() && sync.isStartSuspendServer():
+		common.Odl.Finest("Server transaction suspended", "global transaction ID", hex.EncodeToString(sync.globalTransactionID))
+	}
 }

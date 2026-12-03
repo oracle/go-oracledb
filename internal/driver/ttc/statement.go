@@ -209,7 +209,7 @@ func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) 
 		// if in a transaction, add an after function on the transaction context
 		// that will cancel the statements context if the transaction context is
 		// cancelled triggering the break/reset protocol
-		stopTransAfterFunction := context.AfterFunc(s.shelf.getTransaction().getTransactionContext(), func() {
+		stopTransAfterFunction := context.AfterFunc(s.shelf.getTransaction().transactionContext(), func() {
 			cancelSubContext()
 		})
 		defer stopTransAfterFunction()
@@ -279,8 +279,7 @@ func (s *Statement) NumInput() int {
 	return len(s.qualifiedQuery.binds.bindNames)
 }
 
-// CheckNamedValue allows sql.Out binds to pass through database/sql conversion.
-// For all other values, we delegate back to database/sql default conversion.
+// CheckNamedValue handles binds that need driver-specific conversion.
 func (s *Statement) CheckNamedValue(nv *driver.NamedValue) error {
 	return s.shelf.LocalizeError(checkNamedValue(nv))
 }
@@ -308,7 +307,7 @@ func (s *Statement) ExecContext(ctx context.Context, args []driver.NamedValue) (
 		// if in a transaction, add an after function on the transaction context
 		// that will cancel the statements context if the transaction context is
 		// cancelled triggering the break/reset protocol
-		stopTransAfterFunction := context.AfterFunc(s.shelf.getTransaction().getTransactionContext(), func() {
+		stopTransAfterFunction := context.AfterFunc(s.shelf.getTransaction().transactionContext(), func() {
 			cancelSubContext()
 		})
 		defer stopTransAfterFunction()

@@ -71,7 +71,6 @@ func TestCategoryExecutor(t *testing.T) {
 	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
 }
 
-type Version = oracleTest.Version
 type TestConfig = oracleTest.TestConfig
 type TestingEnvironment = oracleTest.TestingEnvironment
 
@@ -102,6 +101,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestConnectionCloser_Close", Categories: "unitary", Exclusive: false, Fn: TestConnectionCloser_Close},
 	{Name: "TestConnectionCloser_CloseWithTimeout", Categories: "unitary", Exclusive: false, Fn: TestConnectionCloser_CloseWithTimeout},
 	{Name: "TestEventServiceRegisterAndPost", Categories: "unitary", Exclusive: false, Fn: TestEventServiceRegisterAndPost},
+	{Name: "TestEventServicePostPreservesData", Categories: "unitary", Exclusive: false, Fn: TestEventServicePostPreservesData},
 	{Name: "TestAuthenticationFactoryWithNilParameters", Categories: "unitary", Exclusive: false, Fn: TestAuthenticationFactoryWithNilParameters},
 	{Name: "TestAuthenticationFactoryBasic", Categories: "unitary", Exclusive: false, Fn: TestAuthenticationFactoryBasic},
 	{Name: "TestGetAuthenticator_UsesTokenAuthenticatorForSignedToken", Categories: "unitary", Exclusive: false, Fn: TestGetAuthenticator_UsesTokenAuthenticatorForSignedToken},
@@ -435,6 +435,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIrxd_BvcCarriedNullKeepsLobContextAligned", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_BvcCarriedNullKeepsLobContextAligned},
 	{Name: "TestTTIrxd_BvcCarriedClobPreservesLobContext", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_BvcCarriedClobPreservesLobContext},
 	{Name: "TestTTIrxd_MarshalTo_Success", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_Success},
+	{Name: "TestTTIrxd_LongBindOrderingAndEncoderPairing", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_LongBindOrderingAndEncoderPairing},
 	{Name: "TestTTIrxd_MarshalTo_FailOnNullIndicator", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_FailOnNullIndicator},
 	{Name: "TestTTIrxd_MarshalTo_FailOnCLRDataWrite", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_FailOnCLRDataWrite},
 	{Name: "TestTTIrxhConstructor", Categories: "unitary", Exclusive: false, Fn: TestTTIrxhConstructor},
@@ -487,8 +488,11 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIShelf_NewShelf", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_NewShelf},
 	{Name: "TestTTIShelf_RegisterCodecFactoryAndGetter", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_RegisterCodecFactoryAndGetter},
 
+	{Name: "TestPrepareBindsAndOAC_Float64Range", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Float64Range},
 	{Name: "TestPrepareBindsAndOAC_Normalize_Supported", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Normalize_Supported},
 	{Name: "TestPrepareBindsAndOAC_Normalize_Errors", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Normalize_Errors},
+	{Name: "TestPrepareBindsAndOAC_LongBindOACLengths", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_LongBindOACLengths},
+	{Name: "TestPrepareBinds_EmptyLongPayloadsAndNullMetadata", Categories: "unitary", Exclusive: false, Fn: TestPrepareBinds_EmptyLongPayloadsAndNullMetadata},
 	{Name: "TestPrepareBindsAndOAC_Encode_Supported", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Encode_Supported},
 	{Name: "TestPrepareBindsAndOAC_Encode_Errors", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Encode_Errors},
 	{Name: "TestPushBindRowsIfAny_EncodeBindValues_Error", Categories: "unitary", Exclusive: false, Fn: TestPushBindRowsIfAny_EncodeBindValues_Error},
@@ -545,14 +549,55 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestClobExecutor_WriteNCLOB", Categories: "unitary", Exclusive: false, Fn: TestClobExecutor_WriteNCLOB},
 
 	{Name: "TestConnection_InvalidateOnOEROrSTA", Categories: "unitary", Exclusive: false, Fn: TestConnection_InvalidateOnOEROrSTA},
+	{Name: "TestConnection_EndOfCallStatusUpdatesTransactionState", Categories: "unitary", Exclusive: false, Fn: TestConnection_EndOfCallStatusUpdatesTransactionState},
 	{Name: "TestTransactionCommitSuccess", Categories: "unitary", Exclusive: false, Fn: TestTransactionCommitSuccess},
 	{Name: "TestTransactionRollbackSuccess", Categories: "unitary", Exclusive: false, Fn: TestTransactionRollbackSuccess},
 	{Name: "TestCallBeginTxTwice", Categories: "unitary", Exclusive: false, Fn: TestCallBeginTxTwice},
 	{Name: "TestConnectionBeginUsesDefaultIsolationLevel", Categories: "unitary", Exclusive: false, Fn: TestConnectionBeginUsesDefaultIsolationLevel},
 	{Name: "TestConnectionBeginTxRejectsUnsupportedIsolationLevel", Categories: "unitary", Exclusive: false, Fn: TestConnectionBeginTxRejectsUnsupportedIsolationLevel},
-	{Name: "TestConnectionBeginTxUnregistersAfterSetupErrors", Categories: "unitary", Exclusive: false, Fn: TestConnectionBeginTxUnregistersAfterSetupErrors},
+	{Name: "TestConnectionBeginTxReturnsPushError", Categories: "unitary", Exclusive: false, Fn: TestConnectionBeginTxReturnsPushError},
+	{Name: "TestTransactionEndConsumesOTxEnRPA", Categories: "unitary", Exclusive: false, Fn: TestTransactionEndConsumesOTxEnRPA},
 	{Name: "TestTransactionOperationErrors", Categories: "unitary", Exclusive: false, Fn: TestTransactionOperationErrors},
-	{Name: "TestTransactionOperationRejectsStaleMessages", Categories: "unitary", Exclusive: false, Fn: TestTransactionOperationRejectsStaleMessages},
+	{Name: "TestRunTransactionEndingOperationSetupAndTransportFailures", Categories: "unitary", Exclusive: false, Fn: TestRunTransactionEndingOperationSetupAndTransportFailures},
+	{Name: "TestRunTransactionEndingOperationAdditionalResponsePaths", Categories: "unitary", Exclusive: false, Fn: TestRunTransactionEndingOperationAdditionalResponsePaths},
+	{Name: "TestConnectionBeginTxStartsOrResumesSessionlessTransaction", Categories: "unitary", Exclusive: false, Fn: TestConnectionBeginTxStartsOrResumesSessionlessTransaction},
+	{Name: "TestConnectionBeginTxRejectsSerializableSessionlessIsolation", Categories: "unitary", Exclusive: false, Fn: TestConnectionBeginTxRejectsSerializableSessionlessIsolation},
+	{Name: "TestConnectionBeginTxPushFailureClearsSessionlessPreparation", Categories: "unitary", Exclusive: false, Fn: TestConnectionBeginTxPushFailureClearsSessionlessPreparation},
+	{Name: "TestSessionlessTransactionSuspendGTRIDSyncEndsTransaction", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionSuspendGTRIDSyncEndsTransaction},
+	{Name: "TestSessionlessTransactionSuspendFailureRestoresStartedState", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionSuspendFailureRestoresStartedState},
+	{Name: "TestSessionlessTransactionEndOperations", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionEndOperations},
+	{Name: "TestSessionlessTransactionPrepareValidation", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionPrepareValidation},
+	{Name: "TestPrepareForSessionlessStartOperationRandomFailure", Categories: "unitary", Exclusive: false, Fn: TestPrepareForSessionlessStartOperationRandomFailure},
+	{Name: "TestSessionlessTransactionPrepareCleanup", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionPrepareCleanup},
+	{Name: "TestSessionlessTransactionBuildsBoundedXID", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionBuildsBoundedXID},
+	{Name: "TestSessionlessTransactionClientSyncLifecycle", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionClientSyncLifecycle},
+	{Name: "TestSessionlessServerSyncDoesNotEndClientTransaction", Categories: "unitary", Exclusive: false, Fn: TestSessionlessServerSyncDoesNotEndClientTransaction},
+	{Name: "TestSessionlessGlobalTransactionIDSyncRejectsShortPayloads", Categories: "unitary", Exclusive: false, Fn: TestSessionlessGlobalTransactionIDSyncRejectsShortPayloads},
+	{Name: "TestSessionlessGlobalTransactionIDSyncRejectsUnsupportedPayloadValues", Categories: "unitary", Exclusive: false, Fn: TestSessionlessGlobalTransactionIDSyncRejectsUnsupportedPayloadValues},
+	{Name: "TestSessionlessTransactionDetachResponsePaths", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionDetachResponsePaths},
+	{Name: "TestSessionlessTransactionDetachSetupFailures", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionDetachSetupFailures},
+
+	{Name: "TestOTxEnFactoryRegistration", Categories: "unitary", Exclusive: false, Fn: TestOTxEnFactoryRegistration},
+	{Name: "TestOTxEnMarshalTo", Categories: "unitary", Exclusive: false, Fn: TestOTxEnMarshalTo},
+	{Name: "TestOTxEnMarshalToEmptyVariableData", Categories: "unitary", Exclusive: false, Fn: TestOTxEnMarshalToEmptyVariableData},
+	{Name: "TestOTxEnMarshalToErrors", Categories: "unitary", Exclusive: false, Fn: TestOTxEnMarshalToErrors},
+	{Name: "TestOTxEnConfigureOperations", Categories: "unitary", Exclusive: false, Fn: TestOTxEnConfigureOperations},
+	{Name: "TestOTxEnRPAFactoryRegistration", Categories: "unitary", Exclusive: false, Fn: TestOTxEnRPAFactoryRegistration},
+	{Name: "TestOTxEnRPAUnmarshalFrom", Categories: "unitary", Exclusive: false, Fn: TestOTxEnRPAUnmarshalFrom},
+	{Name: "TestOTxEnRPAUnmarshalFromFailure", Categories: "unitary", Exclusive: false, Fn: TestOTxEnRPAUnmarshalFromFailure},
+
+	{Name: "TestOTxSe_FactoryRegistration_MessageCodes", Categories: "unitary", Exclusive: false, Fn: TestOTxSe_FactoryRegistration_MessageCodes},
+	{Name: "TestOTxSe_MarshalTo_StartSessionless", Categories: "unitary", Exclusive: false, Fn: TestOTxSe_MarshalTo_StartSessionless},
+	{Name: "TestOTxSe_MarshalTo_Suspend", Categories: "unitary", Exclusive: false, Fn: TestOTxSe_MarshalTo_Suspend},
+	{Name: "TestOTxSeMarshalToErrors", Categories: "unitary", Exclusive: false, Fn: TestOTxSeMarshalToErrors},
+	{Name: "TestGenerateSessionlessGlobalTransactionID", Categories: "unitary", Exclusive: false, Fn: TestGenerateSessionlessGlobalTransactionID},
+	{Name: "TestValidateSessionlessGlobalTransactionID", Categories: "unitary", Exclusive: false, Fn: TestValidateSessionlessGlobalTransactionID},
+	{Name: "TestNewSessionlessGlobalTransactionIDSync", Categories: "unitary", Exclusive: false, Fn: TestNewSessionlessGlobalTransactionIDSync},
+	{Name: "TestOTxSeRPA_UnmarshalFrom_Success", Categories: "unitary", Exclusive: false, Fn: TestOTxSeRPA_UnmarshalFrom_Success},
+	{Name: "TestOTxSeRPA_UnmarshalFrom_EmptyContext", Categories: "unitary", Exclusive: false, Fn: TestOTxSeRPA_UnmarshalFrom_EmptyContext},
+	{Name: "TestOTxSeRPA_UnmarshalFrom_Failure", Categories: "unitary", Exclusive: false, Fn: TestOTxSeRPA_UnmarshalFrom_Failure},
+	{Name: "TestOTxSeRPA_UnmarshalFrom_FieldFailures", Categories: "unitary", Exclusive: false, Fn: TestOTxSeRPA_UnmarshalFrom_FieldFailures},
+	{Name: "TestOTxSeRPAFactoryRegistration", Categories: "unitary", Exclusive: false, Fn: TestOTxSeRPAFactoryRegistration},
 
 	{Name: "TestStatementExecutorExec_HandleRXDRow_UsesScannerDestination", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutorExec_HandleRXDRow_UsesScannerDestination},
 	{Name: "TestStatementExecutorExec_HandleRXDRow_PropagatesScannerError", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutorExec_HandleRXDRow_PropagatesScannerError},
@@ -568,6 +613,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestAddRequestBoundariesRegistersAndRunsCallbacks", Categories: "unitary", Exclusive: false, Fn: TestAddRequestBoundariesRegistersAndRunsCallbacks},
 	{Name: "TestAddRequestBoundariesReturnsBadConnOnPushFailure", Categories: "unitary", Exclusive: false, Fn: TestAddRequestBoundariesReturnsBadConnOnPushFailure},
 	{Name: "TestConnectionInitializeRequestBoundaryCallbacksQueuesInitialBegin", Categories: "unitary", Exclusive: false, Fn: TestConnectionInitializeRequestBoundaryCallbacksQueuesInitialBegin},
+	{Name: "TestConnectionValidator_RollsBackActiveTransaction", Categories: "unitary", Exclusive: false, Fn: TestConnectionValidator_RollsBackActiveTransaction},
+	{Name: "TestConnectionValidator_RollbackFailureInvalidatesConnection", Categories: "unitary", Exclusive: false, Fn: TestConnectionValidator_RollbackFailureInvalidatesConnection},
 	{Name: "TestConnectionResetter_ResetPreservesStatements", Categories: "unitary", Exclusive: false, Fn: TestConnectionResetter_ResetPreservesStatements},
 	{Name: "TestConnectionResetSessionPushesRequestBegin", Categories: "unitary", Exclusive: false, Fn: TestConnectionResetSessionPushesRequestBegin},
 	{Name: "TestNewRequestBoundaryCallbacksCreatesEmptyLists", Categories: "unitary", Exclusive: false, Fn: TestNewRequestBoundaryCallbacksCreatesEmptyLists},
@@ -610,6 +657,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestStatementExecutor_Select_SuccessOERWithoutDCB", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutor_Select_SuccessOERWithoutDCB},
 	{Name: "TestStatementHandleContextCancelledRunsBreakReset", Categories: "unitary", Exclusive: false, Fn: TestStatementHandleContextCancelledRunsBreakReset},
 	{Name: "TestStatementQueryContextLocalization", Categories: "unitary", Exclusive: false, Fn: TestStatementQueryContextLocalization},
+	{Name: "TestTTCRowsColumnTypeLength", Categories: "unitary", Exclusive: false, Fn: TestTTCRowsColumnTypeLength},
 	{Name: "TestTTCRowsColumnTypeScanType", Categories: "unitary", Exclusive: false, Fn: TestTTCRowsColumnTypeScanType},
 	{Name: "TestTTCRowsImplementsColumnTypeInterfaces", Categories: "unitary", Exclusive: false, Fn: TestTTCRowsImplementsColumnTypeInterfaces},
 	{Name: "TestTTILobRpa_SetDefinition_NilDefinition", Categories: "unitary", Exclusive: false, Fn: TestTTILobRpa_SetDefinition_NilDefinition},
@@ -635,7 +683,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIlob_SetDefinition_NilDefinition", Categories: "unitary", Exclusive: false, Fn: TestTTIlob_SetDefinition_NilDefinition},
 	{Name: "TestTTIoer_getConnectionShouldBeDropped", Categories: "unitary", Exclusive: false, Fn: TestTTIoer_getConnectionShouldBeDropped},
 	{Name: "TestTTIrxd_MarshalTo_LargeCLR", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_LargeCLR},
-	{Name: "TestTTIrxd_ProcessDMLPlSqlIndicator_ReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_ProcessDMLPlSqlIndicator_ReadError},
+	{Name: "TestTTIrxd_UnmarshalColumn_OUTBindIndicatorReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalColumn_OUTBindIndicatorReadError},
 	{Name: "TestTTIrxd_SetNumberofReturningArgs_SwitchesMode", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_SetNumberofReturningArgs_SwitchesMode},
 	{Name: "TestTTIrxd_UnmarshalFrom_Returning_DataReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalFrom_Returning_DataReadError},
 	{Name: "TestTTIrxd_UnmarshalFrom_Returning_IndicatorReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalFrom_Returning_IndicatorReadError},
@@ -1011,16 +1059,18 @@ func (t *TestDataBuffer) ReadBytesWithContext(ctx context.Context, n int32) (*[]
 
 // mockStreamer implements common.Streamer[common.MessageType] for testing
 type mockStreamer struct {
-	pushCalled bool
-	pushedMsg  list.List
-	pushErr    error
-	flushErr   error
-	pullCalled bool
-	pullTypes  []common.MessageType
-	pullMsg    common.Message[common.MessageType]
-	pullMsgs   []common.Message[common.MessageType]
-	pullErr    error
-	drainIn    int
+	pushCalled  bool
+	pushedMsg   list.List
+	pushErr     error
+	flushErr    error
+	flushCalled bool
+	pullCalled  bool
+	pullTypes   []common.MessageType
+	pullMsg     common.Message[common.MessageType]
+	pullMsgs    []common.Message[common.MessageType]
+	pullErr     error
+	pullHook    func(common.Message[common.MessageType])
+	drainIn     int
 }
 
 // wrapped mock stream combines both a pre-filled message incoming queue
@@ -1070,7 +1120,7 @@ func (m *wrappedMockStreamer) isValid(ctx context.Context) bool {
 	if msgIn == 0 {
 		return true
 	}
-	m.streamer.shelf.getEventService().post(streamerStaleEvent)
+	m.streamer.shelf.getEventService().post(streamerStaleEvent, nil)
 	return false
 }
 
@@ -1099,15 +1149,22 @@ func (m *mockStreamer) Push(_ context.Context, msg common.Message[common.Message
 func (m *mockStreamer) Pull(_ context.Context, types ...common.MessageType) (common.Message[common.MessageType], error) {
 	m.pullCalled = true
 	m.pullTypes = types
+	var msg common.Message[common.MessageType]
+	var err error
 	if len(m.pullMsgs) > 0 {
-		msg := m.pullMsgs[0]
+		msg = m.pullMsgs[0]
 		m.pullMsgs = m.pullMsgs[1:]
-		return msg, nil
+	} else {
+		msg, err = m.pullMsg, m.pullErr
 	}
-	return m.pullMsg, m.pullErr
+	if err == nil && msg != nil && m.pullHook != nil {
+		m.pullHook(msg)
+	}
+	return msg, err
 }
 
 func (m *mockStreamer) Flush(_ context.Context) error {
+	m.flushCalled = true
 	return m.flushErr
 }
 
@@ -1167,7 +1224,7 @@ func newTestConnection(
 		_isClosed: false,
 	}
 	conn.registerEventListeners(conn.shelf.getEventService())
-	conn._registerHandleConnectionShouldBeDropped()
+	conn._registerHandleEndOfCallStatus()
 	shelf.registerCancelExecution(conn.cancelCurrentExecution)
 	return conn
 }

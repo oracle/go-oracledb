@@ -44,6 +44,7 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -115,6 +116,15 @@ func (cn *connectionNegotiator) Negotiate(ctx context.Context) (*driverCommon.Se
 
 	// 7. Update Version based MessageFactory
 	_ = _createAndRegisterMessageFactory(shelf, int8(negotiatedTTCVersion))
+
+	// 8. Unmarshal server timezone
+	timeZoneDuration, err := converters.DecodeIntervalDayToSecondDuration(dty.timeZoneBytes)
+	if err != nil {
+		common.Odl.Debug("Could not decode server timezone interval", "error", err)
+	} else {
+		shelf.registerServerTimeZoneDuration(timeZoneDuration)
+		common.Odl.Fine("Decoded server timezone interval", "duration", timeZoneDuration)
+	}
 
 	common.Odl.Fine("connectionNegotiator: Negotiation complete", "SessionContext", sessCtx, "Shelf", shelf)
 

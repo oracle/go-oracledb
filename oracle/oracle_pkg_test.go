@@ -118,7 +118,9 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_VarcharLargePayload", Categories: "functional", Exclusive: false, Fn: TestDriver_VarcharLargePayload},
 	{Name: "TestDriver_Select_Number_MaxPrecisionScale", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionScale},
 	{Name: "TestDriver_Select_Number_MaxPrecisionInteger", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionInteger},
+	{Name: "TestDriver_Select_Number_Uint64Bind", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_Uint64Bind},
 	{Name: "TestDriver_Select_Number_And_BinaryDouble", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_And_BinaryDouble},
+	{Name: "TestDriver_Select_BinaryDoubleSpecialValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BinaryDoubleSpecialValues},
 	{Name: "TestDriver_Table_Select", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select},
 	{Name: "TestDriver_Select_LeadingCommentsAndWithClause", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_LeadingCommentsAndWithClause},
 	{Name: "TestTimeoutConnectWithTransportConnectTimeout", Categories: "functional", Exclusive: false, Fn: TestTimeoutConnectWithTransportConnectTimeout},
@@ -202,6 +204,38 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_Prepared_Insert_Blob_Large", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Blob_Large},
 
 	{Name: "TestReadOnlyTransaction", Categories: "functional", Exclusive: false, Fn: TestReadOnlyTransaction},
+	{Name: "TestConnectionTransactionPoolIsolation", Categories: "functional", Exclusive: false, Fn: TestConnectionTransactionPoolIsolation},
+	{Name: "TestResumeSessionlessTxPropagatesError", Categories: "unitary", Exclusive: false, Fn: TestResumeSessionlessTxPropagatesError},
+	{Name: "TestSessionlessTransactionWrappersRejectUnsupportedConnection", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionWrappersRejectUnsupportedConnection},
+	{Name: "TestGlobalTransactionIDString", Categories: "unitary", Exclusive: false, Fn: TestGlobalTransactionIDString},
+
+	{Name: "TestSessionlessTransactionCommit", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionCommit},
+	{Name: "TestSessionlessTransactionRollback", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionRollback},
+	{Name: "TestSessionlessTransactionContextCancellationRollsBack", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionContextCancellationRollsBack},
+	{Name: "TestTransactionOperationsRejectStaleTransactions", Categories: "functional", Exclusive: false, Fn: TestTransactionOperationsRejectStaleTransactions},
+	{Name: "TestSessionlessTransactionOperationContextCancellation", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionOperationContextCancellation},
+	{Name: "TestSessionlessTransactionPreparedStatement", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionPreparedStatement},
+	{Name: "TestSessionlessTransactionPreparedStatementClosedAfterEnd", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionPreparedStatementClosedAfterEnd},
+	{Name: "TestSessionlessTransactionStartTwice", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionStartTwice},
+	{Name: "TestSessionlessTransactionStartAfterSuspendSameConnection", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionStartAfterSuspendSameConnection},
+	{Name: "TestSessionlessTransactionRejectsSerializableIsolation", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionRejectsSerializableIsolation},
+	{Name: "TestSessionlessTransactionResumeTwice", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeTwice},
+	{Name: "TestSessionlessTransactionResumeTwiceDifferentConnection", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeTwiceDifferentConnection},
+	{Name: "TestSessionlessTransactionCommitPLSQL", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionCommitPLSQL},
+	{Name: "TestSessionlessTransactionAPIBeginPLSQLSuspendThenAPISuspend", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionAPIBeginPLSQLSuspendThenAPISuspend},
+	{Name: "TestSessionlessTransactionPLSQLEndThenSuspend", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionPLSQLEndThenSuspend},
+	{Name: "TestSessionlessTransactionPLSQLEndThenAPIEnd", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionPLSQLEndThenAPIEnd},
+	{Name: "TestSessionlessTransactionCommitPLSQLRunQueryBeforeSessionless", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionCommitPLSQLRunQueryBeforeSessionless},
+	{Name: "TestSessionlessTransactionCommitPLSQLConn", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionCommitPLSQLConn},
+	{Name: "TestSessionlessTransactionResumeValidation", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeValidation},
+	{Name: "TestSessionlessTransactionSQLCommitOrRollbackThenSuspend", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionSQLCommitOrRollbackThenSuspend},
+	{Name: "TestSessionlessTransactionAPIOperationResults", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionAPIOperationResults},
+	{Name: "TestSessionlessTransactionResumeSameConnection", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeSameConnection},
+	{Name: "TestSessionlessTransactionResumeAfterConnectionClose", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeAfterConnectionClose},
+	{Name: "TestSessionlessTransactionRegularTransactionConflict", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionRegularTransactionConflict},
+	{Name: "TestSessionlessTransactionGlobalTransactionIDUniqueness", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionGlobalTransactionIDUniqueness},
+	{Name: "TestSessionlessTransactionTimeout", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionTimeout},
+	{Name: "TestSessionlessTransactionUnsupportedConnection", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionUnsupportedConnection},
 
 	{Name: "TestDriver_Table_Select_JSON", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_JSON},
 	{Name: "TestDriver_Table_Select_NullJSON", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_NullJSON},
@@ -312,13 +346,19 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_OSON_F05_TimeConversions", Categories: "functional", Exclusive: false, Fn: TestDriver_OSON_F05_TimeConversions},
 	{Name: "TestDriver_OpenConnectorPreservesQuotedInParameters", Categories: "unitary", Exclusive: false, Fn: TestDriver_OpenConnectorPreservesQuotedInParameters},
 	{Name: "TestDriver_Select_BLOB_Type", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BLOB_Type},
+
+	{Name: "TestDriver_LongSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongSelect},
+	{Name: "TestDriver_LongClobNclobSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongClobNclobSelect},
+	{Name: "TestDriver_LongRawSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongRawSelect},
+	{Name: "TestDriver_LongPLSQLInsertSQLSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLInsertSQLSelect},
+	{Name: "TestDriver_LongPLSQLSelectOut", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLSelectOut},
+	{Name: "TestDriver_LongBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_LongBindOrdering},
 }
 
 func TestCategoryExecutor(t *testing.T) {
 	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
 }
 
-type Version = oracleTest.Version
 type TestConfig = oracleTest.TestConfig
 type TestingEnvironment = oracleTest.TestingEnvironment
 

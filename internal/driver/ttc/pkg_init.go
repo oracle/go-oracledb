@@ -40,6 +40,7 @@ package ttc
 
 import (
 	"container/list"
+	"database/sql/driver"
 	"reflect"
 	"strconv"
 	"time"
@@ -390,6 +391,44 @@ func init() {
 	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: rollback}, 18, newRollback18)
 	if err != nil {
 		common.Odl.Warn("Failed to register Commit function", "error", err)
+	}
+
+	// Register OTXSE transaction start and RPA.
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oTxSe}, 18, newOTxSe18)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oTxSe", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oTxSe}, MinTTCProtocolVersion, newOTxSe)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oTxSe", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oTxSe}, MinTTCProtocolVersion, newOTxSeRPA)
+	if err != nil {
+		common.Odl.Warn("Failed to register OTxSe function reply", "error", err)
+	}
+
+	// Register OTXEN transaction end and RPA.
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oTxEn}, 18, newOTxEn18)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oTxEn", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oTxEn}, MinTTCProtocolVersion, newOTxEn)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oTxEn", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oTxEn}, MinTTCProtocolVersion, newOTxEnRPA)
+	if err != nil {
+		common.Odl.Warn("Failed to register OTxEn function reply", "error", err)
+	}
+
+	// Register OTXSE transaction start piggy-back message.
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: oTxSe}, 18, newOTxSePfn18)
+	if err != nil {
+		common.Odl.Warn("Failed to register piggyback function oTxSe", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: oTxSe}, MinTTCProtocolVersion, newOTxSePfn)
+	if err != nil {
+		common.Odl.Warn("Failed to register piggyback function oTxSe", "error", err)
 	}
 
 	// Initialize our type representation table
@@ -819,6 +858,11 @@ func init() {
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(float64(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeFloat)); err != nil {
 		common.Odl.Warn("Failed to register float64 encoder", "error", err)
 	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[converters.BinaryDoubleBind]()}, MinTTCProtocolVersion, newCLRBindEncoder(func(v driver.Value) (driverCommon.B1Array, error) {
+		return converters.EncodeBinaryDouble(float64(v.(converters.BinaryDoubleBind)))
+	})); err != nil {
+		common.Odl.Warn("Failed to register binary double encoder", "error", err)
+	}
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(time.Time{})}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeTimestampWithTimeZone)); err != nil {
 		common.Odl.Warn("Failed to register time.Time encoder", "error", err)
 	}
@@ -838,6 +882,19 @@ func init() {
 	err = EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(true)}, 18, newCLRBindEncoder(converters.EncodeBoolean))
 	if err != nil {
 		common.Odl.Warn("Failed to register string bool (v>=18) encoder", "error", err)
+	}
+	// LONG and LONG RAW encoder entry
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.Long]()}, MinTTCProtocolVersion,
+		newCLRBindEncoder(func(value driver.Value) (driverCommon.B1Array, error) {
+			return converters.EncodeVarchar(string(value.(datatype.Long)))
+		})); err != nil {
+		common.Odl.Warn("Failed to register LONG encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.LongRaw]()}, MinTTCProtocolVersion,
+		newCLRBindEncoder(func(value driver.Value) (driverCommon.B1Array, error) {
+			return converters.EncodeBinary([]byte(value.(datatype.LongRaw)))
+		})); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW encoder", "error", err)
 	}
 
 	// Register default decoders with explicit wire readers. Scalar types use CLR;
@@ -936,6 +993,16 @@ func init() {
 		common.Odl.Warn("Failed to register binary decoder", "error", err)
 	}
 
+	// LONG and LONG RAW decoder entry
+	if err := DecoderRegistry.Register(DtyLng, MinTTCProtocolVersion, newTypeDecoder(DecodeVarcharColumn,
+		GetScanTypeForVarcharColumn, unwrapLongColumn)); err != nil {
+		common.Odl.Warn("Failed to register LONG decoder", "error", err)
+	}
+	if err := DecoderRegistry.Register(DtyLbi, MinTTCProtocolVersion, newTypeDecoder(DecodeBinaryColumn,
+		GetScanTypeForBinaryColumn, unwrapLongColumn)); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW decoder", "error", err)
+	}
+
 	if err := DecoderRegistry.Register(DtyClob, MinTTCProtocolVersion,
 		newTypeDecoder(DecodeClob, GetScanTypeForCLOBColumn, unwrapClobColumn)); err != nil {
 		common.Odl.Warn("Failed to register CLOB decoder", "error", err)
@@ -1019,8 +1086,23 @@ func init() {
 	if err := BindOacRegistry.Register(reflect.TypeOf(float64(0)), MinTTCProtocolVersion, bindOacType{bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable { return newTTIOacNumber() }, maxLength: converters.MaxNumberLength, scale: driverCommon.SB1(NumberScaleFloatSentinel)}); err != nil {
 		common.Odl.Warn("Failed to register float64 bind OAC", "error", err)
 	}
+	if err := BindOacRegistry.Register(reflect.TypeFor[converters.BinaryDoubleBind](), MinTTCProtocolVersion, bindOacType{
+		bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable {
+			return newTTIoac(DtyIbDouble, converters.MaxBinaryDoubleLength)
+		},
+		maxLength: converters.MaxBinaryDoubleLength,
+	}); err != nil {
+		common.Odl.Warn("Failed to register binary double bind OAC", "error", err)
+	}
 	if err := BindOacRegistry.Register(reflect.TypeOf([]byte(nil)), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacBytes, maxLength: 32767}); err != nil {
 		common.Odl.Warn("Failed to register []byte bind OAC", "error", err)
+	}
+	// LONG and LONG RAW bind OACs
+	if err := BindOacRegistry.Register(reflect.TypeFor[datatype.Long](), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacLong, maxLength: converters.MaxLongValueLength}); err != nil {
+		common.Odl.Warn("Failed to register LONG bind OAC", "error", err)
+	}
+	if err := BindOacRegistry.Register(reflect.TypeFor[datatype.LongRaw](), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacLongRaw, maxLength: converters.MaxLongValueLength}); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW bind OAC", "error", err)
 	}
 
 	if err := BindOacRegistry.Register(reflect.TypeOf(nil), MinTTCProtocolVersion, bindOacType{bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable { return newTTIOacNull() }, maxLength: converters.MaxNullLength}); err != nil {
@@ -1059,6 +1141,12 @@ func init() {
 		return newTTIOacVarcharDefine(columnContext)
 	}); err != nil {
 		common.Odl.Warn("Failed to register VARCHAR define OAC", "error", err)
+	}
+	if err := DefineOacRegistry.Register(DtyLng, MinTTCProtocolVersion, newTTIOacLongDefine); err != nil {
+		common.Odl.Warn("Failed to register LONG define OAC", "error", err)
+	}
+	if err := DefineOacRegistry.Register(DtyLbi, MinTTCProtocolVersion, newTTIOacLongRawDefine); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW define OAC", "error", err)
 	}
 
 	_sqlKindMap["select"] = select_
