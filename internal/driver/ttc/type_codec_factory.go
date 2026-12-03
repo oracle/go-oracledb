@@ -288,6 +288,10 @@ func normalizeBindValue(bindValue driver.Value) (bindValueMetadata, driver.Value
 		n.goType = reflect.TypeOf(nullValue.Time)
 	}
 
+	if f, ok := value.(float64); ok && !n.isOutOnly && !converters.InNumberRange(f) {
+		value = converters.BinaryDoubleBind(f)
+		n.goType = reflect.TypeFor[converters.BinaryDoubleBind]()
+	}
 	n.isNull = value == nil
 	return n, value
 }
