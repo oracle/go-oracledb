@@ -42,6 +42,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"io"
+	"math"
 	"reflect"
 	"time"
 
@@ -79,8 +80,8 @@ type lobColumnContext struct {
 
 // columnContext aggregates the metadata required to interpret a column's value
 // at runtime. The TTC protocol delivers column descriptors separately from row
-// payloads, so columnContext instances are constructed on-demand while scanning
-// rows.
+// payloads. Query contexts come from DCB descriptors; OUT-bind contexts come
+// from bind OACs.
 //
 // Only the fields required by the decode helpers are surfaced here. Additional
 // metadata can be appended without impacting existing decode helpers because
@@ -93,6 +94,7 @@ type columnContext struct {
 	ScanType               *reflect.Type
 	Length                 int64
 	DataType               DtyType
+	isOutBind              bool // True when this context represents an OUT bind position.
 	Precision              int64
 	Scale                  int8
 	KernelPosition         int
@@ -289,6 +291,7 @@ var defaultNullValueResolvers = map[DtyType]defaultNullValueResolver{
 	DtyChr:      constantDefaultNullValue(""),
 	DtyStr:      constantDefaultNullValue(""),
 	DtyVCS:      constantDefaultNullValue(""),
+	DtyLng:      constantDefaultNullValue(""),
 	DtyAfc:      constantDefaultNullValue(""),
 	DtyAvc:      constantDefaultNullValue(""),
 	DtyBin:      constantDefaultNullValue(driverCommon.B1Array{}),
@@ -443,10 +446,20 @@ func (r *ttcRows) ColumnTypeLength(index int) (int64, bool) {
 	if index < 0 || index >= len(r.columnContexts) {
 		return 0, false
 	}
-	if r.columnContexts[index].Length <= 0 {
-		return 0, false
+	column := r.columnContexts[index]
+	switch column.DataType {
+	case DtyChr, DtyBin, DtyBuri: // VARCHAR2/NVARCHAR2, RAW, UROWID
+		if column.Length > 0 {
+			return column.Length, true
+		}
+	case DtyLng, DtyLbi, DtyClob,
+		DtyBlob, DtyBFil, DtyJSON, DtyVec:
+		// These types have no declared byte length. A type with locator
+		// does not describe the maximum length of the value.
+		return math.MaxInt64, true
 	}
-	return r.columnContexts[index].Length, true
+	// for other types, the length is fixed, hence 0.
+	return 0, false
 }
 
 // ColumnTypeNullable implements RowsColumnTypeNullable. It returns whether the
