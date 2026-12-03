@@ -408,23 +408,21 @@ func checkNamedValue(nv *driver.NamedValue) error {
 		_, err := driver.DefaultParameterConverter.ConvertValue(out.Dest)
 		return err
 	}
-	// database/sql converts unsigned inputs to int64. Preserve large values
-	// for the TTC unsigned NUMBER encoder, including optional model fields.
-	value := reflect.ValueOf(nv.Value)
-	for value.Kind() == reflect.Pointer {
+	// Keep unsigned values that database/sql cannot fit in int64.
+	for value := reflect.ValueOf(nv.Value); value.IsValid(); value = value.Elem() {
 		if _, ok := value.Interface().(driver.Valuer); ok {
 			return driver.ErrSkip
 		}
-		value = value.Elem()
-	}
-	if value.Kind() == reflect.Uint64 || value.Kind() == reflect.Uint {
-		if u := value.Uint(); u > math.MaxInt64 {
-			if _, ok := value.Interface().(driver.Valuer); ok {
-				return driver.ErrSkip
+		switch value.Kind() {
+		case reflect.Pointer:
+			continue
+		case reflect.Uint, reflect.Uint64:
+			if u := value.Uint(); u > math.MaxInt64 {
+				nv.Value = u
+				return nil
 			}
-			nv.Value = u
-			return nil
 		}
+		break
 	}
 	return driver.ErrSkip
 }
