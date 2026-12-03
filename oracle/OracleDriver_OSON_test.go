@@ -406,10 +406,10 @@ func setupOSONTable(t *testing.T) (*sql.DB, context.Context, string) {
 	return db, ctx, table
 }
 
-// setupOSONBoundaryTable creates and cleans up a native JSON table using the
-// configured database version to determine whether native JSON is supported.
+// setupOSONBoundaryTable creates and cleans up a native JSON table and returns
+// the connected database's major version for the boundary assertions.
 // Missing optional configuration skips; an unusable explicit selection fails.
-func setupOSONBoundaryTable(t *testing.T) (*sql.DB, context.Context, string) {
+func setupOSONBoundaryTable(t *testing.T) (*sql.DB, context.Context, string, int) {
 	t.Helper()
 	if TestingConfig == nil {
 		if oracleTest.ConfigName == "" && oracleTest.ConfigFileName == "" {
@@ -435,7 +435,16 @@ func setupOSONBoundaryTable(t *testing.T) (*sql.DB, context.Context, string) {
 	if err := db.PingContext(probeCtx); err != nil {
 		t.Fatalf("connect using selected OSON configuration: %v", err)
 	}
-	if TestingConfig.DatabaseVersion.Major < 21 {
+	dbInfo, err := getRemoteDBDetails(db)
+	if err != nil {
+		t.Fatalf("get connected database details: %v", err)
+	}
+	major := dbInfo.Version.Major
+	// A missing major version is a setup failure. A skip requires a known version.
+	if major <= 0 {
+		t.Fatalf("invalid connected database major version: %d", major)
+	}
+	if major < 21 {
 		t.Skip("native JSON requires Oracle Database 21c or later")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -454,13 +463,13 @@ func setupOSONBoundaryTable(t *testing.T) (*sql.DB, context.Context, string) {
 			t.Errorf("drop OSON test table %s: %v", table, err)
 		}
 	})
-	return db, ctx, table
+	return db, ctx, table, major
 }
 
 // TestDriver_OSON_F12_StringAndBinaryBoundaries verifies values, rather than
 // just opcode selection, across scalar and tree length boundaries (OSON-F12).
 func TestDriver_OSON_F12_StringAndBinaryBoundaries(t *testing.T) {
-	db, ctx, table := setupOSONBoundaryTable(t)
+	db, ctx, table, _ := setupOSONBoundaryTable(t)
 	var charset string
 	if err := db.QueryRowContext(ctx, "SELECT value FROM nls_database_parameters WHERE parameter='NLS_CHARACTERSET'").Scan(&charset); err != nil {
 		t.Fatalf("read database character set: %v", err)
@@ -496,6 +505,7 @@ FROM (SELECT JSON('{"text":"\u00e9\ud83d\ude42 \u65e5\u672c\u8a9e \u0627\u0644\u
 	})
 	id := 0
 	for _, length := range []int{0, 1, 30, 31, 32, 255, 256, 65532, 65533, 65535, 65536} {
+		// The UTF-8 pair takes six bytes. ASCII padding reaches the exact length.
 		text := strings.Repeat("é🙂", length/6) + strings.Repeat("x", length%6)
 		binaryValue := make([]byte, length)
 		for i := range binaryValue {
@@ -528,8 +538,8 @@ FROM (SELECT JSON('{"text":"\u00e9\ud83d\ude42 \u65e5\u672c\u8a9e \u0627\u0644\u
 // TestDriver_OSON_F13_DictionaryAndContainerBoundaries exercises complete
 // materialization across count, field-ID and dictionary heap widths (OSON-F13).
 func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
-	db, ctx, table := setupOSONBoundaryTable(t)
-	major := TestingConfig.DatabaseVersion.Major
+	db, ctx, table, major := setupOSONBoundaryTable(t)
+	// Establish the 21c key limit through SQL before checking native OSON binds.
 	if major == 21 && !t.Run("sql_field_name_limit_control", func(t *testing.T) {
 		osonCheck21cFieldNameLimit(t, db, ctx)
 	}) {
@@ -537,8 +547,8 @@ func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
 	}
 	roundTrip := func(t *testing.T, id int, want any) {
 		t.Helper()
-		// Decide the expectation before executing the insert, never from its error.
-		if osonBoundaryExpectsLongKeyRejection(major, want) {
+		// 21c limits individual keys. A large dictionary of short keys still round-trips.
+		if oracleTest.ExpectsOSONLongKeyRejection(major, want) {
 			osonBoundaryRejectLongKeys(t, db, ctx, table, id, want)
 			return
 		}
@@ -580,7 +590,8 @@ func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/heap_bytes_%d", tier, heapSize), func(t *testing.T) {
 				values := make(map[string]any)
 				if tier == "primary" {
-					// 255*(1+255)+(1+lastLength) = requested heap size.
+					// Primary entries use a one-byte length prefix. Adjust the last key
+					// so 255*(1+255)+(1+lastLength) reaches the exact heap size.
 					for i := 0; i < 256; i++ {
 						length := 255
 						if i == 255 {
@@ -590,7 +601,8 @@ func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
 						values[key] = strconv.Itoa(i)
 					}
 				} else {
-					// 253*(2+256)+(2+lastLength) = requested heap size.
+					// Keys over 255 bytes use the secondary dictionary with a two-byte
+					// prefix. The last key makes 253*(2+256)+(2+lastLength) exact.
 					for i := 0; i < 254; i++ {
 						length := 256
 						if i == 253 {
@@ -610,6 +622,7 @@ func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
 			values := make(map[string]any, count)
 			for i := 0; i < count; i++ {
 				key := fmt.Sprintf("field_%03d", i)
+				// Keep both dictionary tiers present by lengthening only the later keys.
 				if i >= 127 {
 					key += strings.Repeat("é", 128)
 				}
@@ -618,36 +631,6 @@ func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
 			roundTrip(t, id, values)
 		})
 	}
-}
-
-// osonBoundaryMaxFieldNameBytes returns the largest UTF-8 key length in the
-// object and array fixtures accepted by the boundary tests.
-func osonBoundaryMaxFieldNameBytes(value any) int {
-	maximum := 0
-	switch value := value.(type) {
-	case map[string]any:
-		for key, child := range value {
-			maximum = max(maximum, len(key), osonBoundaryMaxFieldNameBytes(child))
-		}
-	case []any:
-		for _, child := range value {
-			maximum = max(maximum, osonBoundaryMaxFieldNameBytes(child))
-		}
-	}
-	return maximum
-}
-
-// osonBoundaryExpectsLongKeyRejection classifies fixtures before database I/O.
-// The native-JSON environment check handles unsupported database versions first.
-func osonBoundaryExpectsLongKeyRejection(major int, value any) bool {
-	return major == 21 && osonBoundaryMaxFieldNameBytes(value) > 255
-}
-
-// osonLongFieldDatabaseError accepts the two observed native-bind rejections.
-// Callers must first classify a 21c overlong key and verify the SQL limit controls.
-func osonLongFieldDatabaseError(err error) bool {
-	var coded oracleErrors.SQLError
-	return errors.As(err, &coded) && (coded.ErrorCode() == "ORA-40441" || coded.ErrorCode() == "ORA-40476")
 }
 
 // osonCheck21cFieldNameLimit verifies the 255/256-byte boundary using ASCII SQL
@@ -705,8 +688,11 @@ func osonBoundaryRejectLongKeys(t *testing.T, db *sql.DB, ctx context.Context, t
 		}
 	}()
 	_, err = conn.ExecContext(ctx, "insert into "+table+" (id,doc) values (:1,:2)", id, doc)
-	if !osonLongFieldDatabaseError(err) {
-		t.Fatalf("21c field-name rejection: maximum_key_bytes=%d error=%v, want ORA-40441 or ORA-40476", osonBoundaryMaxFieldNameBytes(want), err)
+	// A native bind can report a JSON syntax error for an overlong key that the
+	// independent SQL constructor check reports as a field-name length error.
+	var coded oracleErrors.SQLError
+	if !errors.As(err, &coded) || (coded.ErrorCode() != "ORA-40441" && coded.ErrorCode() != "ORA-40476") {
+		t.Fatalf("21c field-name rejection: maximum_key_bytes=%d error=%v, want ORA-40441 or ORA-40476", oracleTest.MaxJSONFieldNameBytes(want), err)
 	}
 	var count, control int
 	if countErr := conn.QueryRowContext(ctx, "select count(*) from "+table+" where id=:1", id).Scan(&count); countErr != nil || count != 0 {
@@ -715,43 +701,7 @@ func osonBoundaryRejectLongKeys(t *testing.T, db *sql.DB, ctx context.Context, t
 	if controlErr := conn.QueryRowContext(ctx, "SELECT 1 FROM DUAL").Scan(&control); controlErr != nil || control != 1 {
 		t.Fatalf("same-connection recovery failed: result=%d error=%v", control, controlErr)
 	}
-	t.Logf("Expected 21c long-field rejection: maximum_key_bytes=%d error=%v; no row inserted; same-connection SELECT 1 passed", osonBoundaryMaxFieldNameBytes(want), err)
-}
-
-// TestOSONBoundaryFieldNamePolicy checks byte-based fixture expectations across
-// database versions without contacting a database.
-func TestOSONBoundaryFieldNamePolicy(t *testing.T) {
-	large := make(map[string]any, 1024)
-	for i := 0; i < 1024; i++ {
-		large[fmt.Sprintf("field_%04d", i)] = strings.Repeat("v", 16)
-	}
-	for _, test := range []struct {
-		name    string
-		value   any
-		maximum int
-	}{
-		{"ascii_255", map[string]any{strings.Repeat("a", 255): "value"}, 255},
-		{"ascii_256", map[string]any{strings.Repeat("a", 256): "value"}, 256},
-		{"utf8_255", map[string]any{strings.Repeat("é", 127) + "x": "value"}, 255},
-		{"utf8_256", map[string]any{strings.Repeat("é", 128): "value"}, 256},
-		{"nested_object", map[string]any{"short": map[string]any{strings.Repeat("é", 128): "value"}}, 256},
-		{"object_in_array", []any{"scalar", map[string]any{strings.Repeat("a", 256): "value"}}, 256},
-		{"large_short_key_object", large, 10},
-		{"long_scalar_is_not_a_key", map[string]any{"short": strings.Repeat("x", 65536)}, 5},
-		{"binary_is_not_a_container", make([]byte, 65536), 0},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := osonBoundaryMaxFieldNameBytes(test.value); got != test.maximum {
-				t.Fatalf("maximum key bytes=%d, want %d", got, test.maximum)
-			}
-			for _, major := range []int{21, 23, 26} {
-				want := major == 21 && test.maximum > 255
-				if got := osonBoundaryExpectsLongKeyRejection(major, test.value); got != want {
-					t.Fatalf("database major=%d rejection=%v, want %v", major, got, want)
-				}
-			}
-		})
-	}
+	t.Logf("Expected 21c long-field rejection: maximum_key_bytes=%d error=%v; no row inserted; same-connection SELECT 1 passed", oracleTest.MaxJSONFieldNameBytes(want), err)
 }
 
 // osonBoundaryRoundTrip checks native values, the sentinel and both JSON renderings.

@@ -321,7 +321,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestServerError", Categories: "functional", Exclusive: false, Fn: TestServerError},
 	{Name: "TestDriver_OSON_F12_StringAndBinaryBoundaries", Categories: "functional", Exclusive: true, Fn: TestDriver_OSON_F12_StringAndBinaryBoundaries},
 	{Name: "TestDriver_OSON_F13_DictionaryAndContainerBoundaries", Categories: "functional", Exclusive: true, Fn: TestDriver_OSON_F13_DictionaryAndContainerBoundaries},
-	{Name: "TestOSONBoundaryFieldNamePolicy", Categories: "unitary", Exclusive: false, Fn: TestOSONBoundaryFieldNamePolicy},
 	{Name: "TestDriver_OSON_RebindFetchedDocument", Categories: "functional", Exclusive: false, Fn: TestDriver_OSON_RebindFetchedDocument},
 	{Name: "TestDriver_OSON_ContainerTypes", Categories: "functional", Exclusive: false, Fn: TestDriver_OSON_ContainerTypes},
 	{Name: "TestDriver_OSON_Scalar", Categories: "functional", Exclusive: false, Fn: TestDriver_OSON_Scalar},

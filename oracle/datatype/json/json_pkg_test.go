@@ -70,6 +70,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestJSONArrayAccessors", Categories: "unitary", Exclusive: false, Fn: TestJSONArrayAccessors},
 	{Name: "TestJSONScalarAccessors", Categories: "unitary", Exclusive: false, Fn: TestJSONScalarAccessors},
 	{Name: "TestJSONScanCopiesSourceBytes", Categories: "unitary", Exclusive: false, Fn: TestJSONScanCopiesSourceBytes},
+	{Name: "TestOSONBoundaryFieldNamePolicy", Categories: "unitary", Exclusive: false, Fn: TestOSONBoundaryFieldNamePolicy},
 }
 
 func TestCategoryExecutor(t *testing.T) {
