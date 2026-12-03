@@ -48,6 +48,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"reflect"
 
@@ -220,14 +221,51 @@ func (c *connection) GetRows(ctx context.Context, rows driver.Rows) error {
 // cancelCurrentExecution sends a request to the database to cancel the current
 // operation
 func (c *connection) cancelCurrentExecution(ctx context.Context) error {
-	if err := c.ns.CancelOperation(ctx); err != nil {
-		// If an error occurs during cancellation, mark the connection as invalid so that
-		// it will be dropped form the pool
-		c._isValid = false
-		e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
-		return c.shelf.LocalizeError(e)
+	properties := c.shelf.GetConnectionProperties()
+	if properties != nil && properties.GetStatementCancellationTimeout() > 0 {
+		common.Odl.Debug("context cancelled, start statement cancellation")
+
+		statementCancellationTimeout := time.Duration(properties.GetStatementCancellationTimeout()) * time.Second
+		cancelContext, cancel := context.WithTimeout(context.Background(), statementCancellationTimeout)
+		defer cancel()
+
+		if err := c.ns.CancelOperation(cancelContext); err != nil {
+			// If an error occurs during cancellation, mark the connection as
+			// invalid so that it will be dropped form the pool
+			c._isValid = false
+			e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
+			return c.shelf.LocalizeError(e)
+		}
+
+		msg, err := c.shelf.GetMessageStreamer().Pull(cancelContext, TTIOER)
+		if err != nil {
+			// If an error occurs while retrieving the response, mark the
+			// connection as invalid so that it will be dropped form the pool
+			c._isValid = false
+			if errors.Is(err, cancelContext.Err()) {
+				// if the context was cancelled, return the original context
+				// cancellation error
+				return ctx.Err()
+			} else {
+				// return the error
+				return c.shelf.LocalizeError(err)
+			}
+		}
+		// get the operation cancelled by user error and return it
+		err = msg.(tTIOerIface).getError()
+		if err == nil {
+			// after a cancel execution the TTIOER message should be an errror
+			// if it is not, return a protocol violation and invalidate the
+			// connection
+			c._isValid = false
+			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, ctx.Err()))
+		}
+		return c.shelf.LocalizeError(err)
 	}
-	return nil
+	// cancellation was not attempted, force disconnect
+	c._isValid = false
+	c.forceClose()
+	return ctx.Err()
 }
 
 // connectionStatusProvider is implemented by messages that may receive

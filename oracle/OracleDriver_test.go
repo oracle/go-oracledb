@@ -45,6 +45,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
@@ -622,5 +623,33 @@ func TestDriver_implementDriverContext(t *testing.T) {
 	}
 	if _, ok := drv.(driver.DriverContext); !ok {
 		t.Fatalf("driver does not implement DriverContext")
+	}
+}
+
+// TestDriver_Functional_ExecSleepWithTimeout verifies that a context deadline
+// interrupts a long-running DBMS_SESSION.SLEEP call with ORA-01013.
+func TestDriver_Functional_ExecSleepWithTimeout(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = db.ExecContext(ctx, "BEGIN DBMS_SESSION.SLEEP(300); END;")
+	if err == nil {
+		t.Fatalf("Expected error ORA-01013")
+	}
+	sqlError, ok := err.(oracleErrors.SQLError)
+	if !ok {
+		t.Fatalf("Error should be SQLError, but was %v", err)
+	}
+	if sqlError.ErrorCode() != "ORA-01013" {
+		t.Fatalf("Error code should be %s, but was %s, %v", "ORA-01013", sqlError.ErrorCode(), err)
 	}
 }
