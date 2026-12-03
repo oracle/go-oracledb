@@ -142,11 +142,12 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 			wantInvalid:         true,
 		},
 		{
-			name:            "properties unavailable returns caller context error",
-			noProperties:    true,
-			callerCancelled: true,
-			wantErr:         context.Canceled,
-			wantInvalid:     true,
+			name:                "properties unavailable returns caller context error",
+			noProperties:        true,
+			callerCancelled:     true,
+			wantErr:             context.Canceled,
+			wantInvalid:         true,
+			wantDisconnectCalls: 1,
 		},
 	}
 
