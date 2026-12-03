@@ -416,18 +416,22 @@ func TestTTIrxd_MarshalTo_LargeCLR(t *testing.T) {
 	}
 }
 
-// TestTTIrxd_ProcessDMLPlSqlIndicator_ReadError verifies that _processDMLPlSqlIndicator
-// returns a FailUnmarshal error when the UB2 indicator cannot be read from the stream.
-func TestTTIrxd_ProcessDMLPlSqlIndicator_ReadError(t *testing.T) {
+// TestTTIrxd_UnmarshalColumn_OUTBindIndicatorReadError verifies that a missing
+// PL/SQL OUT-bind indicator returns a FailUnmarshal error.
+func TestTTIrxd_UnmarshalColumn_OUTBindIndicatorReadError(t *testing.T) {
 	t.Parallel()
 	rxd := newTTIrxd().(*tTIrxd)
+	rxd.setCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
+	rxd.isPlSql = true
+	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, isOutBind: true}})
+	rxd.row = make([]columnPayload, 1)
 
-	// Empty marshaller – no bytes available for UB2.
-	mar := createMarshaller([]byte{}, 0, 0)
+	// The CLR value is complete, but its trailing PL/SQL indicator is absent.
+	mar := createMarshaller([]byte{1, 42}, 0, 0)
 
-	err := rxd._processDMLPlSqlIndicator(context.Background(), mar, 0)
+	err := rxd._unmarshalColumn(context.Background(), DtyVCS, mar, 0)
 	if err == nil {
-		t.Fatal("expected error from _processDMLPlSqlIndicator with empty stream, got nil")
+		t.Fatal("expected error when PL/SQL OUT-bind indicator is missing")
 	}
 
 	var se oracleErrors.SQLError

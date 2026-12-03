@@ -80,8 +80,8 @@ type lobColumnContext struct {
 
 // columnContext aggregates the metadata required to interpret a column's value
 // at runtime. The TTC protocol delivers column descriptors separately from row
-// payloads, so columnContext instances are constructed on-demand while scanning
-// rows.
+// payloads. Query contexts come from DCB descriptors; OUT-bind contexts come
+// from bind OACs.
 //
 // Only the fields required by the decode helpers are surfaced here. Additional
 // metadata can be appended without impacting existing decode helpers because
@@ -94,6 +94,7 @@ type columnContext struct {
 	ScanType             *reflect.Type
 	Length               int64
 	DataType             DtyType
+	isOutBind            bool // True when this context represents an OUT bind position.
 	Precision            int64
 	Scale                int8
 	KernelPosition       int
@@ -290,6 +291,7 @@ var defaultNullValueResolvers = map[DtyType]defaultNullValueResolver{
 	DtyChr:      constantDefaultNullValue(""),
 	DtyStr:      constantDefaultNullValue(""),
 	DtyVCS:      constantDefaultNullValue(""),
+	DtyLng:      constantDefaultNullValue(""),
 	DtyAfc:      constantDefaultNullValue(""),
 	DtyAvc:      constantDefaultNullValue(""),
 	DtyBin:      constantDefaultNullValue(driverCommon.B1Array{}),
