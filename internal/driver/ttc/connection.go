@@ -45,6 +45,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -362,8 +363,7 @@ func (c *connection) notify(event eventType, e eventData) {
 	}
 }
 
-// CheckNamedValue allows sql.Out binds to pass through database/sql conversion.
-// For all other values, we delegate back to database/sql default conversion.
+// CheckNamedValue handles binds that need driver-specific conversion.
 func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
 	return c.shelf.LocalizeError(checkNamedValue(nv))
 }
@@ -417,6 +417,22 @@ func checkNamedValue(nv *driver.NamedValue) error {
 
 		_, err := driver.DefaultParameterConverter.ConvertValue(out.Dest)
 		return err
+	}
+	// Keep unsigned values that database/sql cannot fit in int64.
+	for value := reflect.ValueOf(nv.Value); value.IsValid(); value = value.Elem() {
+		if _, ok := value.Interface().(driver.Valuer); ok {
+			return driver.ErrSkip
+		}
+		switch value.Kind() {
+		case reflect.Pointer:
+			continue
+		case reflect.Uint, reflect.Uint64:
+			if u := value.Uint(); u > math.MaxInt64 {
+				nv.Value = u
+				return nil
+			}
+		}
+		break
 	}
 	return driver.ErrSkip
 }
