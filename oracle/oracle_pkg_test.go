@@ -118,6 +118,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_VarcharLargePayload", Categories: "functional", Exclusive: false, Fn: TestDriver_VarcharLargePayload},
 	{Name: "TestDriver_Select_Number_MaxPrecisionScale", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionScale},
 	{Name: "TestDriver_Select_Number_MaxPrecisionInteger", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionInteger},
+	{Name: "TestDriver_Select_Number_Uint64Bind", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_Uint64Bind},
 	{Name: "TestDriver_Select_Number_And_BinaryDouble", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_And_BinaryDouble},
 	{Name: "TestDriver_Select_BinaryDoubleSpecialValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BinaryDoubleSpecialValues},
 	{Name: "TestDriver_Table_Select", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select},

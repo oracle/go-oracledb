@@ -851,6 +851,45 @@ func TestDriver_Select_BinaryDoubleSpecialValues(t *testing.T) {
 	}
 }
 
+// TestDriver_Select_Number_Uint64Bind checks that unsigned Go values round trip
+// through an Oracle NUMBER(20,0) bind. The cases straddle the signed int64 limit
+// where database/sql's default conversion would reject the input. Scanning back
+// into uint64 must recover the exact value, including for a pointer bind.
+func TestDriver_Select_Number_Uint64Bind(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	defer db.Close()
+
+	max := uint64(math.MaxUint64)
+	for _, tc := range []struct {
+		name string
+		bind any
+		want uint64
+	}{
+		{"max_int64", uint64(math.MaxInt64), math.MaxInt64},
+		{"first_above_max_int64", uint64(math.MaxInt64) + 1, uint64(math.MaxInt64) + 1},
+		{"max_uint64", max, max},
+		{"max_uint64_pointer", &max, max},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const query = "SELECT CAST(:1 AS NUMBER(20,0)) FROM DUAL"
+			var got uint64
+			if err := db.QueryRowContext(context.Background(), query, tc.bind).Scan(&got); err != nil {
+				t.Fatalf("round trip for %d (%T): %v", tc.want, tc.bind, err)
+			}
+			if got != tc.want {
+				t.Errorf("got %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDriver_Select_Number_MaxPrecisionInteger(t *testing.T) {
 	t.Parallel()
 	if TestingConfig == nil {
