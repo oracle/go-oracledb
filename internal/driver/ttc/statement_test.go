@@ -77,18 +77,19 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 	pullError := errors.New("mock pull error")
 
 	tests := []struct {
-		name            string
-		timeout         int
-		noProperties    bool
-		cancelErr       error
-		pullErr         error
-		responseErr     error
-		callerCancelled bool
-		wantErr         error
-		wantErrorCode   string
-		wantCancelCalls int32
-		wantPullCalled  bool
-		wantInvalid     bool
+		name                string
+		timeout             int
+		noProperties        bool
+		cancelErr           error
+		pullErr             error
+		responseErr         error
+		callerCancelled     bool
+		wantErr             error
+		wantErrorCode       string
+		wantCancelCalls     int32
+		wantDisconnectCalls int32
+		wantPullCalled      bool
+		wantInvalid         bool
 	}{
 		{
 			name:            "server cancellation response",
@@ -133,11 +134,12 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 			wantInvalid:     true,
 		},
 		{
-			name:            "zero timeout returns caller context error",
-			timeout:         0,
-			callerCancelled: true,
-			wantErr:         context.Canceled,
-			wantInvalid:     true,
+			name:                "zero timeout returns caller context error",
+			timeout:             0,
+			callerCancelled:     true,
+			wantErr:             context.Canceled,
+			wantDisconnectCalls: 1,
+			wantInvalid:         true,
 		},
 		{
 			name:            "properties unavailable returns caller context error",
@@ -179,6 +181,9 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 
 			if got := ns.cancelCalls.Load(); got != tt.wantCancelCalls {
 				t.Errorf("CancelOperation calls = %d, want %d", got, tt.wantCancelCalls)
+			}
+			if got := ns.disconnectCalls.Load(); got != tt.wantDisconnectCalls {
+				t.Errorf("Disconnect calls = %d, want %d", got, tt.wantDisconnectCalls)
 			}
 			if mockStr.pullCalled != tt.wantPullCalled {
 				t.Errorf("Pull called = %v, want %v", mockStr.pullCalled, tt.wantPullCalled)

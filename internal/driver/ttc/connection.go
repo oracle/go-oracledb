@@ -254,14 +254,17 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 		// get the operation cancelled by user error and return it
 		err = msg.(tTIOerIface).getError()
 		if err == nil {
-			// if we did not get the operation cancelled error, return a
-			// protocol violation and invalidate the connection
+			// after a cancel execution the TTIOER message should be an errror
+			// if it is not, return a protocol violation and invalidate the
+			// connection
 			c._isValid = false
 			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, ctx.Err()))
 		}
 		return c.shelf.LocalizeError(err)
 	}
+	// cancellation was not attempted, force disconnect
 	c._isValid = false
+	c.forceClose()
 	return ctx.Err()
 }
 

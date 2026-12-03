@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
+	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -97,6 +98,19 @@ func (c *connection) Close() error {
 	// the connection is closed, return.
 	common.Odl.Info("Connection closed")
 	return nil
+}
+
+// forceClose closes the connection in a non graceful maner
+func (c *connection) forceClose() error {
+	// Create a context with timeout, this context will prevent this action from
+	// blocking indefinitely
+	ctx, cancel := context.WithTimeout(common.BackgroundContext, _connCloseTimeout)
+	defer cancel()
+	// disconnect, not graceful
+	err := c.ns.Disconnect(ctx, driverCommon.NSFIMM)
+	// always mark the connection as closed, same as Close()
+	c._isClosed = true
+	return err
 }
 
 // _closeTTCConnection sends the logOff message to disconnect form the database
