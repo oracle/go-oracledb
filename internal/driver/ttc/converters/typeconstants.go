@@ -62,6 +62,12 @@ const (
 	// in TTC (variable-length up to 22 bytes).
 	MaxNumberLength common.UB4 = 22
 
+	// _binaryFloatLen is the TTC payload size in bytes for Oracle BINARY_FLOAT.
+	_binaryFloatLen = 4
+
+	// MaxBinaryDoubleLength is the TTC payload size in bytes for Oracle BINARY_DOUBLE.
+	MaxBinaryDoubleLength = 8
+
 	// MaxDateLength is the maximum number of bytes required by DATE/TIMESTAMP
 	// without time zone in TTC (up to 11 bytes).
 	MaxDateLength common.UB4 = 11

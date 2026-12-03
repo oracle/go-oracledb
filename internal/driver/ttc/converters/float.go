@@ -63,10 +63,6 @@ const (
 	// Sign selector for math.IsInf: 0 accepts either +Inf or -Inf; +1 for +Inf only; -1 for -Inf only.
 	_signAny int = 0
 
-	// Wire lengths of Oracle binary floating types.
-	_binaryFloatLen  = 4
-	_binaryDoubleLen = 8
-
 	// Sign-bit masks used by Oracle's sortable bit transformation.
 	_signMask32 uint32 = 0x80000000
 	_signMask64 uint64 = 0x8000000000000000
@@ -74,6 +70,10 @@ const (
 	// Canonical zero used for comparisons that should treat +0.0 and -0.0 equally.
 	_zeroFloat64 = 0.0
 )
+
+// BinaryDoubleBind selects the IEEE-754 encoder and its matching OAC for a
+// float64 input that cannot travel as an Oracle NUMBER.
+type BinaryDoubleBind float64
 
 // DecodeFloat decodes an Oracle NUMBER wire representation to float64.
 //
@@ -309,8 +309,8 @@ func EncodeBinaryFloat(v driver.Value) ([]byte, error) {
 //
 // - Decoding reverses the transform. Special values (NaN, ±Inf, signed zeros) and subnormals round-trip.
 func DecodeBinaryDouble(inputData []byte) (float64, error) {
-	if len(inputData) != _binaryDoubleLen {
-		return 0, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "BINARY_DOUBLE", "Decode", driverCommon.ReasonInvalidLength, _binaryDoubleLen)
+	if len(inputData) != MaxBinaryDoubleLength {
+		return 0, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "BINARY_DOUBLE", "Decode", driverCommon.ReasonInvalidLength, MaxBinaryDoubleLength)
 	}
 	stored := binary.BigEndian.Uint64(inputData)
 	var bits uint64
@@ -349,7 +349,7 @@ func EncodeBinaryDouble(v driver.Value) ([]byte, error) {
 		stored = bits ^ _signMask64
 	}
 	// Allocate output buffer (big-endian) for wire representation
-	bytes := make([]byte, _binaryDoubleLen)
+	bytes := make([]byte, MaxBinaryDoubleLength)
 	binary.BigEndian.PutUint64(bytes, stored)
 	return bytes, nil
 }
