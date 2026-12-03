@@ -49,6 +49,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"reflect"
 
@@ -109,10 +110,11 @@ func newConnection(
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
 	conn.shelf.registerCancelExecution(conn.cancelCurrentExecution)
-	if err := conn._registerServerTimezoneOffset(ctx); err != nil {
-		return nil, err
+	if !conn.shelf.hasServerTimeZoneDuration() {
+		if err := conn._registerServerTimezoneDuration(ctx); err != nil {
+			return nil, err
+		}
 	}
-
 	return conn, nil
 }
 
@@ -369,6 +371,14 @@ func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
 // checkNamedValue validates sql.Out destinations and returns shelf-localized
 // Oracle errors for binding problems.
 func checkNamedValue(nv *driver.NamedValue) error {
+	// Keep the named types intact: database/sql's default converter would turn
+	// them into string or []byte, losing the type TTC uses to select the
+	// LONG/LONG RAW OAC and encoder.
+	switch nv.Value.(type) {
+	case datatype.Long, datatype.LongRaw:
+		return nil
+	}
+
 	// connectionWrapper.Fetch passes an already-decoded driver.Rows to the internal
 	// REF CURSOR statement executor. This is not a REF CURSOR OUT-bind destination.
 	if _, ok := nv.Value.(driver.Rows); ok {
@@ -433,7 +443,7 @@ func isRefCursorDestination(v any) bool {
 	return ok
 }
 
-func (c *connection) _registerServerTimezoneOffset(ctx context.Context) error {
+func (c *connection) _registerServerTimezoneDuration(ctx context.Context) error {
 	// DBTIMEZONE can return either a region name or an offset; TZ_OFFSET normalizes
 	// both forms to the +/-HH:MM format expected by parseTimeZone.
 	rows, err := c.QueryContext(ctx, "SELECT TZ_OFFSET(DBTIMEZONE) FROM SYS.DUAL", nil)
@@ -448,11 +458,11 @@ func (c *connection) _registerServerTimezoneOffset(ctx context.Context) error {
 		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "retrieve"))
 	}
 	serverTimeZoneValue := values[0].(string)
-	TZH, TZM, err := parseTimeZone(serverTimeZoneValue)
+	serverTimeZoneDuration, err := parseTimeZone(serverTimeZoneValue)
 	if err != nil {
 		return err
 	}
-	c.shelf.registerServerTimeZoneOffset(int16(TZH*3600 + TZM*60))
+	c.shelf.registerServerTimeZoneDuration(serverTimeZoneDuration)
 	return nil
 }
 
@@ -462,10 +472,9 @@ func (c *connection) _registerServerTimezoneOffset(ctx context.Context) error {
 //   - timezone: The timezone string to parse.
 //
 // Returns:
-//   - hours: The parsed hour offset.
-//   - minutes: The parsed minute offset.
+//   - duration: The parsed signed timezone offset.
 //   - err: An error describing why parsing failed, or nil on success.
-func parseTimeZone(timezone string) (int, int, error) {
+func parseTimeZone(timezone string) (time.Duration, error) {
 	var sign int = 1
 	trimmedTimezone := timezone
 	if strings.HasPrefix(trimmedTimezone, "-") {
@@ -477,19 +486,26 @@ func parseTimeZone(timezone string) (int, int, error) {
 
 	items := strings.Split(trimmedTimezone, ":")
 	if len(items) != 2 {
-		return 0, 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, nil, "parse")
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, nil, "parse")
 	}
 
 	TZH, err := strconv.Atoi(items[0])
 	if err != nil {
-		return 0, 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
 	}
 	TZM, err := strconv.Atoi(items[1])
 	if err != nil {
-		return 0, 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
 	}
 
-	return sign * TZH, sign * TZM, nil
+	duration, err := time.ParseDuration(strconv.Itoa(TZH) + "h" + strconv.Itoa(TZM) + "m")
+	if err != nil {
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
+	}
+	if sign < 0 {
+		duration = -duration
+	}
+	return duration, nil
 }
 
 // handleSessionPropertyChange applies a sessionless transaction state change
