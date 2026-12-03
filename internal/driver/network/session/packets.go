@@ -142,6 +142,11 @@ func (cp *connectPacket) marshal(connectData []byte, sAtts *sessionAtts, flags u
 	binary.BigEndian.PutUint16(cp.buf[NSPCNLOV:], TNS_VERSION_MINIMUM)
 
 	options := NSGDONTCARE
+	connectFlags2 := uint32(0)
+	if sAtts.enableOOB && sAtts.localSupportsOOB {
+		options |= NSGRECVATTN
+		connectFlags2 |= TNS_CONNECT_FLAG_CHECK_OOB
+	}
 	binary.BigEndian.PutUint16(cp.buf[NSPCNOPT:], uint16(options))
 
 	sdu := sAtts.sdu
@@ -178,7 +183,7 @@ func (cp *connectPacket) marshal(connectData []byte, sAtts *sessionAtts, flags u
 		}
 	}
 	binary.BigEndian.PutUint16(cp.buf[NSPCNCFL:], compressionField)
-	binary.BigEndian.PutUint32(cp.buf[NSPCNCFL2:], 0)
+	binary.BigEndian.PutUint32(cp.buf[NSPCNCFL2:], connectFlags2)
 
 	if !cp.overflow && cp.connectDataLen > 0 {
 		copy(cp.buf[NSPCNDAT:], connectData)

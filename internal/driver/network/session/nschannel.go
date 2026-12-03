@@ -44,6 +44,7 @@ import (
 	"io"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
+	"github.com/oracle/go-oracledb/v26/internal/driver/network/transport"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -378,6 +379,19 @@ func (ns *networkSession) CancelOperation(ctx context.Context) error {
 
 	// Build and send break packet
 	ns.isBreak = true
+	// The OOB path is experimental and opt-in. Keep the existing TNS interrupt
+	// marker and reset exchange so unsupported platforms, TCPS, servers, and
+	// failed urgent sends continue through the in-band cancellation flow.
+	if ns.sAtts.enableOOB && ns.sAtts.localSupportsOOB &&
+		ns.sAtts.serverSupportsOOB && ns.sAtts.serverSupportsOOBCheck {
+		if oobAdapter, ok := ns.ntAdapter.(transport.OOBAdapter); ok && oobAdapter.SupportsOOB() {
+			if err := oobAdapter.SendOOB([]byte{'!'}); err != nil {
+				common.Odl.Info("OOB break send failed; continuing with in-band break", "error", err)
+			} else {
+				common.Odl.Debug("OOB break byte sent")
+			}
+		}
+	}
 	var markerPkt = &markerPacket{}
 	err := markerPkt.marshal(nil, ns.sAtts, NIQIMARK)
 	if err != nil {

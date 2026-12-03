@@ -81,6 +81,10 @@ type Description struct {
 	LoadBalance bool
 	Failover    bool
 	UseSNI      bool
+	// EnableOOB opts into the experimental TCP urgent-data cancellation path.
+	// It does not independently verify that intermediate network devices pass
+	// urgent data.
+	EnableOOB bool
 
 	// Connection parameters
 	ConnectTimeout          int
@@ -117,6 +121,7 @@ func NewDescription() *Description {
 		LoadBalance:             false,
 		Failover:                true,
 		UseSNI:                  false,
+		EnableOOB:               false,
 		ConnectTimeout:          0,
 		RetryCount:              0,
 		RetryDelay:              0,
@@ -323,6 +328,10 @@ func extractDescription(node *Node) (*Description, error) {
 			}
 		case "USE_SNI":
 			if desc.UseSNI, parsingError = normalizeBoolean(child.Value); parsingError != nil {
+				return nil, common.NewOracleError(oracleErrors.NamingContextError, parsingError, child.Value, child.Name)
+			}
+		case "ENABLE_OOB":
+			if desc.EnableOOB, parsingError = normalizeBoolean(child.Value); parsingError != nil {
 				return nil, common.NewOracleError(oracleErrors.NamingContextError, parsingError, child.Value, child.Name)
 			}
 		// Connection timeout parameters
