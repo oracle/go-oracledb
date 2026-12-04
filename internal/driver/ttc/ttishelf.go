@@ -71,8 +71,7 @@ type ttiShelf[T any] struct {
 	_serverTimeZoneOffset    int16 // server time zone in seconds
 	_eventService            *eventService
 	_validatorRegistry       internalCommon.Registry[stateValidator]
-	adtByName                map[string]*adtDescriptor
-	adtByTOID                map[string]*adtDescriptor
+	adt                      adtResolver
 }
 
 // newShelf creates a new TTC shelf wrapping a fresh common.Shelf[T].
@@ -86,8 +85,7 @@ func newShelf[T any]() *ttiShelf[T] {
 		_refCursors:        make(map[*ttcRowsRefCursor]struct{}),
 		_eventService:      newEventService(),
 		_validatorRegistry: internalCommon.NewRegistry[stateValidator](),
-		adtByName:          make(map[string]*adtDescriptor),
-		adtByTOID:          make(map[string]*adtDescriptor),
+		adt:                newADTResolver(),
 	}
 }
 
@@ -117,6 +115,7 @@ func (s *ttiShelf[T]) removeRefCursor(cursor *ttcRowsRefCursor) {
 // Any previously registered factory is replaced. Returns the shelf to allow call chaining.
 func (s *ttiShelf[T]) RegisterCodecFactory(factory codecFactory) *ttiShelf[T] {
 	s.codecFactory = factory
+	s.adt.codecs = factory
 	return s
 }
 

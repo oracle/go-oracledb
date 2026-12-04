@@ -59,10 +59,9 @@ import (
 // connection implements database/sql/driver.Conn and holds negotiated session
 // artifacts.
 type connection struct {
-	adtCodecs *adtCodecContext
-	shelf     *ttiShelf[driverCommon.MessageType]
-	sessCtx   *driverCommon.SessionContext
-	ns        driverCommon.NetworkSession
+	shelf   *ttiShelf[driverCommon.MessageType]
+	sessCtx *driverCommon.SessionContext
+	ns      driverCommon.NetworkSession
 	// _requestStartCallbacks contains callbacks run when the connection is
 	// borrowed from the pool (ResetSession).
 	_requestStartCallbacks []*requestBoundaryCallback
@@ -105,6 +104,7 @@ func newConnection(
 		_isClosed: false,
 		_isValid:  true,
 	}
+	shelf.adt.loader = sessionShapeLoader{shelf: shelf, sessCtx: sessCtx}
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
 	conn.shelf.registerCancelExecution(conn.cancelCurrentExecution)
@@ -164,7 +164,6 @@ func (c *connection) PrepareContext(_ context.Context, query string) (driver.Stm
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
-	stmt.adtConnection = c
 	return stmt, nil
 }
 
@@ -172,14 +171,18 @@ func (c *connection) PrepareContext(_ context.Context, query string) (driver.Stm
 // It creates a TTC Statement and delegates the execution.
 func (c *connection) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	common.Odl.Debug("Connection.ExecContext: creating statement...")
-	stmt, err := newStatement(c.shelf, c.sessCtx, query)
+	return execSessionStatement(ctx, c.shelf, c.sessCtx, query, args)
+}
+
+// execSessionStatement executes and closes a single statement on the supplied TTC session.
+func execSessionStatement(ctx context.Context, shelf *ttiShelf[driverCommon.MessageType], sessCtx *driverCommon.SessionContext, query string, args []driver.NamedValue) (driver.Result, error) {
+	stmt, err := newStatement(shelf, sessCtx, query)
 	if err != nil {
-		return nil, c.shelf.LocalizeError(err)
+		return nil, shelf.LocalizeError(err)
 	}
-	stmt.adtConnection = c
 	defer stmt.Close()
 	result, execErr := stmt.ExecContext(ctx, args)
-	return result, c.shelf.LocalizeError(execErr)
+	return result, shelf.LocalizeError(execErr)
 }
 
 // QueryContext implements driver.QueryerContext.
@@ -189,7 +192,6 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
-	stmt.adtConnection = c
 	result, err := stmt.QueryContext(ctx, args)
 	if err != nil {
 		_ = stmt.Close()
@@ -202,13 +204,18 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 // It is called by oracle.connectionWrapper before the cursor is exposed as
 // standard database/sql rows.
 func (c *connection) GetRows(ctx context.Context, rows driver.Rows) error {
+	return fetchSessionCursor(ctx, c.shelf, c.sessCtx, rows)
+}
+
+// fetchSessionCursor validates ownership before fetching a cursor on this session.
+func fetchSessionCursor(ctx context.Context, shelf *ttiShelf[driverCommon.MessageType], sessCtx *driverCommon.SessionContext, rows driver.Rows) error {
 	cursor, _ := rows.(*ttcRowsRefCursor)
-	if cursor == nil || !c.shelf.hasRefCursor(cursor) {
+	if cursor == nil || !shelf.hasRefCursor(cursor) {
 		common.Odl.Error("REF CURSOR fetch rejected because cursor belongs to another connection")
 		return common.NewOracleError(oracleErrors.RefCursorConnectionMismatch, nil)
 	}
-	cursor.attachShelf(c.shelf)
-	cursor.attachSessionContext(c.sessCtx)
+	cursor.attachShelf(shelf)
+	cursor.attachSessionContext(sessCtx)
 	err := cursor.Fetch(ctx)
 	if err != nil {
 		common.Odl.Error("REF CURSOR fetch failed", "error", err)

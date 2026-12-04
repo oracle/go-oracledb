@@ -135,7 +135,12 @@ func TestDriver_ObjectTypeTableColumn(t *testing.T) {
 	t.Cleanup(func() { _, _ = conn.ExecContext(ctx, "DROP TABLE "+tableName) })
 
 	var cold datatype.Object
-	if err := conn.QueryRowContext(ctx, "SELECT "+typeName+"(7,'cold',NULL) FROM dual").Scan(&cold); err != nil || cold.Attributes["ID"] != int64(7) {
+	selectCold, err := conn.PrepareContext(ctx, "SELECT "+typeName+"(7,'cold',NULL) FROM dual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer selectCold.Close()
+	if err := selectCold.QueryRowContext(ctx).Scan(&cold); err != nil || cold.Attributes["ID"] != int64(7) {
 		t.Fatalf("select without previous ADT bind: %#v, %v", cold.Attributes, err)
 	}
 	in := datatype.NewObject(typeName)
@@ -143,7 +148,12 @@ func TestDriver_ObjectTypeTableColumn(t *testing.T) {
 	setObjectValue(t, in, "ID", int64(42))
 	setObjectValue(t, in, "NAME", "stored object")
 	setObjectValue(t, in, "CREATED_AT", wantTime)
-	if _, err = conn.ExecContext(ctx, "INSERT INTO "+tableName+" (ROW_ID, OBJECT_COL) VALUES (:1, :2)", int64(1), in); err != nil {
+	insert, err := conn.PrepareContext(ctx, "INSERT INTO "+tableName+" (ROW_ID, OBJECT_COL) VALUES (:1, :2)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer insert.Close()
+	if _, err = insert.ExecContext(ctx, int64(1), in); err != nil {
 		t.Fatalf("insert object table row: %v", err)
 	}
 

@@ -45,7 +45,7 @@ import (
 	"testing"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
-	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 )
 
@@ -283,9 +283,10 @@ func TestDeferredADTBindValidation(t *testing.T) {
 	scalar := &adtDescriptor{ElementType: common.DtyNum}
 	obj := &adtDescriptor{Name: "PERSON", Attributes: map[string]adtAttribute{"ID": {Name: "ID", Sequence: 1, adtDescriptor: scalar}}}
 	arr := &adtDescriptor{Name: "NUMS", Collection: true, VArray: true, UpperBound: 1, ElementType: common.DtyNum}
-	c := &connection{shelf: &ttiShelf[driverCommon.MessageType]{adtByName: map[string]*adtDescriptor{"PERSON": obj, "NUMS": arr}}}
+	r := newADTResolver()
+	r.byName["PERSON"], r.byName["NUMS"] = obj, arr
 	resolve := func(v any) error {
-		return c.resolveADTMetadata(context.Background(), []driver.NamedValue{{Ordinal: 1, Value: v}})
+		return r.resolveADTMetadata(context.Background(), []driver.NamedValue{{Ordinal: 1, Value: v}})
 	}
 	for _, wrong := range []any{datatype.NewObject("NUMS"), datatype.NewCollection("PERSON")} {
 		if err := resolve(wrong); err == nil {

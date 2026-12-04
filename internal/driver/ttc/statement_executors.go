@@ -606,7 +606,7 @@ func (e *statementProcessor) bindMetadata(args []sqldriver.Value) ([]bindValueMe
 	for i, arg := range args {
 		m, value := normalizeBindValue(arg)
 		if typ, ok := namedTypeForBind(value); ok {
-			m.descriptor = e.shelf.adtByName[strings.ToUpper(typ.FullName())]
+			m.descriptor = e.shelf.adt.byName[strings.ToUpper(typ.FullName())]
 			if m.descriptor == nil {
 				common.Odl.Error("Named ADT bind descriptor not cached", "position", i+1)
 				return nil, common.NewOracleError(oracleErrors.ADTMetadataError, nil)

@@ -196,7 +196,7 @@ func (r *ttcRows) decodeColumnValue(i int) (driver.Value, error) {
 	colCtx.LobContext = payload.lob
 	colCtx.serverTimeZoneOffset = r.shelf.getServerTimeZoneOffset()
 	if (dtype == common.DtyINty || dtype == common.DtyNty) && len(colCtx.NamedTypeTOID) != 0 {
-		if descriptor := r.shelf.adtByTOID[string(colCtx.NamedTypeTOID)]; descriptor != nil {
+		if descriptor := r.shelf.adt.byTOID[string(colCtx.NamedTypeTOID)]; descriptor != nil {
 			colCtx.objectType = descriptor
 		}
 	}

@@ -130,9 +130,10 @@ func TestNamedTypeForZeroCollectionAndOutInference(t *testing.T) {
 		t.Fatal("zero ObjectCollection unexpectedly reported a named type")
 	}
 	typ := &adtDescriptor{Name: "NUMBERS", Collection: true, VArray: true}
-	processor := statementProcessor{shelf: &ttiShelf[driverCommon.MessageType]{adtByName: map[string]*adtDescriptor{
-		"NUMBERS": typ, "ALIAS": typ, "OTHER": {Name: "OTHER", Collection: true},
-	}}}
+	processor := statementProcessor{shelf: newShelf[driverCommon.MessageType]()}
+	processor.shelf.adt.byName["NUMBERS"] = typ
+	processor.shelf.adt.byName["ALIAS"] = typ
+	processor.shelf.adt.byName["OTHER"] = &adtDescriptor{Name: "OTHER", Collection: true}
 	in := datatype.NewCollection("numbers")
 	in.SetNull()
 	metadata, err := processor.bindMetadata([]sqldriver.Value{

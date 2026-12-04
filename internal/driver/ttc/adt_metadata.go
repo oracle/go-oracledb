@@ -329,20 +329,37 @@ func (r *adtShapeReader) readUB4() (int, error) {
 	return value, nil
 }
 
+// adtResolver owns the descriptor cache and codec context for one physical session.
+type adtResolver struct {
+	adtCodecContext
+	byTOID map[string]*adtDescriptor
+	loader adtMetadataLoader
+}
+
+func newADTResolver() adtResolver {
+	return adtResolver{adtCodecContext: adtCodecContext{byName: make(map[string]*adtDescriptor)}, byTOID: make(map[string]*adtDescriptor)}
+}
+
+// sessionShapeLoader executes metadata requests on the same negotiated TTC session.
+type sessionShapeLoader struct {
+	shelf   *ttiShelf[driverCommon.MessageType]
+	sessCtx *driverCommon.SessionContext
+}
+
 // resolveADTMetadata resolves named-type placeholders before a statement builds
 // OACs or encodes bind data. Resolution is scoped to this physical connection.
-func (c *connection) resolveADTMetadata(ctx context.Context, args []driver.NamedValue) error {
+func (r *adtResolver) resolveADTMetadata(ctx context.Context, args []driver.NamedValue) error {
 	for _, arg := range args {
-		if err := c.resolveADTBindValue(ctx, arg.Value, nil, 0); err != nil {
+		if err := r.resolveADTBindValue(ctx, arg.Value, nil, 0); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *connection) resolveADTBindValue(ctx context.Context, value any, declared *adtDescriptor, depth int) error {
+func (r *adtResolver) resolveADTBindValue(ctx context.Context, value any, declared *adtDescriptor, depth int) error {
 	if out, ok := value.(sql.Out); ok {
-		return c.resolveADTBindValue(ctx, out.Dest, declared, depth)
+		return r.resolveADTBindValue(ctx, out.Dest, declared, depth)
 	}
 	object, _ := objectValue(value)
 	collection, requestedCollection := collectionForBind(value)
@@ -361,7 +378,7 @@ func (c *connection) resolveADTBindValue(ctx context.Context, value any, declare
 	descriptor := declared
 	if name != "" {
 		var err error
-		descriptor, err = c.resolveDescriptor(ctx, name)
+		descriptor, err = r.resolveDescriptor(ctx, name)
 		if err != nil {
 			return err
 		}
@@ -375,7 +392,7 @@ func (c *connection) resolveADTBindValue(ctx context.Context, value any, declare
 	*typ = *descriptor.public()
 	if !requestedCollection {
 		for name, attributeValue := range object.Attributes {
-			if err := c.resolveADTBindValue(ctx, attributeValue, descriptor.Attributes[name].adtDescriptor, depth+1); err != nil {
+			if err := r.resolveADTBindValue(ctx, attributeValue, descriptor.Attributes[name].adtDescriptor, depth+1); err != nil {
 				return err
 			}
 		}
@@ -386,7 +403,7 @@ func (c *connection) resolveADTBindValue(ctx context.Context, value any, declare
 			return err
 		}
 		for _, element := range values {
-			if err := c.resolveADTBindValue(ctx, element, descriptor.CollectionOf, depth+1); err != nil {
+			if err := r.resolveADTBindValue(ctx, element, descriptor.CollectionOf, depth+1); err != nil {
 				return err
 			}
 		}
@@ -395,41 +412,41 @@ func (c *connection) resolveADTBindValue(ctx context.Context, value any, declare
 }
 
 // resolveDescriptor publishes a complete descriptor graph only after all cursor reads succeed.
-func (c *connection) resolveDescriptor(ctx context.Context, name string) (*adtDescriptor, error) {
+func (r *adtResolver) resolveDescriptor(ctx context.Context, name string) (*adtDescriptor, error) {
 	key := strings.ToUpper(name)
-	descriptor := c.shelf.adtByName[key]
+	descriptor := r.byName[key]
 	if descriptor == nil {
 		// Resolve into a private snapshot: a failed recursive load must not publish a partial descriptor.
-		pending := maps.Clone(c.shelf.adtByName)
+		if r.loader == nil {
+			return nil, common.NewOracleError(oracleErrors.ADTMetadataError, nil)
+		}
+		pending := maps.Clone(r.byName)
 		var err error
-		descriptor, err = loadObjectType(ctx, c, name, pending)
+		descriptor, err = loadObjectType(ctx, r.loader, name, pending)
 		if err != nil {
 			return nil, err
 		}
-		if c.adtCodecs == nil {
-			c.adtCodecs = &adtCodecContext{codecs: c.shelf.GetCodecFactory(), byName: c.shelf.adtByName}
-		}
-		descriptor.attachCodecs(c.adtCodecs)
+		descriptor.attachCodecs(&r.adtCodecContext)
 		for alias, d := range pending {
-			c.shelf.adtByName[alias] = d
-			c.shelf.adtByName[strings.ToUpper(d.FullName())] = d
-			c.shelf.adtByTOID[string(d.TOID)] = d
+			r.byName[alias] = d
+			r.byName[strings.ToUpper(d.FullName())] = d
+			r.byTOID[string(d.TOID)] = d
 		}
 	}
 	return descriptor, nil
 }
 
 // resolveADTColumns resolves the server-described type on a cold connection before rows are decoded.
-func (c *connection) resolveADTColumns(ctx context.Context, columns []columnContext) error {
+func (r *adtResolver) resolveADTColumns(ctx context.Context, columns []columnContext) error {
 	for i := range columns {
 		col := &columns[i]
 		if col.DataType != common.DtyINty && col.DataType != common.DtyNty {
 			continue
 		}
-		d := c.shelf.adtByTOID[string(col.NamedTypeTOID)]
+		d := r.byTOID[string(col.NamedTypeTOID)]
 		if d == nil && len(col.DBTypeName) > 0 {
 			var err error
-			d, err = c.resolveDescriptor(ctx, qualifiedTypeName(string(col.SchemaName), "", string(col.DBTypeName)))
+			d, err = r.resolveDescriptor(ctx, qualifiedTypeName(string(col.SchemaName), "", string(col.DBTypeName)))
 			if err != nil {
 				return err
 			}
@@ -441,7 +458,7 @@ func (c *connection) resolveADTColumns(ctx context.Context, columns []columnCont
 
 // fetchTypeShape loads GET_TYPE_SHAPE metadata and fetches its cursor
 // outputs on this connection before TTC parses the descriptor.
-func (c *connection) fetchTypeShape(ctx context.Context, typeName string) (typeShapeResult, error) {
+func (l sessionShapeLoader) fetchTypeShape(ctx context.Context, typeName string) (typeShapeResult, error) {
 	var result typeShapeResult
 	canonical := strings.TrimSpace(typeName)
 	var attributes, subtypes datatype.Cursor
@@ -457,7 +474,7 @@ func (c *connection) fetchTypeShape(ctx context.Context, typeName string) (typeS
 		{Ordinal: 9, Value: sql.Out{Dest: &attributes}},
 		{Ordinal: 10, Value: sql.Out{Dest: &subtypes}},
 	}
-	_, execErr := c.ExecContext(ctx, getTypeShapeSQL, args)
+	_, execErr := execSessionStatement(ctx, l.shelf, l.sessCtx, getTypeShapeSQL, args)
 	result.CanonicalName = canonical
 	result.AttributeRows = attributes.DriverRows()
 	result.SubtypeRows = subtypes.DriverRows()
@@ -465,12 +482,12 @@ func (c *connection) fetchTypeShape(ctx context.Context, typeName string) (typeS
 		return result, execErr
 	}
 	if result.AttributeRows != nil {
-		if err := c.GetRows(ctx, result.AttributeRows); err != nil {
+		if err := fetchSessionCursor(ctx, l.shelf, l.sessCtx, result.AttributeRows); err != nil {
 			return result, err
 		}
 	}
 	if result.SubtypeRows != nil {
-		if err := c.GetRows(ctx, result.SubtypeRows); err != nil {
+		if err := fetchSessionCursor(ctx, l.shelf, l.sessCtx, result.SubtypeRows); err != nil {
 			return result, err
 		}
 	}
