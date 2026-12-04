@@ -108,4 +108,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestOdlTReturnsTaggedLogger", Categories: "unitary", Exclusive: false, Fn: TestOdlTReturnsTaggedLogger},
 	{Name: "TestOracleLoggerFineAndFinestLogCustomLevels", Categories: "unitary", Exclusive: false, Fn: TestOracleLoggerFineAndFinestLogCustomLevels},
 	{Name: "TestParseOracleLogLevel", Categories: "unitary", Exclusive: false, Fn: TestParseOracleLogLevel},
+	{Name: "TestDriverErrorMessagesAreLocalized", Categories: "unitary", Exclusive: false, Fn: TestDriverErrorMessagesAreLocalized},
+	{Name: "TestError3113Portuguese", Categories: "unitary", Exclusive: false, Fn: TestError3113Portuguese},
+	{Name: "TestSafeLRUCacheConcurrency", Categories: "unitary", Exclusive: false, Fn: TestSafeLRUCacheConcurrency},
+	{Name: "TestSafeTTLCacheConcurrency", Categories: "unitary", Exclusive: false, Fn: TestSafeTTLCacheConcurrency},
 }

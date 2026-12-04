@@ -336,6 +336,12 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_LongPLSQLInsertSQLSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLInsertSQLSelect},
 	{Name: "TestDriver_LongPLSQLSelectOut", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLSelectOut},
 	{Name: "TestDriver_LongBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_LongBindOrdering},
+	{Name: "TestConnectorRegisterProviderMakesProviderAvailableToConnectionFactory", Categories: "unitary", Exclusive: false, Fn: TestConnectorRegisterProviderMakesProviderAvailableToConnectionFactory},
+	{Name: "TestDriver_Functional_NetworkCompression", Categories: "functional", Exclusive: false, Fn: TestDriver_Functional_NetworkCompression},
+	{Name: "TestDriver_Functional_SelectDualBOOLEAN", Categories: "functional", Exclusive: false, Fn: TestDriver_Functional_SelectDualBOOLEAN},
+	{Name: "TestDriver_Select_EmptySlice", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_EmptySlice},
+	{Name: "TestDriver_Table_Insert_LargeNumber", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_LargeNumber},
+	{Name: "TestDriver_implementDriverContext", Categories: "unitary", Exclusive: false, Fn: TestDriver_implementDriverContext},
 }
 
 func TestCategoryExecutor(t *testing.T) {
