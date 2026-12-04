@@ -892,6 +892,11 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 	var err error
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
 
+	// queue any end-user security context before the query
+	if err := e.shelf._deepDataSecurity.queueSecurityContext(ctx, stmr, oracleErrors.RunQueryError); err != nil {
+		return nil, -1, err
+	}
+
 	if err = stmr.Push(ctx, message); err != nil {
 		// map push failure -> OGD-00053 RunQueryError("push")
 		common.Odl.Error("runQuery: Push failed", "error", err, "stage", "push", "msgCode", message.GetMsgCode())
@@ -1119,6 +1124,11 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 	execResult := &runExecResult{}
 	common.Odl.Fine("runExec: start", "msgCode", message.GetMsgCode())
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
+
+	// queue any end-user security context before the statement
+	if err := e.shelf._deepDataSecurity.queueSecurityContext(ctx, stmr, oracleErrors.RunExecError); err != nil {
+		return nil, err
+	}
 
 	if err := stmr.Push(ctx, message); err != nil {
 		common.Odl.Error("runExec: Push failed", "error", err, "stage", "push", "msgCode", message.GetMsgCode())

@@ -115,6 +115,8 @@ func newConnection(
 			return nil, err
 		}
 	}
+	conn.shelf._deepDataSecurity = newDeepDataSecurity(conn)
+
 	return conn, nil
 }
 
