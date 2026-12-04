@@ -48,6 +48,7 @@ import (
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
 	driverConfig "github.com/oracle/go-oracledb/v26/oracle/config"
+	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -173,6 +174,12 @@ type bindValueMetadata struct {
 	isOutOnly bool
 }
 
+// isLongBindType reports whether a normalized bind type is LONG or LONG RAW.
+// The classification is based only on the declared Go type.
+func isLongBindType(goType reflect.Type) bool {
+	return goType == reflect.TypeFor[datatype.Long]() || goType == reflect.TypeFor[datatype.LongRaw]()
+}
+
 /*
 extractBindValueMetadata returns the metadata used for codec selection and bind
 OAC lookup without retaining the bind value itself.
@@ -282,6 +289,10 @@ func normalizeBindValue(bindValue driver.Value) (bindValueMetadata, driver.Value
 		n.goType = reflect.TypeOf(nullValue.Time)
 	}
 
+	if f, ok := value.(float64); ok && !n.isOutOnly && !converters.InNumberRange(f) {
+		value = converters.BinaryDoubleBind(f)
+		n.goType = reflect.TypeFor[converters.BinaryDoubleBind]()
+	}
 	n.isNull = value == nil
 	return n, value
 }
@@ -602,7 +613,7 @@ Parameters:
 
 Returns:
   - common.Marshallable: The selected bind OAC instance.
-  - error: Non-nil if no compatible bind OAC constructor is registered.
+  - error: Non-nil if no compatible candidate is registered.
 
 Errors:
   - Returns a common.OracleError with code common.InternalError when no OAC candidate exists for the bind type.
@@ -621,6 +632,8 @@ func (f *CodecFactoryImpl) getBindOac(metadata bindValueMetadata, maxLength driv
 		// In case of out parameters, we need to override the oac maxlength
 		// scale as per the type we are sending. This must be the max possible
 		// values to enable the server to return the scalar type.
+		// OUT parameters use the registered maximum size and scale so the
+		// server can return values larger than the current input payload.
 		if metadata.isOut {
 			oac.(*tTIoac).maxLength = bindOacTypeObj.maxLength
 			oac.(*tTIoac).scale = bindOacTypeObj.scale

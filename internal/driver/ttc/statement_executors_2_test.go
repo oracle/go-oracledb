@@ -41,9 +41,11 @@ package ttc
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
 	"maps"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -52,6 +54,7 @@ import (
 	common2 "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
+	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -158,6 +161,59 @@ func prepareBindDataForTest(sp *statementProcessor, args []sqldriver.Value) ([][
 // ------------------------------
 // Bind preparation - normalization
 // ------------------------------
+
+// TestPrepareBindsAndOAC_Float64Range verifies that float64 inputs within the
+// Oracle NUMBER range use a NUMBER bind. Non-finite and out-of-range inputs
+// must use an eight-byte BINARY_DOUBLE bind and round-trip bit for bit.
+// OUT-only destinations ignore their initial value, while IN OUT binds use it.
+func TestPrepareBindsAndOAC_Float64Range(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf[common.MessageType]().RegisterCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
+	sp := &statementProcessor{shelf: shelf}
+	max := math.MaxFloat64
+	for _, tc := range []struct {
+		name string
+		arg  sqldriver.Value
+		dty  DtyType
+		want float64
+	}{
+		{"positive infinity", math.Inf(1), DtyIbDouble, math.Inf(1)},
+		{"negative infinity", math.Inf(-1), DtyIbDouble, math.Inf(-1)},
+		{"NaN", math.NaN(), DtyIbDouble, math.NaN()},
+		{"max pointer", &max, DtyIbDouble, max},
+		{"negative max", -max, DtyIbDouble, -max},
+		{"nullable subnormal", sql.NullFloat64{Float64: math.SmallestNonzeroFloat64, Valid: true}, DtyIbDouble, math.SmallestNonzeroFloat64},
+		{"below NUMBER minimum", math.Nextafter(1e-130, 0), DtyIbDouble, math.Nextafter(1e-130, 0)},
+		{"NUMBER upper limit", 1e126, DtyIbDouble, 1e126},
+		{"NUMBER minimum", 1e-130, DtyNum, 0},
+		{"below NUMBER upper limit", math.Nextafter(1e126, 0), DtyNum, 0},
+		{"ordinary decimal", 0.1, DtyNum, 0},
+		{"zero", 0.0, DtyNum, 0},
+		{"negative zero", math.Copysign(0, -1), DtyNum, 0},
+		{"OUT ignores destination value", sql.Out{Dest: &max}, DtyNum, 0},
+		{"IN OUT uses input value", sql.Out{Dest: &max, In: true}, DtyIbDouble, max},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, _, oacs, err := prepareBindDataForTest(sp, []sqldriver.Value{tc.arg})
+			if err != nil {
+				t.Fatal(err)
+			}
+			oac := oacs[0].(*tTIoac)
+			if DtyType(oac.dataType) != tc.dty {
+				t.Fatalf("bind type = %d, want %d", oac.dataType, tc.dty)
+			}
+			if tc.dty == DtyIbDouble {
+				if oac.maxLength != converters.MaxBinaryDoubleLength {
+					t.Fatalf("bind length = %d, want %d", oac.maxLength, converters.MaxBinaryDoubleLength)
+				}
+				got, err := converters.DecodeBinaryDouble(rows[0][0])
+				if err != nil || math.Float64bits(got) != math.Float64bits(tc.want) {
+					t.Fatalf("decoded %x as %v, want %v (error %v)", rows[0][0], got, tc.want, err)
+				}
+			}
+		})
+	}
+}
 
 func TestPrepareBindsAndOAC_Normalize_Supported(t *testing.T) {
 	t.Parallel()
@@ -477,5 +533,96 @@ func TestPrepareBindsAndOAC_OAC_Errors(t *testing.T) {
 	_, _, _, err := prepareBindDataForTest(sp, []sqldriver.Value{map[string]int{"x": 1}})
 	if err == nil || !strings.Contains(err.Error(), "internal error occurred") {
 		t.Fatalf("expected type encode error containing 'bind-type', got %v", err)
+	}
+}
+
+// TestPrepareBindsAndOAC_LongBindOACLengths verifies that LONG-family binds use
+// their registered maximum size and ordinary types retain prior widths.
+func TestPrepareBindsAndOAC_LongBindOACLengths(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf[common.MessageType]()
+	registerTestCodecs(shelf, 20)
+	sp := &statementProcessor{
+		shelf: shelf,
+		previousOacs: []common.Marshallable{
+			newTTIoac(DtyLng, 7),
+			newTTIoac(DtyLbi, 8),
+			newTTIoac(DtyLng, 9),
+			newTTIoac(DtyLbi, 10),
+			newTTIoac(DtyVCS, 20),
+			newTTIoac(DtyVbi, 21),
+		},
+	}
+
+	_, _, oacs, err := prepareBindDataForTest(sp, []sqldriver.Value{
+		datatype.Long(strings.Repeat("x", 40_000)),
+		datatype.LongRaw(bytes.Repeat([]byte{0xA5}, 40_000)),
+		sql.Out{Dest: new(datatype.Long), In: false},
+		sql.Out{Dest: new(datatype.LongRaw), In: false},
+		"ordinary string",
+		[]byte{0x01, 0x02},
+	})
+	if err != nil {
+		t.Fatalf("bind preparation returned error: %v", err)
+	}
+
+	gotTypes := make([]DtyType, len(oacs))
+	gotLengths := make([]common.UB4, len(oacs))
+	for i, descriptor := range oacs {
+		oac := descriptor.(*tTIoac)
+		gotTypes[i] = DtyType(oac.dataType)
+		gotLengths[i] = oac.maxLength
+	}
+	wantTypes := []DtyType{DtyLng, DtyLbi, DtyLng, DtyLbi, DtyChr, DtyBin}
+	if !reflect.DeepEqual(gotTypes, wantTypes) {
+		t.Fatalf("OAC types = %v, want %v", gotTypes, wantTypes)
+	}
+	wantLongLengths := []common.UB4{
+		converters.MaxLongValueLength,
+		converters.MaxLongValueLength,
+		converters.MaxLongValueLength,
+		converters.MaxLongValueLength,
+	}
+	if !reflect.DeepEqual(gotLengths[:4], wantLongLengths) {
+		t.Fatalf("LONG-family OAC lengths = %v, want %v", gotLengths[:4], wantLongLengths)
+	}
+	if gotLengths[4] != 20 || gotLengths[5] != 21 {
+		t.Fatalf("ordinary OAC lengths = %v, want retained widths [20 21]", gotLengths[4:])
+	}
+}
+
+// TestPrepareBinds_EmptyLongPayloadsAndNullMetadata checks that empty LONG and
+// LONG RAW binds retain their distinct encoded payloads and types, untyped nil
+// remains NULL, and an ordinary empty string retains its string type.
+func TestPrepareBinds_EmptyLongPayloadsAndNullMetadata(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf[common.MessageType]()
+	registerTestCodecs(shelf, 20)
+	sp := &statementProcessor{shelf: shelf}
+
+	args := []sqldriver.Value{datatype.Long(""), datatype.LongRaw(nil), nil, ""}
+	rows, metadata, _, err := prepareBindDataForTest(sp, args)
+	if err != nil {
+		t.Fatalf("bind preparation returned error: %v", err)
+	}
+	if len(rows) != 1 || len(rows[0]) != len(args) {
+		t.Fatalf("encoded row dimensions = %v, want one row with %d binds", rows, len(args))
+	}
+	wantLong, err := converters.EncodeVarchar("")
+	if err != nil {
+		t.Fatalf("encode expected empty LONG: %v", err)
+	}
+	wantLongRaw, err := converters.EncodeBinary([]byte(nil))
+	if err != nil {
+		t.Fatalf("encode expected empty LONG RAW: %v", err)
+	}
+	if !bytes.Equal(rows[0][0], wantLong) || !bytes.Equal(rows[0][1], wantLongRaw) {
+		t.Fatalf("empty LONG payloads changed: got (%v, %v), want (%v, %v)", rows[0][0], rows[0][1], wantLong, wantLongRaw)
+	}
+	if metadata[0].goType != reflect.TypeFor[datatype.Long]() || metadata[1].goType != reflect.TypeFor[datatype.LongRaw]() {
+		t.Fatalf("empty LONG bind types = (%v, %v), want (datatype.Long, datatype.LongRaw)", metadata[0].goType, metadata[1].goType)
+	}
+	if !metadata[2].isNull || metadata[2].goType != nil || metadata[3].goType != reflect.TypeFor[string]() {
+		t.Fatalf("ordinary NULL/empty metadata changed: null=%+v empty=%+v", metadata[2], metadata[3])
 	}
 }

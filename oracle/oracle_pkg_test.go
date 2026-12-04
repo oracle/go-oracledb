@@ -119,7 +119,9 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_VarcharLargePayload", Categories: "functional", Exclusive: false, Fn: TestDriver_VarcharLargePayload},
 	{Name: "TestDriver_Select_Number_MaxPrecisionScale", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionScale},
 	{Name: "TestDriver_Select_Number_MaxPrecisionInteger", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionInteger},
+	{Name: "TestDriver_Select_Number_Uint64Bind", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_Uint64Bind},
 	{Name: "TestDriver_Select_Number_And_BinaryDouble", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_And_BinaryDouble},
+	{Name: "TestDriver_Select_BinaryDoubleSpecialValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BinaryDoubleSpecialValues},
 	{Name: "TestDriver_Table_Select", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select},
 	{Name: "TestDriver_Select_LeadingCommentsAndWithClause", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_LeadingCommentsAndWithClause},
 	{Name: "TestTimeoutConnectWithTransportConnectTimeout", Categories: "functional", Exclusive: false, Fn: TestTimeoutConnectWithTransportConnectTimeout},
@@ -333,6 +335,12 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_DRCP_SessionChangedBindSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_SessionChangedBindSelect},
 	{Name: "TestDriver_DRCP_SessionChangedPLSQL", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_SessionChangedPLSQL},
 	{Name: "TestDriver_Table_EmptyStringSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_EmptyStringSelect},
+	{Name: "TestDriver_LongSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongSelect},
+	{Name: "TestDriver_LongClobNclobSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongClobNclobSelect},
+	{Name: "TestDriver_LongRawSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongRawSelect},
+	{Name: "TestDriver_LongPLSQLInsertSQLSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLInsertSQLSelect},
+	{Name: "TestDriver_LongPLSQLSelectOut", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLSelectOut},
+	{Name: "TestDriver_LongBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_LongBindOrdering},
 }
 
 func TestCategoryExecutor(t *testing.T) {

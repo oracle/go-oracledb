@@ -360,6 +360,7 @@ func (e *statementExecutorExec) initExecRunner(args []sqldriver.Value) {
 					e.outColumnContexts = append(e.outColumnContexts, columnContext{
 						Index:       outIndex,
 						DataType:    int16(oac.dataType),
+						isOutBind:   true,
 						Precision:   int64(oac.precision),
 						Scale:       int8(oac.scale),
 						CharsetForm: uint8(oac.characterSetForm),
@@ -1124,6 +1125,7 @@ func (e *statementExecutorPlSql) createRXD(t *messageHeader) (driverCommon.Messa
 	rxd := msg.(*tTIrxd)
 	rxd.setNumberofReturningArgs(len(e.outDestPtrs))
 	rxd.setColumnContexts(e.outColumnContexts)
+	rxd.isPlSql = true
 	return rxd, nil
 }
 

@@ -108,19 +108,16 @@ const (
 	_nullLengthIndicator byte = 0xFF
 
 	// Chunk size
-	_checkSize = 32767
+	_chunkSize = 32767
+
+	// _maxCLRColumnLength is the maximum payload length accepted for a CLR column.
+	_maxCLRColumnLength = 2_147_483_647
 
 	// maximum accepted long-CLR chunk size
-	_maximumLongCLRChunkLength = _checkSize * _longCLRAggregateLengthMultiplier
-
-	// expected aggregate long-CLR size for scalar values before extra headroom is applied.
-	_maximumScalarLongCLRLength = 32 * 1024 * 1024
+	_maximumLongCLRChunkLength = _chunkSize * _longCLRAggregateLengthMultiplier
 
 	// multiplier used to leave additional permissible space for long-CLR aggregate limits.
 	_longCLRAggregateLengthMultiplier = 2
-
-	// maximum accepted aggregate long-CLR size for scalar values.
-	_maximumLongCLRAggregateLength = _maximumScalarLongCLRLength * _longCLRAggregateLengthMultiplier
 
 	// UNIVERSAL negative number flag
 	_negativeValueIndicator byte = 0x80
@@ -532,8 +529,8 @@ func (m *MarshalEngine) MarshalCLR(ctx context.Context, value driverCommon.B1Arr
 		for nbBytesWritten < totalLength {
 			bytesLeft := totalLength - nbBytesWritten
 			length := bytesLeft
-			if length > _checkSize {
-				length = _checkSize
+			if length > _chunkSize {
+				length = _chunkSize
 			}
 
 			if err := m.MarshalSB4(ctx, driverCommon.SB4(length)); err != nil {
@@ -899,12 +896,12 @@ func (m *MarshalEngine) UnmarshalCLR(ctx context.Context, bytes driverCommon.B1A
 // Parameters:
 //   - ctx: The request context used for buffer reads.
 func (m *MarshalEngine) UnmarshalCLRColumnData(ctx context.Context) (driverCommon.B1Array, int, error) {
-	// Long CLR data should stay within _maximumLongCLRAggregateLength for scalar
+	// Long CLR data should stay within _maxCLRColumnLength for scalar
 	// data or the configured LOB prefetch allowance, including the shared
 	// _longCLRAggregateLengthMultiplier headroom. Larger payloads suggest the
 	// server is possibly compromised.
 	maxAllowedCLRLength := math.Max(
-		_maximumLongCLRAggregateLength,
+		_maxCLRColumnLength,
 		float64(m._defaultLobPrefetchSize)*_longCLRAggregateLengthMultiplier,
 	)
 	// first byte is either length or marker (0xFE)
