@@ -52,6 +52,7 @@ import (
 	"testing"
 	"time"
 
+	common2 "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleTest "github.com/oracle/go-oracledb/v26/internal/tests"
 )
@@ -615,7 +616,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestConnectionInitializeRequestBoundaryCallbacksQueuesInitialBegin", Categories: "unitary", Exclusive: false, Fn: TestConnectionInitializeRequestBoundaryCallbacksQueuesInitialBegin},
 	{Name: "TestConnectionValidator_RollsBackActiveTransaction", Categories: "unitary", Exclusive: false, Fn: TestConnectionValidator_RollsBackActiveTransaction},
 	{Name: "TestConnectionValidator_RollbackFailureInvalidatesConnection", Categories: "unitary", Exclusive: false, Fn: TestConnectionValidator_RollbackFailureInvalidatesConnection},
-	{Name: "TestConnectionResetter_ResetPreservesStatements", Categories: "unitary", Exclusive: false, Fn: TestConnectionResetter_ResetPreservesStatements},
+	{Name: "TestConnectionResetter_ResetPreservesStatements", Categories: "unitary", Exclusive: false, Fn: TestConnectionResetter_Reset},
 	{Name: "TestConnectionResetSessionPushesRequestBegin", Categories: "unitary", Exclusive: false, Fn: TestConnectionResetSessionPushesRequestBegin},
 	{Name: "TestNewRequestBoundaryCallbacksCreatesEmptyLists", Categories: "unitary", Exclusive: false, Fn: TestNewRequestBoundaryCallbacksCreatesEmptyLists},
 	{Name: "TestRequestCallbacksAppend", Categories: "unitary", Exclusive: false, Fn: TestRequestCallbacksAppend},
@@ -706,6 +707,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "Test_ttiSTA_getConnectionShouldBeDropped", Categories: "unitary", Exclusive: false, Fn: Test_ttiSTA_getConnectionShouldBeDropped},
 
 	{Name: "TestTypeRep_UnmarshalFrom_TooManyTypeRepresentations", Categories: "unitary", Exclusive: false, Fn: TestTypeRep_UnmarshalFrom_TooManyTypeRepresentations},
+	{Name: "TestConnectionResetter_ResetPreservesStatements", Categories: "unitary", Exclusive: false, Fn: TestConnectionResetter_Reset},
+	{Name: "TestTTIShelf_StatementDrain", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_StatementDrain},
 }
 
 // ArrayBasedDataBuffer is an implementation of DataBuffer for testing purposes.
@@ -959,6 +962,7 @@ type mockFactory struct {
 	funcType            common.FunctionType
 	returnMsg           common.Message[common.MessageType]
 	returnErr           error
+	logger              *common2.OracleLogger
 }
 
 func (m *mockFactory) GetMessage(msgType common.MessageType) (common.Message[common.MessageType], error) {
@@ -1226,6 +1230,7 @@ func newTestConnection(
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
 	shelf.registerCancelExecution(conn.cancelCurrentExecution)
+	conn._logger = &common2.Odl
 	return conn
 }
 

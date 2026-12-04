@@ -51,6 +51,7 @@ import (
 	"testing"
 	"time"
 
+	common2 "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
@@ -242,7 +243,7 @@ func TestPrepareBindsAndOAC_Normalize_Supported(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf}
+	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
 	rows, metadata, oacs, err := prepareBindDataForTest(sp, args)
 	if err != nil {
 		t.Fatalf("bind preparation returned error: %v", err)
@@ -263,7 +264,7 @@ func TestPrepareBindsAndOAC_Normalize_Errors(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf}
+	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
 
 	// unsupported type
 	_, _, _, err := prepareBindDataForTest(sp, []sqldriver.Value{struct{}{}})
@@ -294,7 +295,7 @@ func TestPrepareBindsAndOAC_Encode_Supported(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf}
+	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
 	encoded, _, _, err := prepareBindDataForTest(sp, args)
 	if err != nil {
 		t.Fatalf("bind preparation returned error: %v", err)
@@ -339,7 +340,7 @@ func TestPrepareBindsAndOAC_Encode_Errors(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf}
+	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
 
 	// unsupported type should raise bind-type (was bind-encode-type in old API)
 	_, _, _, err := prepareBindDataForTest(sp, []sqldriver.Value{struct{}{}})
@@ -366,7 +367,7 @@ func TestPushBindRowsIfAny_EncodeBindValues_Error(t *testing.T) {
 
 	// float64 encodes successfully while createMessages builds the RXD row.
 	args := []sqldriver.Value{float64(1.25)}
-	sp := &statementProcessor{shelf: shelf}
+	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
 	created, err := sp.createMessages(&qualifiedSQLStatement{}, args, executionMessageConfig{functionType: oAll8})
 	if err != nil {
 		t.Fatalf("unexpected createMessages error, got %v", err)
@@ -416,7 +417,7 @@ func TestPushBindRowsIfAny_GetMessage_RXD_Error(t *testing.T) {
 
 	// Supported bind so createMessages reaches the RXD allocation.
 	args := []sqldriver.Value{int64(1)}
-	sp := &statementProcessor{shelf: shelf}
+	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
 	_, err := sp.createMessages(&qualifiedSQLStatement{}, args, executionMessageConfig{functionType: oAll8})
 	if err == nil || !strings.Contains(err.Error(), "fail RXD") {
 		t.Fatalf("expected get-rxd push error, got %v", err)
@@ -445,7 +446,7 @@ func TestPushBindRowsIfAny_Push_RXD_Error(t *testing.T) {
 
 	// Supported bind so createMessages creates an RXD row; Push should fail.
 	args := []sqldriver.Value{int64(1)}
-	sp := &statementProcessor{shelf: shelf}
+	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
 	created, err := sp.createMessages(&qualifiedSQLStatement{}, args, executionMessageConfig{functionType: oAll8})
 	if err != nil {
 		t.Fatalf("unexpected createMessages error, got %v", err)
@@ -477,7 +478,7 @@ func TestPrepareBindsAndOAC_OAC_Supported(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf}
+	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
 	_, _, oacs, err := prepareBindDataForTest(sp, args)
 	if err != nil {
 		t.Fatalf("bind preparation returned error: %v", err)
@@ -528,7 +529,7 @@ func TestPrepareBindsAndOAC_OAC_Errors(t *testing.T) {
 	registerTestCodecs(shelf, 20)
 
 	// unsupported type
-	sp := &statementProcessor{shelf: shelf}
+	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
 	_, _, _, err := prepareBindDataForTest(sp, []sqldriver.Value{map[string]int{"x": 1}})
 	if err == nil || !strings.Contains(err.Error(), "internal error occurred") {
 		t.Fatalf("expected type encode error containing 'bind-type', got %v", err)

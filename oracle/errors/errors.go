@@ -53,9 +53,9 @@ type ErrorCode string
 // accordingly.
 const (
 	// ORA-XXXXX errors
+	UserRequestCancel ErrorCode = "ORA-01013"
 	// Table/Object access errors
-	InvalidTableName ErrorCode = "ORA-00903"
-
+	InvalidTableName       ErrorCode = "ORA-00903"
 	TableOrViewNotFound    ErrorCode = "ORA-00942"
 	InvalidCredential      ErrorCode = "ORA-01017"
 	InsufficientPrivilege  ErrorCode = "ORA-01031"
@@ -186,17 +186,19 @@ const (
 	// NetworkDecompressionFailed indicates that a compressed network packet could not be decompressed.
 	NetworkDecompressionFailed ErrorCode = "OGD-00069"
 
-	// TRANSACTION PROCESSING
+	DRCPNotEnabled    ErrorCode = "OGD-00180"
+	DRCPDettachFailed ErrorCode = "OGD-00183"
 
+	// NotInTransaction TRANSACTION PROCESSING
 	// Not in transaction error
 	NotInTransaction ErrorCode = "OGD-00080"
-	// Isolation level not supported error
+	// IsolationLevelNotSupported Isolation level not supported error
 	IsolationLevelNotSupported ErrorCode = "OGD-00081"
-	// Already in a transaction error
+	// AlreadyInTransaction Already in a transaction error
 	AlreadyInTransaction ErrorCode = "OGD-00082"
-	// Error in Transaction operation
+	// ErrorInTransaction Error in Transaction operation
 	ErrorInTransaction ErrorCode = "OGD-00083"
-	// Error when creating a transaction, ALTER SESSION to set isolation level.
+	// ConfigureTransactionError Error when creating a transaction, ALTER SESSION to set isolation level.
 	ConfigureTransactionError ErrorCode = "OGD-00084"
 	// StartResumeTransactionFailure indicates an error while starting or
 	// resuming a transaction.

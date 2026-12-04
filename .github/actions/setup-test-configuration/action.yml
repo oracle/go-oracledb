@@ -41,7 +41,8 @@ runs:
              "\"host\"": TEST_DB_HOST,
              "\"port\"": TEST_DB_PORT,
              "\"servicename\"": TEST_DB_SERVICE,
-             "\"protocol\"": TEST_DB_PROTOCOL
+             "\"protocol\"": TEST_DB_PROTOCOL,
+             "\"DrcpPoolName\"": "\"DRCP_POOL_GOORACLEDB_1\""
            },
            "\"credentials"\": {
              "\"username"\": TEST_DB_USER,
