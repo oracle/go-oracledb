@@ -93,7 +93,6 @@ type columnContext struct {
 	DBTypeName             driverCommon.B1Array
 	ScanType               *reflect.Type
 	Length                 int64
-	zeroLengthPayload      bool // truen when DCB reports no fetch buffer for column
 	DataType               DtyType
 	isOutBind              bool // True when this context represents an OUT bind position.
 	Precision              int64

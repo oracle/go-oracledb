@@ -301,13 +301,18 @@ func (rxd *tTIrxd) getColumnDataType(col int) DtyType {
 // logical value is NULL, so they must continue through _unmarshalColumn.
 func (rxd *tTIrxd) _unmarshalResultColumn(ctx context.Context, mar driverCommon.Marshaller, col int) error {
 	column := rxd.columnContexts[col]
-	if !rxd.isPlSql && column.zeroLengthPayload && zeroLengthColumnHasNoWireData(column.DataType) {
+	if !rxd.isPlSql && column.Length == 0 && zeroLengthColumnHasNoWireData(column.DataType) {
 		rxd.row[col] = columnPayload{}
 		return nil
 	}
 	return rxd._unmarshalColumn(ctx, column.DataType, mar, col)
 }
 
+// zeroLengthColumnHasNoWireData reports whether a result column with a
+// metadata length of zero has no per-row bytes to consume. Ordinary scalar
+// CLR columns use this representation for untyped NULL/empty expressions.
+// LONG, LOB, JSON, REF CURSOR, and vector types are excluded because their
+// NULL values still use datatype-specific framing on the TTC wire.
 func zeroLengthColumnHasNoWireData(dtyType DtyType) bool {
 	switch dtyType {
 	case DtyLng, DtyLbi,

@@ -270,7 +270,7 @@ func TestTTIrxd_BvcOnFirstRow_ReturnsError(t *testing.T) {
 	rxd := newTTIrxd().(*tTIrxd)
 	rxd.setNumberOfColumns(2)
 	rxd.setRowCount(0)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS}, {DataType: DtyVCS}})
+	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, Length: 1}, {DataType: DtyVCS, Length: 1}})
 	bitset := common.NewBitSet(2)
 	bitset.SetBytes(0, []byte{0x03})
 	rxd.setBvcState(bitset, true)
@@ -409,7 +409,7 @@ func TestTTIrxd_UnmarshalFrom_ErrorCases(t *testing.T) {
 			tc.setup(rxd)
 			columnContexts := make([]columnContext, int(rxd.numberOfColumns))
 			for i := range columnContexts {
-				columnContexts[i].DataType = DtyVCS
+				columnContexts[i] = columnContext{DataType: DtyVCS, Length: 1}
 			}
 			rxd.setColumnContexts(columnContexts)
 			// Create the test marshaller with provided payload
@@ -445,7 +445,7 @@ func TestTTIrxd_UnmarshalFrom(t *testing.T) {
 	rxd.setRowCount(rowCount)
 	rxd.setPrevRow(nil)
 	rxd.setBvcState(nil, false)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS}, {DataType: DtyVCS}})
+	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, Length: 1}, {DataType: DtyVCS, Length: 1}})
 
 	// Attempt to unmarshal: should succeed with valid data
 	err := rxd.UnmarshalFrom(context.Background(), mar)
@@ -490,7 +490,7 @@ func TestTTIrxdZeroLengthResultColumnsDoNotConsumeFollowingColumns(t *testing.T)
 		{
 			name: "zero column first",
 			columns: []columnContext{
-				{DataType: DtyVCS, Length: 0, zeroLengthPayload: true},
+				{DataType: DtyVCS, Length: 0},
 				{DataType: DtyVCS, Length: 1},
 			},
 			payload: []byte{1, 0x42},
@@ -499,15 +499,15 @@ func TestTTIrxdZeroLengthResultColumnsDoNotConsumeFollowingColumns(t *testing.T)
 			name: "zero column second",
 			columns: []columnContext{
 				{DataType: DtyVCS, Length: 1},
-				{DataType: DtyVCS, Length: 0, zeroLengthPayload: true},
+				{DataType: DtyVCS, Length: 0},
 			},
 			payload: []byte{1, 0x42},
 		},
 		{
 			name: "all columns zero",
 			columns: []columnContext{
-				{DataType: DtyVCS, Length: 0, zeroLengthPayload: true},
-				{DataType: DtyNum, Length: 0, zeroLengthPayload: true},
+				{DataType: DtyVCS, Length: 0},
+				{DataType: DtyNum, Length: 0},
 			},
 			payload: nil,
 		},
@@ -554,7 +554,7 @@ func TestTTIrxdBvcZeroLengthPresentColumnDoesNotConsumeFollowingColumn(t *testin
 	rxd.setRowCount(1)
 	rxd.setPrevRow([]columnPayload{{}, {}})
 	rxd.setColumnContexts([]columnContext{
-		{DataType: DtyVCS, Length: 0, zeroLengthPayload: true},
+		{DataType: DtyVCS, Length: 0},
 		{DataType: DtyVCS, Length: 1},
 	})
 	present := common.NewBitSet(2)
@@ -655,7 +655,7 @@ func runBvcIntegration(t *testing.T, dump []string, expRows [][][]byte, noCols c
 			rxd.setPrevRow(prevRow)
 			columnContexts := make([]columnContext, int(noCols))
 			for i := range columnContexts {
-				columnContexts[i].DataType = DtyVCS
+				columnContexts[i] = columnContext{DataType: DtyVCS, Length: 1}
 			}
 			rxd.setColumnContexts(columnContexts)
 			// Step: Attempt to unmarshal row data
@@ -737,7 +737,7 @@ func TestTTIrxd_BvcCarriedNullKeepsLobContextAligned(t *testing.T) {
 	rxd.setRowCount(2)
 	rxd.setPrevRow(testColumnRow([]common.B1Array{{0x11}, nil}))
 	rxd.setColumnContexts([]columnContext{
-		{DataType: DtyVCS},
+		{DataType: DtyVCS, Length: 1},
 		{DataType: DtyClob},
 	})
 
@@ -777,7 +777,7 @@ func TestTTIrxd_BvcCarriedClobPreservesLobContext(t *testing.T) {
 			sessCtx: common.NewSessionContext(),
 		},
 		resultMetadata: selectResultMetadata{columns: []columnContext{
-			{DataType: DtyVCS},
+			{DataType: DtyVCS, Length: 1},
 			{DataType: DtyClob},
 		}},
 	}
