@@ -87,15 +87,13 @@ type lobColumnContext struct {
 // metadata can be appended without impacting existing decode helpers because
 // the struct is passed by value.
 type columnContext struct {
-	Index      int
-	Name       driverCommon.B1Array
-	SchemaName driverCommon.B1Array
-	DBTypeName driverCommon.B1Array
-	ScanType   *reflect.Type
-	Length     int64
-	// zeroLengthPayload is true when DCB metadata reports no fetch buffer for
-	// this result column. Such scalar columns have no per-row wire payload.
-	zeroLengthPayload      bool
+	Index                  int
+	Name                   driverCommon.B1Array
+	SchemaName             driverCommon.B1Array
+	DBTypeName             driverCommon.B1Array
+	ScanType               *reflect.Type
+	Length                 int64
+	zeroLengthPayload      bool // truen when DCB reports no fetch buffer for column
 	DataType               DtyType
 	isOutBind              bool // True when this context represents an OUT bind position.
 	Precision              int64
