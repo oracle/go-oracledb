@@ -1197,6 +1197,7 @@ func (m *mockOer) GetMsgCode() common.MessageType { return TTIOER }
 type mockNetworkSession struct {
 	cancelCalls     atomic.Int32 // needed by -race
 	disconnectCalls atomic.Int32 // needed by -race
+	disconnectFlags atomic.Int32
 	disconnectErr   error
 	sleepDuration   time.Duration
 	cancelErr       error
@@ -1245,6 +1246,7 @@ func (m *mockNetworkSession) CancelOperation(ctx context.Context) error {
 
 func (m *mockNetworkSession) Disconnect(ctx context.Context, flags int) error {
 	m.disconnectCalls.Add(1)
+	m.disconnectFlags.Store(int32(flags))
 	time.Sleep(m.sleepDuration)
 	return m.disconnectErr
 }

@@ -222,7 +222,9 @@ func (c *connection) GetRows(ctx context.Context, rows driver.Rows) error {
 // operation
 func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	properties := c.shelf.GetConnectionProperties()
-	if properties != nil && properties.GetStatementCancellationTimeout() > 0 {
+	// If a statement cancellation timeout has been set, try to cancel the
+	// current operation
+	if properties.GetStatementCancellationTimeout() > 0 {
 		common.Odl.Debug("context cancelled, start statement cancellation")
 
 		statementCancellationTimeout := time.Duration(properties.GetStatementCancellationTimeout()) * time.Second
@@ -232,6 +234,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 		if err := c.ns.CancelOperation(cancelContext); err != nil {
 			// If an error occurs during cancellation, mark the connection as
 			// invalid so that it will be dropped form the pool
+			common.Odl.Debug("Statement cancellation failed, invalidate conection")
 			c._isValid = false
 			e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
 			return c.shelf.LocalizeError(e)
@@ -243,28 +246,35 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 			// connection as invalid so that it will be dropped form the pool
 			c._isValid = false
 			if errors.Is(err, cancelContext.Err()) {
+				common.Odl.Debug("The cancellation timed out before the result was received, connection invalidated")
 				// if the context was cancelled, return the original context
 				// cancellation error
 				return ctx.Err()
 			} else {
 				// return the error
+				common.Odl.Debug("An error occurred while reading the results of statement cancellation, connection invalidated")
 				return c.shelf.LocalizeError(err)
 			}
 		}
 		// get the operation cancelled by user error and return it
 		err = msg.(tTIOerIface).getError()
 		if err == nil {
+			common.Odl.Debug("TTIOER message received after statement cancellation was not an error, connection invalidated")
 			// after a cancel execution the TTIOER message should be an errror
 			// if it is not, return a protocol violation and invalidate the
 			// connection
 			c._isValid = false
 			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, ctx.Err()))
 		}
+		// Return the error to the calling statement
+		common.Odl.Debug("TTIOER message received after statement cancellation, return the message to the statement so that it can be handled")
 		return c.shelf.LocalizeError(err)
 	}
 	// cancellation was not attempted, force disconnect
+	common.Odl.Debug("Statement cancellation timeout is 0, do not try to cancel just invalidate the connection")
 	c._isValid = false
-	c.forceClose()
+	// ungracefully close the connection
+	c.close(false)
 	return ctx.Err()
 }
 
