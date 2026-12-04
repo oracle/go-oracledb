@@ -56,10 +56,12 @@ func buildVectorQuasiLocator(payloadLength int) (driverCommon.B1Array, error) {
 	if err := writer.WriteUB1(driverCommon.UB1(kolblInitializedFlag)); err != nil {
 		return nil, err
 	}
-	if err := writer.WriteUB2(0); err != nil { // Remaining locator flag bytes.
+	// No flags are set in the third flag byte or the following reserved byte.
+	if err := writer.WriteUB2(0); err != nil {
 		return nil, err
 	}
-	if err := writer.WriteUB2(1); err != nil { // Byte width for binary payloads.
+	// A BLOB uses a byte width of one: its length is measured in bytes.
+	if err := writer.WriteUB2(1); err != nil {
 		return nil, err
 	}
 	if err := writer.WriteUB8(driverCommon.UB8(payloadLength)); err != nil {

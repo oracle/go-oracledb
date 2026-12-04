@@ -233,7 +233,7 @@ func unwrapVectorColumn(ctx context.Context, mar driverCommon.Marshaller, env co
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 
-	prefetchedData, _, err := mar.UnmarshalCLRColumnData(ctx)
+	prefetchedData, prefetchedLength, err := mar.UnmarshalCLRColumnData(ctx)
 	if err != nil {
 		logger.Error("failed to read prefetched data", "error", err, "index", env.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
@@ -242,8 +242,8 @@ func unwrapVectorColumn(ctx context.Context, mar driverCommon.Marshaller, env co
 		logger.Error("failed to read locator", "error", err, "index", env.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
-	if totalLen > driverCommon.UB8(math.MaxInt) || len(prefetchedData) != int(totalLen) {
-		logger.Error("incomplete prefetch", "prefetchedBytes", len(prefetchedData), "totalBytes", totalLen, "index", env.index)
+	if totalLen > driverCommon.UB8(math.MaxInt) || prefetchedLength != int(totalLen) {
+		logger.Error("incomplete prefetch", "prefetchedBytes", prefetchedLength, "totalBytes", totalLen, "index", env.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, nil, TTCMsgTypeDescription[TTIRXD])
 	}
 

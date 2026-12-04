@@ -70,3 +70,39 @@ func wrapCLRColumn(ctx context.Context, mar driverCommon.Marshaller, payload dri
 	}
 	return nil
 }
+
+// newVectorBindEncoder associates VECTOR payload encoding with its native
+// quasi-locator bind representation.
+func newVectorBindEncoder(encode encoderFunc) *typeEncoder {
+	return newTypeEncoder(encode, wrapVectorColumn)
+}
+
+// wrapVectorColumn writes payload as a native VECTOR bind with a BLOB quasi-locator.
+//
+// Parameters:
+//   - ctx: Request context used while writing the bind.
+//   - engine: Active TTC marshaller for the connection.
+//   - payload: Complete encoded VECTOR envelope, or nil for SQL NULL.
+//
+// Returns an error if any field cannot be written.
+func wrapVectorColumn(ctx context.Context, engine driverCommon.Marshaller, payload driverCommon.B1Array) error {
+	if payload == nil {
+		return engine.MarshalUB4(ctx, 0)
+	}
+
+	locator, err := buildVectorQuasiLocator(len(payload))
+	if err != nil {
+		return err
+	}
+	locLen := len(locator)
+	if err := engine.MarshalUB4(ctx, driverCommon.UB4(locLen)); err != nil {
+		return err
+	}
+	if err := engine.MarshalCLR(ctx, locator, 0, locLen); err != nil {
+		return err
+	}
+	if err := engine.MarshalCLR(ctx, payload, 0, len(payload)); err != nil {
+		return err
+	}
+	return nil
+}
