@@ -103,8 +103,7 @@ type tTIoac struct {
 // newTTIOacVectorBind ensures NULL VECTOR binds still advertise enough space
 // for the nine-byte header and eight-byte norm field.
 func newTTIOacVectorBind(maxLength driverCommon.UB4) driverCommon.Marshallable {
-	const minimumVectorBindLength = 9 + 8
-	return newTTIoac(DtyVec, max(maxLength, minimumVectorBindLength))
+	return newTTIoac(DtyVec, max(maxLength, converters.VectorHeaderBytes))
 }
 
 /*

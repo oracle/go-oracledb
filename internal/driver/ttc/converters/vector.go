@@ -71,8 +71,8 @@ const (
 	vectorFloat32Bytes = 4
 	// vectorNormBytes is the size of the reserved norm field.
 	vectorNormBytes = vectorFloat64Bytes
-	// vectorHeaderBytes includes the base header and reserved norm field.
-	vectorHeaderBytes = vectorBaseHeaderBytes + vectorNormBytes
+	// VectorHeaderBytes is the encoded dense VECTOR header, including the reserved norm field.
+	VectorHeaderBytes = vectorBaseHeaderBytes + vectorNormBytes
 	// vectorBitsPerByte is the number of BINARY dimensions packed into one byte.
 	vectorBitsPerByte = 8
 
@@ -107,13 +107,10 @@ Input:
 
 Output:
   - The complete VECTOR envelope and dimensions in Oracle's ordered binary format.
-  - An error when v has a different type or exceeds the dense VECTOR dimension limit.
+  - An error when v exceeds the dense VECTOR dimension limit.
 */
 func EncodeVectorFloat64(v driver.Value) (driverCommon.B1Array, error) {
-	values, ok := v.(datatype.VectorFloat64)
-	if !ok {
-		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonInvalidValue, "datatype.VectorFloat64")
-	}
+	values := v.(datatype.VectorFloat64)
 	if values == nil {
 		return nil, nil
 	}
@@ -122,7 +119,7 @@ func EncodeVectorFloat64(v driver.Value) (driverCommon.B1Array, error) {
 	}
 	out := newVectorEnvelope(len(values)*vectorFloat64Bytes, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat64, uint32(len(values)))
 	for i, value := range values {
-		start := vectorHeaderBytes + i*vectorFloat64Bytes
+		start := VectorHeaderBytes + i*vectorFloat64Bytes
 		putOracleBinaryDouble(out[start:start+vectorFloat64Bytes], value)
 	}
 	return out, nil
@@ -136,13 +133,10 @@ Input:
 
 Output:
   - The complete VECTOR envelope and dimensions in Oracle's ordered binary format.
-  - An error when v has a different type or exceeds the dense VECTOR dimension limit.
+  - An error when v exceeds the dense VECTOR dimension limit.
 */
 func EncodeVectorFloat32(v driver.Value) (driverCommon.B1Array, error) {
-	values, ok := v.(datatype.VectorFloat32)
-	if !ok {
-		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonInvalidValue, "datatype.VectorFloat32")
-	}
+	values := v.(datatype.VectorFloat32)
 	if values == nil {
 		return nil, nil
 	}
@@ -151,7 +145,7 @@ func EncodeVectorFloat32(v driver.Value) (driverCommon.B1Array, error) {
 	}
 	out := newVectorEnvelope(len(values)*vectorFloat32Bytes, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat32, uint32(len(values)))
 	for i, value := range values {
-		start := vectorHeaderBytes + i*vectorFloat32Bytes
+		start := VectorHeaderBytes + i*vectorFloat32Bytes
 		putOracleBinaryFloat(out[start:start+vectorFloat32Bytes], value)
 	}
 	return out, nil
@@ -165,13 +159,10 @@ Input:
 
 Output:
   - The complete VECTOR envelope and one signed byte per dimension.
-  - An error when v has a different type or exceeds the dense VECTOR dimension limit.
+  - An error when v exceeds the dense VECTOR dimension limit.
 */
 func EncodeVectorInt8(v driver.Value) (driverCommon.B1Array, error) {
-	values, ok := v.(datatype.VectorInt8)
-	if !ok {
-		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonInvalidValue, "datatype.VectorInt8")
-	}
+	values := v.(datatype.VectorInt8)
 	if values == nil {
 		return nil, nil
 	}
@@ -180,7 +171,7 @@ func EncodeVectorInt8(v driver.Value) (driverCommon.B1Array, error) {
 	}
 	out := newVectorEnvelope(len(values), vectorFlagNorm|vectorFlagNormSource, vectorTypeInt8, uint32(len(values)))
 	for i, value := range values {
-		out[vectorHeaderBytes+i] = byte(value)
+		out[VectorHeaderBytes+i] = byte(value)
 	}
 	return out, nil
 }
@@ -194,13 +185,10 @@ Input:
 
 Output:
   - The complete VECTOR envelope and packed dimension bytes.
-  - An error when v has a different type or exceeds the dense VECTOR dimension limit.
+  - An error when v exceeds the dense VECTOR dimension limit.
 */
 func EncodeVectorBinary(v driver.Value) (driverCommon.B1Array, error) {
-	values, ok := v.(datatype.VectorBinary)
-	if !ok {
-		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonInvalidValue, "datatype.VectorBinary")
-	}
+	values := v.(datatype.VectorBinary)
 	if values == nil {
 		return nil, nil
 	}
@@ -208,13 +196,13 @@ func EncodeVectorBinary(v driver.Value) (driverCommon.B1Array, error) {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonOutOfRange, "dimensions<=65528")
 	}
 	out := newVectorEnvelope(len(values), vectorFlagNormSource, vectorTypeBinary, uint32(len(values))*vectorBitsPerByte)
-	copy(out[vectorHeaderBytes:], values)
+	copy(out[VectorHeaderBytes:], values)
 	return out, nil
 }
 
 // newVectorEnvelope allocates an encoded value and initializes its common header.
 func newVectorEnvelope(payloadBytes int, flags uint16, typeCode byte, dimensions uint32) driverCommon.B1Array {
-	out := make(driverCommon.B1Array, vectorHeaderBytes+payloadBytes)
+	out := make(driverCommon.B1Array, VectorHeaderBytes+payloadBytes)
 	writeVectorHeader(out, vectorVersionV0, flags, typeCode, dimensions)
 	return out
 }
@@ -239,7 +227,7 @@ func writeVectorHeader(out []byte, version byte, flags uint16, typeCode byte, di
 	// NORM|NORMSRC asks the database to compute the norm; BINARY reserves the
 	// field with NORMSRC because a BINARY vector has no norm. A zero value is
 	// therefore intentional, not an encoded norm calculated by this driver.
-	clear(out[vectorBaseHeaderBytes:vectorHeaderBytes])
+	clear(out[vectorBaseHeaderBytes:VectorHeaderBytes])
 }
 
 /*

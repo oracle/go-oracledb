@@ -104,9 +104,8 @@ func TestVectorSpecialFloatRoundTrip(t *testing.T) {
 	}
 }
 
-// TestVectorPublicEncodersValidateTypeAndNil verifies public encoders reject
-// mismatched values and preserve typed nil vectors as SQL NULL.
-func TestVectorPublicEncodersValidateTypeAndNil(t *testing.T) {
+// TestVectorEncodersNil verifies typed nil vectors are encoded as SQL NULL.
+func TestVectorEncodersNil(t *testing.T) {
 	tests := []struct {
 		name   string
 		encode func(any) (driverCommon.B1Array, error)
@@ -121,9 +120,6 @@ func TestVectorPublicEncodersValidateTypeAndNil(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, err := tc.encode(tc.nil); err != nil || got != nil {
 				t.Fatalf("nil vector: got %v, err=%v", got, err)
-			}
-			if _, err := tc.encode("not a vector"); err == nil {
-				t.Fatal("expected type validation error")
 			}
 		})
 	}
@@ -239,11 +235,11 @@ func TestVectorDecodeEndianRepresentations(t *testing.T) {
 			if tc.width == 8 {
 				typeCode = vectorTypeFloat64
 			}
-			wire := make([]byte, vectorHeaderBytes+2*tc.width)
+			wire := make([]byte, VectorHeaderBytes+2*tc.width)
 			writeVectorHeader(wire, vectorVersionV0, flags, typeCode, 2)
 			values := []float64{1.25, -2.5}
 			for i, value := range values {
-				dst := wire[vectorHeaderBytes+i*tc.width:]
+				dst := wire[VectorHeaderBytes+i*tc.width:]
 				if tc.width == 4 {
 					bits := math.Float32bits(float32(value))
 					if !tc.ieee {
