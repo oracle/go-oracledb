@@ -57,22 +57,38 @@ const (
 // Close closes the TTC connection. A timeout context is used to prevent this
 // method from blocking indefinitely
 func (c *connection) Close() error {
-	var nsDisconnectErr error
-	common.Odl.Fine("Closing connection")
+	// gracefully close the connection
+	return c.close(true)
+}
+
+// close closes the connection. When graceful is true, it sends a TTC logoff
+// before disconnecting. When graceful is false, it skips the TTC logoff and
+// requests an immediate network disconnect.
+func (c *connection) close(graceful bool) error {
+	var nsDisconnectErr, ttcCloseErr error
+	disconnectFlag := _disconnectFlag
+
+	common.Odl.Fine("Closing connection", "graceful", graceful)
 	// Create a context with timeout, this context will prevent this action from
 	// blocking indefinitely
 	ctx, cancel := context.WithTimeout(common.BackgroundContext, _connCloseTimeout)
 	defer cancel()
 
-	// Close the TTC connection.
-	ttcCloseErr := c._closeTTCConnection(ctx)
+	if graceful {
+		// Close the TTC connection.
+		ttcCloseErr = c._closeTTCConnection(ctx)
+	} else {
+		// Skip TTC logoff when an operation may still be in flight; force the
+		// network layer to disconnect immediately instead.
+		disconnectFlag = driverCommon.NSFIMM
+	}
 
 	// Disconnect network connection, since the network layer call does not take
 	// the context, we are checking it here.
 	disconnect := make(chan error)
 	go func() {
 		common.Odl.Fine("Closing network connection")
-		disconnect <- c.ns.Disconnect(ctx, _disconnectFlag)
+		disconnect <- c.ns.Disconnect(ctx, disconnectFlag)
 	}()
 
 	// Wait until timeout or connection disconnected.
@@ -98,19 +114,6 @@ func (c *connection) Close() error {
 	// the connection is closed, return.
 	common.Odl.Info("Connection closed")
 	return nil
-}
-
-// forceClose closes the connection in a non graceful maner
-func (c *connection) forceClose() error {
-	// Create a context with timeout, this context will prevent this action from
-	// blocking indefinitely
-	ctx, cancel := context.WithTimeout(common.BackgroundContext, _connCloseTimeout)
-	defer cancel()
-	// disconnect, not graceful
-	err := c.ns.Disconnect(ctx, driverCommon.NSFIMM)
-	// always mark the connection as closed, same as Close()
-	c._isClosed = true
-	return err
 }
 
 // _closeTTCConnection sends the logOff message to disconnect form the database
