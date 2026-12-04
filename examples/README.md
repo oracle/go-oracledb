@@ -13,6 +13,8 @@ This folder contains code samples for the Oracle Database Driver for Go.
 
 ## Feature-specific examples
 
+- [Oracle VECTOR](vector/main.go) — Binds a dense FLOAT32 vector and fetches
+  its values. See the [example notes](vector/README.md).
 - [Oracle JSON](json/main.go) — Creates a table with a native JSON column,
   inserts JSON text and Go values, and reads JSON documents back.
   See the [JSON guide](../documentation/json.md)
