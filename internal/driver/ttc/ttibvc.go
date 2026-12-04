@@ -86,6 +86,12 @@ func (bvc *tTIbvc) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 		common.Odl.Warn("TTIbvc.UnmarshalFrom: failed to read BVC column count", "error", err)
 		return common.NewOracleError(oracleErrors.FailMarshal, err, TTCMsgTypeDescription[bvc.GetMsgCode()])
 	}
+	// BVC messages received outside the query callback path may not have had
+	// SetNumberOfColumns called yet. Keep malformed/unexpected messages from
+	// turning into a nil-pointer panic while preserving normal validation below.
+	if bvc.bvcColSent == nil {
+		bvc.SetNumberOfColumns(bvc.numberOfColumns)
+	}
 
 	// Compute number of bytes required to store bitflags for all columns (1 bit per column)
 	nbOfUB1 := bvc.numberOfColumns / 8
@@ -117,6 +123,9 @@ func (bvc *tTIbvc) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 // SetBitVector copies a provided bit vector into this TTIbvc, marking which columns are present.
 // Used, for example, with RXH messages that include a ready-made vector from the server.
 func (bvc *tTIbvc) SetBitVector(bitVec []byte, length int) {
+	if bvc.bvcColSent == nil {
+		bvc.SetNumberOfColumns(bvc.numberOfColumns)
+	}
 	// Reset the bitmap
 	bvc.bvcColSent.ClearAll()
 

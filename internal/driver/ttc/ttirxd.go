@@ -262,7 +262,7 @@ func (rxd *tTIrxd) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 		rxd.row = make([]columnPayload, rxd.numberOfColumns)
 		for col := 0; col < int(rxd.numberOfColumns); col++ {
 			if rxd.bvcColSent != nil && rxd.bvcColSent.Get(col) {
-				err := rxd._unmarshalColumn(ctx, rxd.getColumnDataType(col), mar, col)
+				err := rxd._unmarshalResultColumn(ctx, mar, col)
 				if err != nil {
 					return err
 				}
@@ -275,7 +275,7 @@ func (rxd *tTIrxd) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 		// Non-BVC: all columns present, unmarshal each as fresh.
 		rxd.row = make([]columnPayload, rxd.numberOfColumns)
 		for col := 0; col < int(rxd.numberOfColumns); col++ {
-			err := rxd._unmarshalColumn(ctx, rxd.getColumnDataType(col), mar, col)
+			err := rxd._unmarshalResultColumn(ctx, mar, col)
 			if err != nil {
 				return err
 			}
@@ -290,6 +290,35 @@ func (rxd *tTIrxd) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 
 func (rxd *tTIrxd) getColumnDataType(col int) DtyType {
 	return rxd.columnContexts[col].DataType
+}
+
+// _unmarshalResultColumn decodes one result-set column. Oracle can describe
+// an untyped NULL/empty expression with a zero buffer length. Such a column
+// has no per-row bytes on the wire, so treating the next byte as a CLR length
+// would consume the following column and corrupt row framing.
+//
+// The special wire formats below still have framing bytes even when their
+// logical value is NULL, so they must continue through _unmarshalColumn.
+func (rxd *tTIrxd) _unmarshalResultColumn(ctx context.Context, mar driverCommon.Marshaller, col int) error {
+	column := rxd.columnContexts[col]
+	if !rxd.isPlSql && column.zeroLengthPayload && zeroLengthColumnHasNoWireData(column.DataType) {
+		rxd.row[col] = columnPayload{}
+		return nil
+	}
+	return rxd._unmarshalColumn(ctx, column.DataType, mar, col)
+}
+
+func zeroLengthColumnHasNoWireData(dtyType DtyType) bool {
+	switch dtyType {
+	case DtyLng, DtyLbi,
+		DtyClob, DtyDclob,
+		DtyBlob, DtyDblob, DtyBFil,
+		DtyJSON, DtyDjson,
+		DtyCur, DtyRSet, DtyVec:
+		return false
+	default:
+		return true
+	}
 }
 
 /*

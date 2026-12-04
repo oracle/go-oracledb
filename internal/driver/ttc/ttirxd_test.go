@@ -472,6 +472,106 @@ func TestTTIrxd_UnmarshalFrom(t *testing.T) {
 	}
 }
 
+/*
+TestTTIrxdZeroLengthResultColumnsDoNotConsumeFollowingColumns verifies that
+server-described zero-payload scalar columns are returned as SQL NULL without
+consuming the CLR framing of an adjacent typed column. It covers zero-length
+columns before and after typed values, plus a row containing only zero-length
+columns.
+*/
+func TestTTIrxdZeroLengthResultColumnsDoNotConsumeFollowingColumns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		columns []columnContext
+		payload []byte
+	}{
+		{
+			name: "zero column first",
+			columns: []columnContext{
+				{DataType: DtyVCS, Length: 0, zeroLengthPayload: true},
+				{DataType: DtyVCS, Length: 1},
+			},
+			payload: []byte{1, 0x42},
+		},
+		{
+			name: "zero column second",
+			columns: []columnContext{
+				{DataType: DtyVCS, Length: 1},
+				{DataType: DtyVCS, Length: 0, zeroLengthPayload: true},
+			},
+			payload: []byte{1, 0x42},
+		},
+		{
+			name: "all columns zero",
+			columns: []columnContext{
+				{DataType: DtyVCS, Length: 0, zeroLengthPayload: true},
+				{DataType: DtyNum, Length: 0, zeroLengthPayload: true},
+			},
+			payload: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rxd := newTTIrxd().(*tTIrxd)
+			rxd.setCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
+			rxd.setNumberOfColumns(common.UB4(len(tc.columns)))
+			rxd.setColumnContexts(tc.columns)
+
+			if err := rxd.UnmarshalFrom(ctx, createMarshaller(tc.payload, 0, 0)); err != nil {
+				t.Fatalf("UnmarshalFrom failed: %v", err)
+			}
+			if len(rxd.row) != len(tc.columns) {
+				t.Fatalf("row length = %d, want %d", len(rxd.row), len(tc.columns))
+			}
+			if rxd.row[0].data != nil && tc.columns[0].Length == 0 {
+				t.Fatalf("zero-length first column = %#v, want SQL NULL", rxd.row[0])
+			}
+			if rxd.row[1].data != nil && tc.columns[1].Length == 0 {
+				t.Fatalf("zero-length second column = %#v, want SQL NULL", rxd.row[1])
+			}
+			for i, column := range tc.columns {
+				if column.Length == 1 && !reflect.DeepEqual(rxd.row[i].data, common.B1Array{0x42}) {
+					t.Fatalf("typed column %d = %#v, want %v", i, rxd.row[i].data, common.B1Array{0x42})
+				}
+			}
+		})
+	}
+}
+
+/*
+TestTTIrxdBvcZeroLengthPresentColumnDoesNotConsumeFollowingColumn verifies the
+same no-wire-payload rule when BVC marks a zero-length column as present. The
+following typed column must still decode from its own CLR bytes.
+*/
+func TestTTIrxdBvcZeroLengthPresentColumnDoesNotConsumeFollowingColumn(t *testing.T) {
+	t.Parallel()
+	rxd := newTTIrxd().(*tTIrxd)
+	rxd.setCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
+	rxd.setNumberOfColumns(2)
+	rxd.setRowCount(1)
+	rxd.setPrevRow([]columnPayload{{}, {}})
+	rxd.setColumnContexts([]columnContext{
+		{DataType: DtyVCS, Length: 0, zeroLengthPayload: true},
+		{DataType: DtyVCS, Length: 1},
+	})
+	present := common.NewBitSet(2)
+	present.SetBytes(0, []byte{0x03})
+	rxd.setBvcState(present, true)
+
+	if err := rxd.UnmarshalFrom(context.Background(), createMarshaller([]byte{1, 0x42}, 0, 0)); err != nil {
+		t.Fatalf("UnmarshalFrom failed: %v", err)
+	}
+	if rxd.row[0].data != nil {
+		t.Fatalf("zero-length BVC column = %#v, want SQL NULL", rxd.row[0])
+	}
+	if !reflect.DeepEqual(rxd.row[1].data, common.B1Array{0x42}) {
+		t.Fatalf("typed BVC column = %#v, want %v", rxd.row[1].data, common.B1Array{0x42})
+	}
+}
+
 // TestTTIrxd_bvc_IntegrationTest runs integration scenarios for TTIrxd using Actual dumps.
 // It validates unmarshalling of both two- and three-column encoded dumps, and checks reconstructed rows.
 // Each test case describes its scenario with expected results.
@@ -608,7 +708,7 @@ func TestTTIrxd_BvcPresentColumn_UnmarshalError(t *testing.T) {
 	bitset := common.NewBitSet(numCols)
 	bitset.SetBytes(0, []byte{0x01}) // Only column 0 marked present
 	rxd.setBvcState(bitset, true)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS}, {DataType: DtyVCS}})
+	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, Length: 1}, {DataType: DtyVCS, Length: 1}})
 
 	// Payload with only length byte, not enough data (forces error in _unmarshalScalarColumn)
 	payload := []byte{5}
