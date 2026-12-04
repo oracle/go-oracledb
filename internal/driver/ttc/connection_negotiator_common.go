@@ -41,6 +41,7 @@ package ttc
 import (
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
 )
 
 // connectionNegotiatorCommon provides resource creation and client configuration
@@ -68,7 +69,7 @@ func (shared *connectionNegotiatorCommon) initializeNegotiationResources() (*tti
 	return shelf, sessCtx, msgStmr, msgfactory
 }
 
-// applyNegotiatedSettings installs the session character sets and the message
+// applyNegotiatedSettings installs the session character sets, timezone settings, and the message
 // and codec factories for the negotiated TTC version.
 func (shared *connectionNegotiatorCommon) applyNegotiatedSettings(shelf *ttiShelf[driverCommon.MessageType], sessCtx *driverCommon.SessionContext, pro *tTIpro, dty *tTIdty) {
 	// The driver character set is hard-coded to AL32UTF8 because the Go client currently negotiates
@@ -77,6 +78,8 @@ func (shared *connectionNegotiatorCommon) applyNegotiatedSettings(shelf *ttiShel
 		al32Utf8CharSet,
 		pro.getNCharCharacterSet(),
 	)
+
+	sessCtx.SetTimeZoneVersionNumber(dty.GetTimeZoneVersionNumber())
 
 	// Determine negotiated TTC version (minimum of client and server)
 	clientVersion := dty.GetClientTTCVersion()
@@ -91,6 +94,15 @@ func (shared *connectionNegotiatorCommon) applyNegotiatedSettings(shelf *ttiShel
 	_ = _createAndRegisterMessageFactory(shelf, int8(negotiatedTTCVersion))
 
 	_createAndRegisterCodecFactory(shelf, int8(negotiatedTTCVersion))
+
+	// 8. Unmarshal server timezone
+	timeZoneDuration, err := converters.DecodeIntervalDayToSecondDuration(dty.timeZoneBytes)
+	if err != nil {
+		common.Odl.Debug("Could not decode server timezone interval", "error", err)
+	} else {
+		shelf.registerServerTimeZoneDuration(timeZoneDuration)
+		common.Odl.Fine("Decoded server timezone interval", "duration", timeZoneDuration)
+	}
 
 	common.Odl.Fine("connectionNegotiator: Negotiated client settings applied")
 }

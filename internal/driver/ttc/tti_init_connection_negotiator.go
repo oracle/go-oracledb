@@ -132,7 +132,6 @@ func (n *ttiInitConnectionNegotiator) registerTTIInitNegotiationCallbacks(
 		}
 		response := msg.(*tTIdty)
 		n.applyNegotiatedSettings(shelf, sessCtx, pro, response)
-		sessCtx.SetTimeZoneVersionNumber(response.GetTimeZoneVersionNumber())
 		common.Odl.Fine("ttiInitConnectionNegotiator: Negotiation complete", "SessionContext", sessCtx, "Shelf", shelf)
 		return false, nil
 	}

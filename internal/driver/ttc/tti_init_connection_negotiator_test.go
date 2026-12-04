@@ -43,6 +43,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
@@ -72,8 +73,8 @@ func TestTTIInitNegotiationQueuesMessages(t *testing.T) {
 		t.Fatalf("queued message types = %v, want %v", got, want)
 	}
 	dty := streamer.outgoingMessages.Back().Value.(*tTIdty)
-	if dty.negotiatedCapsMap[kpccapRtTzEx].IsSet {
-		t.Fatal("initial DTY requested timezone exchange")
+	if !dty.negotiatedCapsMap[kpccapRtTzEx].IsSet {
+		t.Fatal("initial DTY did not request timezone exchange")
 	}
 }
 
@@ -93,12 +94,15 @@ func TestTTIInitNegotiationProcessesResponses(t *testing.T) {
 	// This PRO advertises field version 17 and TTC3 = 0x7f with timezone exchange enabled.
 	response := defaultTTIproSuccessPayload(6, true, true, server.compileTimeCapabilities, server.runTimeCapabilities)
 	response = append(response, byte(TTIDTY))
+	// The client requests the server offset (+01:00) and omits the timezone file version.
+	response = append(response, 0x80, 0, 0, 0, 61, 60, 60, 0x80, 0, 0, 0)
 	// Empty datatype table, followed by a message with no body.
 	response = append(response, 0, 0, byte(TTIFOB))
 	if err := buffer.WriteBytesWithContext(ctx, response); err != nil {
 		t.Fatalf("prepare server response: %v", err)
 	}
 
+	sessCtx.SetTimeZoneVersionNumber(42)
 	msg, err := streamer.Pull(ctx, TTIPRO, TTIDTY, TTIFOB)
 	if err != nil {
 		t.Fatalf("read through DTY reply: %v", err)
@@ -107,6 +111,12 @@ func TestTTIInitNegotiationProcessesResponses(t *testing.T) {
 		t.Fatalf("got message %v after negotiation, want TTIFOB", msg.GetMsgCode())
 	}
 
+	if got := shelf.getServerTimeZoneDuration(); got != time.Hour {
+		t.Errorf("server timezone offset = %v, want %v", got, time.Hour)
+	}
+	if got := sessCtx.GetClientProperties().GetProperty(driverCommon.TimeZoneVersionNumber); got != byte(0) {
+		t.Errorf("timezone version = %v, want 0", got)
+	}
 	if got := shelf.GetCodecFactory().(*CodecFactoryImpl).ttcVersion; got != int8(ttcFldVsn231) {
 		t.Errorf("confirmed codec version = %d, want %d", got, ttcFldVsn231)
 	}
