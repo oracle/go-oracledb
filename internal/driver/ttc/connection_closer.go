@@ -57,24 +57,24 @@ const (
 // Close closes the TTC connection. A timeout context is used to prevent this
 // method from blocking indefinitely
 func (c *connection) Close() error {
-	// Graciously close the connection
+	// gracefully close the connection
 	return c.close(true)
 }
 
-// close closes the connection. When gracious is true, it sends a TTC logoff
-// before disconnecting. When gracious is false, it skips the TTC logoff and
+// close closes the connection. When graceful is true, it sends a TTC logoff
+// before disconnecting. When graceful is false, it skips the TTC logoff and
 // requests an immediate network disconnect.
-func (c *connection) close(gracious bool) error {
+func (c *connection) close(graceful bool) error {
 	var nsDisconnectErr, ttcCloseErr error
 	disconnectFlag := _disconnectFlag
 
-	common.Odl.Fine("Closing connection")
+	common.Odl.Fine("Closing connection", "graceful", graceful)
 	// Create a context with timeout, this context will prevent this action from
 	// blocking indefinitely
 	ctx, cancel := context.WithTimeout(common.BackgroundContext, _connCloseTimeout)
 	defer cancel()
 
-	if gracious {
+	if graceful {
 		// Close the TTC connection.
 		ttcCloseErr = c._closeTTCConnection(ctx)
 	} else {
