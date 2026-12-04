@@ -122,7 +122,6 @@ func (connInstantiator *connectionInstantiator) GetConnection(ctx context.Contex
 	sessCtx.GetClientProperties().SetProperty(driverCommon.ConnectDescriptor, connInstantiator.driverConfig.ConnectDescriptor)
 
 	sessCtx.GetClientProperties().SetProperty(driverCommon.SessionUuid, connInstantiator.uuid)
-	sessCtx.GetClientProperties().SetProperty(driverCommon.ConnectDescriptor, connInstantiator.driverConfig.ConnectDescriptor)
 
 	// Add connection properties to shelf for downstream consumers
 	shelf.UpdateDriverConfig(connInstantiator.driverConfig)

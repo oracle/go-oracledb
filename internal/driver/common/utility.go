@@ -192,6 +192,7 @@ func ToBinArray(hexStr string) []byte {
 
 // GenUUID generates a UUID.
 // same as GenRandomString(16)
+// return a base64 16 characters long random string
 func GenUUID() string {
 	return GenRandomString(16)
 }
@@ -202,7 +203,7 @@ func GenUUID() string {
 //	count : random string length
 //
 // returns:
-//   - the unique ID
+//   - the random string
 func GenRandomString(count int) string {
 	buf := GenerateRandomBytes(count)
 	return base64.StdEncoding.EncodeToString(buf)

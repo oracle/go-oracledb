@@ -566,14 +566,14 @@ func (c *connection) handleSessionPropertyChange(eventData eventData) {
 	}
 }
 
-// DetachFromResidentPool detaches the connection from the DRCP pool
+// detachFromResidentPool detaches the connection from the DRCP pool
 //
 //	parameter:
 //	 - ctx the context to use
 //	returns:
 //	  error : if detach failed can be also DRCPNotEnabled
-func (c *connection) DetachFromResidentPool(ctx context.Context) error {
-	c._logger.Info("releasing from DRCP")
+func (c *connection) detachFromResidentPool(ctx context.Context) error {
+	c._logger.Info("detaching the connection from remote DRCP pool")
 	if c._drcpState == _drcpDisabled {
 		c._logger.Debug("Connection.DetachFromResidentPool called but DRCP not enabled")
 		return common.NewOracleError(oracleErrors.DRCPNotEnabled, nil)

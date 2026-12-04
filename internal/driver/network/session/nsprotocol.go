@@ -548,6 +548,18 @@ func (ns *networkSession) connect(ctx context.Context, address transport.Address
 	}
 }
 
+// ConnectToOption connect to an attempt option.
+//
+//	This method establish the NS connection to the remote target
+//
+// parameters:
+//   - ctx: the context to be used
+//   - option: the connect option
+//   - connectionID: the connection ID cannot be empty
+//
+// returns:
+//   - the new network session
+//   - error :connection has failed
 func ConnectToOption(ctx context.Context, option *naming.ConnectionOption, connectionID string) (driverCommon.NetworkSession, error) {
 	ns := newNetworkSession()
 	addressOption := option.Address

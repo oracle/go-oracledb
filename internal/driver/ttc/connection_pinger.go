@@ -99,7 +99,10 @@ func (c *connection) IsValid() bool {
 		// closed when we return to the pool.
 		//
 		for _, statement := range c.shelf.GetStatements() {
-			err := statement._closeCursor()
+			// recent optimization in the database allow us to not close
+			// the cursors, the server will do that for us when we detach from the DRCP pool
+			//  we call _resetCursor and not _closeCursor
+			err := statement._resetCursor()
 			if err != nil {
 				c._logger.Debug("Failed to close statement cursor", "error", err)
 				c._isValid = false
@@ -110,7 +113,7 @@ func (c *connection) IsValid() bool {
 		// now send the detach request.
 		ctx, cancel := context.WithTimeout(context.Background(), _isValidTimeout)
 		defer cancel()
-		err := c.DetachFromResidentPool(ctx)
+		err := c.detachFromResidentPool(ctx)
 		if err != nil {
 			c._logger.Debug("Failed to detach from the DRCP pool", "error", err)
 			c._isValid = false

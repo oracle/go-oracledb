@@ -244,6 +244,13 @@ func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) 
 	return selectedRows, s.shelf.LocalizeError(e)
 }
 
+// _resetCursor reset the cursor to its original state
+func (s *Statement) _resetCursor() error {
+	// nothing more for now.
+	s.qualifiedQuery.cursorID = 0
+	return nil
+}
+
 // _closeCursor closes the statement cursorID if not 0
 func (s *Statement) _closeCursor() error {
 	if s.qualifiedQuery.cursorID == 0 {
@@ -265,7 +272,7 @@ func (s *Statement) _closeCursor() error {
 		common.Odl.Error("Statement.Close: Push(OCCA) failed", "error", err)
 		return s.shelf.LocalizeError(err)
 	}
-	s.qualifiedQuery.cursorID = 0
+	s._resetCursor()
 	return nil
 }
 

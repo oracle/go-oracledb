@@ -692,12 +692,13 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 
 }
 
+// TestDriver_DRCP_SessionChanged checks that when DRCP is enabled pepared statement
+// can be used. I.e connection jumping between session do not affect the execution
 func TestDriver_DRCP_SessionChanged(t *testing.T) {
 	t.Parallel()
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
 	}
-
 	db, err := getDBUsingConfig("", "", "", TestingConfig)
 	db.SetMaxOpenConns(10)
 	if err != nil {
@@ -714,10 +715,11 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 
 	t.Logf("New table for test %v", table)
 
-	_, err = db.ExecContext(context.Background(), "CREATE TABLE "+table+" (count INT)")
-	if err != nil {
+	if err := createTable(context.Background(),
+		db, table, map[string]string{"count": "INT"}); err != nil {
 		t.Fatalf("failed to create table: %v", err)
 	}
+
 	defer func() {
 		if e := dropTable(context.Background(), db, table); e != nil {
 			t.Errorf("cleanup drop table %s failed: %v", table, e)
@@ -757,6 +759,60 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 		rows.Close()
 	}
 
+}
+
+// TestDriver_DRCP_SessionChangedBindSelect the same as TestDriver_DRCP_SessionChanged
+// but for SELECT with binds
+func TestDriver_DRCP_SessionChangedBindSelect(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	db, err := getDBUsingConfig("", "", "", TestingConfig)
+	db.SetMaxOpenConns(10)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	defer db.Close()
+
+	err = db.Ping()
+	if err != nil {
+		t.Fatalf("failed to create table: %v", err)
+	}
+
+	table := createObjectName("prepareStmt")
+
+	t.Logf("New table for test %v", table)
+
+	if err := createTable(context.Background(),
+		db, table, map[string]string{"count": "INT"}); err != nil {
+		t.Fatalf("failed to create table: %v", err)
+	}
+
+	defer func() {
+		if e := dropTable(context.Background(), db, table); e != nil {
+			t.Errorf("cleanup drop table %s failed: %v", table, e)
+		}
+	}()
+
+	ins, err := db.Prepare("INSERT INTO " + table + " (count) VALUES (:count)")
+	if err != nil {
+		t.Fatalf("prepare on insert has failed: %v", err)
+	}
+	t.Logf("Insert prepare done")
+	for n := 1; n <= 30; n++ {
+		_, err := ins.Exec(n)
+		if err != nil {
+			t.Fatalf("insert(%d) = %v", n, err)
+			t.Logf("Insert exec [%v] done", n)
+		}
+
+	}
+	ins.Close()
+	if err != nil {
+		return
+	}
+
 	// now try with bound select
 	bsel, err := db.Prepare("SELECT count FROM " + table + " WHERE count = :n")
 	if err != nil {
@@ -772,6 +828,59 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 		if got != want {
 			t.Fatalf("SELECT with n=%d returned %d", want, got)
 		}
+	}
+}
+
+// TestDriver_DRCP_SessionChangedBindSelect the same as TestDriver_DRCP_SessionChanged
+// but for PL/SQL statements
+func TestDriver_DRCP_SessionChangedPLSQL(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	db, err := getDBUsingConfig("", "", "", TestingConfig)
+	db.SetMaxOpenConns(10)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	defer db.Close()
+
+	err = db.Ping()
+	if err != nil {
+		t.Fatalf("failed to create table: %v", err)
+	}
+
+	table := createObjectName("prepareStmt")
+
+	t.Logf("New table for test %v", table)
+
+	if err := createTable(context.Background(),
+		db, table, map[string]string{"count": "INT"}); err != nil {
+		t.Fatalf("failed to create table: %v", err)
+	}
+
+	defer func() {
+		if e := dropTable(context.Background(), db, table); e != nil {
+			t.Errorf("cleanup drop table %s failed: %v", table, e)
+		}
+	}()
+
+	ins, err := db.Prepare("INSERT INTO " + table + " (count) VALUES (:count)")
+	if err != nil {
+		t.Fatalf("prepare on insert has failed: %v", err)
+	}
+	t.Logf("Insert prepare done")
+	for n := 1; n <= 30; n++ {
+		_, err := ins.Exec(n)
+		if err != nil {
+			t.Fatalf("insert(%d) = %v", n, err)
+			t.Logf("Insert exec [%v] done", n)
+		}
+
+	}
+	ins.Close()
+	if err != nil {
+		return
 	}
 
 	plsql, err := db.Prepare("BEGIN :result := :input + 1; END;")
@@ -791,6 +900,144 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 		if want := input + 1; got != want {
 			t.Fatalf("PL/SQL with input=%d returned %d, want %d", input, got, want)
 		}
+	}
+}
+
+// TestDriver_DRCP_SessionCheck verifies DRCP attachment by checking session IDs.
+//  1. grab a connection and get remote session ID
+//  2. close it
+//  3. grab a second connection and get remote session ID
+//  4. grab a third connection and get remote session ID
+//  5. expect the second cnx to have session of the first one
+//  6. expect the third one to get a new session
+func TestDriver_DRCP_SessionCheck(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	db, err := getDBUsingConfig("", "", "", TestingConfig)
+	db.SetMaxOpenConns(2)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+
+	cnx, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("failed to grab a connection: %v", err)
+	}
+
+	info, err := getConnectionDetails(cnx)
+	if err != nil {
+		cnx.Close()
+		t.Fatalf("failed to fetch connection info: %v", err)
+	}
+	t.Logf("Connection session: %s", info.String())
+	queryContext, err := cnx.QueryContext(context.Background(), "SELECT 1 FROM DUAL")
+	if err != nil {
+		t.Fatalf("failed to perform simple request: %v", err)
+	}
+	queryContext.Close()
+	cnx.Close()
+
+	cnx1, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("failed to grab a connection: %v", err)
+	}
+	info1, err := getConnectionDetails(cnx1)
+	if err != nil {
+		t.Fatalf("failed to fetch connection info: %v", err)
+	}
+
+	cnx2, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("failed to grab a connection: %v", err)
+	}
+	queryContext, err = cnx2.QueryContext(context.Background(), "SELECT 1 FROM DUAL")
+	info2, err := getConnectionDetails(cnx2)
+	if err != nil {
+		t.Fatalf("failed to fetch connection info: %v", err)
+	}
+	queryContext.Close()
+
+	t.Logf("Connection 1 session: %s", info1.String())
+	t.Logf("Connection 2 session: %s", info2.String())
+
+	// at this stage we expect cnx1 to be attached to session opened the first time
+	// and that cnx2 to a new one
+	if info2.Id == info.Id {
+		t.Errorf("id should not match: info2 %s == info %s", info2.Id, info.Id)
+	}
+
+	cnx1.Close()
+	cnx2.Close()
+
+}
+
+// TestDriver_DRCP_SessionConcurrentCheck verifies DRCP attachment by checking session IDs.
+// same as TestDriver_DRCP_SessionCheck but using routines and DB pool
+func TestDriver_DRCP_SessionConcurrentCheck(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	db, err := getDBUsingConfig("", "", "", TestingConfig)
+	db.SetMaxOpenConns(2)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+
+	var sessionId string
+	var sessionId2 string
+	db.QueryRow("SELECT SYS_CONTEXT('USERENV', 'SID') AS sid FROM DUAL").Scan(&sessionId)
+	t.Logf("Session id: %s", sessionId)
+
+	type result struct {
+		err error
+		id  string
+	}
+	var sem = make(chan *result)
+
+	go func() {
+		sem <- &result{}
+		var ID string
+
+		_, err := db.ExecContext(
+			context.Background(),
+			`
+    BEGIN
+        DBMS_SESSION.SLEEP(4);
+        SELECT SYS_CONTEXT('USERENV', 'SID')
+        INTO :1
+        FROM DUAL;
+    END;`,
+			sql.Out{Dest: &ID},
+		)
+		if err != nil {
+			sem <- &result{err: err, id: "ID"}
+		}
+
+		sem <- &result{err: nil, id: ID}
+	}()
+
+	<-sem
+
+	db.QueryRow("SELECT SYS_CONTEXT('USERENV', 'SID') AS sid FROM DUAL").Scan(&sessionId2)
+	t.Logf("Session id: %s", sessionId2)
+
+	res := <-sem
+	if res.err != nil {
+		t.Fatalf("failed in routine %v", res.err)
+	}
+	t.Logf("Sleeping connection session ID: %s", res.id)
+
+	if res.id == sessionId2 {
+		t.Fatalf("session ID should not match: session ID %s", sessionId2)
+	}
+
+	if res.id != sessionId {
+		t.Fatalf("session ID should  match: session ID %s", sessionId)
 	}
 
 }
