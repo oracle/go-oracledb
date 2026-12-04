@@ -119,7 +119,10 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_VarcharLargePayload", Categories: "functional", Exclusive: false, Fn: TestDriver_VarcharLargePayload},
 	{Name: "TestDriver_Select_Number_MaxPrecisionScale", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionScale},
 	{Name: "TestDriver_Select_Number_MaxPrecisionInteger", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionInteger},
+	{Name: "TestDriver_Select_Number_Uint64Bind", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_Uint64Bind},
 	{Name: "TestDriver_Select_Number_And_BinaryDouble", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_And_BinaryDouble},
+	{Name: "TestDriver_SelectZeroLengthColumns", Categories: "functional", Exclusive: false, Fn: TestDriver_SelectZeroLengthColumns},
+	{Name: "TestDriver_Select_BinaryDoubleSpecialValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BinaryDoubleSpecialValues},
 	{Name: "TestDriver_Table_Select", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select},
 	{Name: "TestDriver_Select_LeadingCommentsAndWithClause", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_LeadingCommentsAndWithClause},
 	{Name: "TestTimeoutConnectWithTransportConnectTimeout", Categories: "functional", Exclusive: false, Fn: TestTimeoutConnectWithTransportConnectTimeout},
@@ -333,13 +336,19 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_TTIInitPassword", Categories: "functional", Exclusive: true, Fn: TestDriver_TTIInitPassword},
 	{Name: "TestDriver_TTIInitOCIToken", Categories: "functional", Exclusive: true, Fn: TestDriver_TTIInitOCIToken},
 	{Name: "TestDriver_TTIInitRenegFallback", Categories: "functional", Exclusive: true, Fn: TestDriver_TTIInitRenegFallback},
+
+	{Name: "TestDriver_LongSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongSelect},
+	{Name: "TestDriver_LongClobNclobSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongClobNclobSelect},
+	{Name: "TestDriver_LongRawSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongRawSelect},
+	{Name: "TestDriver_LongPLSQLInsertSQLSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLInsertSQLSelect},
+	{Name: "TestDriver_LongPLSQLSelectOut", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLSelectOut},
+	{Name: "TestDriver_LongBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_LongBindOrdering},
 }
 
 func TestCategoryExecutor(t *testing.T) {
 	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
 }
 
-type Version = oracleTest.Version
 type TestConfig = oracleTest.TestConfig
 type TestingEnvironment = oracleTest.TestingEnvironment
 

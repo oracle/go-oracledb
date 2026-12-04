@@ -62,7 +62,6 @@ func TestCategoryExecutor(t *testing.T) {
 	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
 }
 
-type Version = oracleTest.Version
 type TestConfig = oracleTest.TestConfig
 type TestingEnvironment = oracleTest.TestingEnvironment
 
@@ -110,6 +109,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestIntervalYearToMonth_Encode_Errors", Categories: "unitary", Exclusive: false, Fn: TestIntervalYearToMonth_Encode_Errors},
 	{Name: "TestIntervalYearToMonth_Decode_Errors", Categories: "unitary", Exclusive: false, Fn: TestIntervalYearToMonth_Decode_Errors},
 	{Name: "TestIntervalDayToSecond_Decode", Categories: "unitary", Exclusive: false, Fn: TestIntervalDayToSecond_Decode},
+	{Name: "TestIntervalDayToSecond_DecodeDuration", Categories: "unitary", Exclusive: false, Fn: TestIntervalDayToSecond_DecodeDuration},
 	{Name: "TestIntervalDayToSecond_Encode", Categories: "unitary", Exclusive: false, Fn: TestIntervalDayToSecond_Encode},
 	{Name: "TestIntervalDayToSecond_Decode_Errors", Categories: "unitary", Exclusive: false, Fn: TestIntervalDayToSecond_Decode_Errors},
 	{Name: "TestIntervalDayToSecond_Encode_Errors", Categories: "unitary", Exclusive: false, Fn: TestIntervalDayToSecond_Encode_Errors},

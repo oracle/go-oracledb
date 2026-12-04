@@ -9,11 +9,14 @@ on:
         description: Branch name
         required: true
         type: string
+      test_category:
+        description: The test category to run
+        required: false
+        type: string
+        default: sanity
 env:
   VALIDATION_USER_NAME: ogd_test_user
-  ORACLE_DRIVER_MODULE: "github.com/oracle/go-oracledb/v26/oracle"
-
-
+  
 concurrency:
   group: "${{ github.ref }}"
   cancel-in-progress: true
@@ -24,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 10
+          ref: ${{ github.event.inputs.branch }}
       - uses: ./.github/actions/setup-go-env
       - run: "gofmt -l $(find ${{ github.workspace }} -type f \\( -not -path '*/.go/*' -a -not -path */.git/* \\) -name \\*.go) | awk ' {print $0} END {exit NR}'"
 
@@ -33,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 10
+          ref: ${{ github.event.inputs.branch }}
       - uses: ./.github/actions/setup-go-env
       - run: go vet ./...
 
@@ -44,6 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.branch }}
       - uses: ./.github/actions/setup-go-env
       - run: go build ./...
 
@@ -54,6 +59,8 @@ jobs:
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.branch }}
       - uses: ./.github/actions/setup-go-env
       - uses: ./.github/actions/list-go-packages
         id: go-packages
@@ -73,6 +80,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.branch }}
       - uses: ./.github/actions/setup-go-env
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -97,7 +106,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.branch }}
       - uses: ./.github/actions/setup-go-env
+      - uses: ./.github/actions/list-go-packages
+        id: go-packages
       - uses: gvenzl/setup-oracle-free@v1
         with:
           app-user: $VALIDATION_USER_NAME
@@ -114,7 +127,7 @@ jobs:
           database-protocol: "tcp"
       - run: |
           mkdir -p ${{ github.workspace }}/coverage/sanity
-          go test -parallel=10  -shuffle=on -v $ORACLE_DRIVER_MODULE -coverpkg=./... -cover -run TestCategoryExecutor  -args -test.gocoverdir=${{ github.workspace }}/coverage/sanity -driver.config.filename=${{ github.workspace }}/go-driver-config.json -driver.config.name=pipeline_test  -test.category="sanity"
+          go test -parallel=10  -shuffle=on -v ${{ steps.go-packages.outputs.packages }} -coverpkg=./... -cover -run TestCategoryExecutor  -args -test.gocoverdir=${{ github.workspace }}/coverage/sanity -driver.config.filename=${{ github.workspace }}/go-driver-config.json -driver.config.name=pipeline_test  -test.category="${{ github.event.inputs.test_category }}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-sanity
