@@ -45,9 +45,9 @@ import (
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 )
 
-// TestCheckNamedValueAcceptsVectorTypes verifies each named VECTOR type bypasses
-// database/sql's default conversion while unrelated slice values do not.
-func TestCheckNamedValueAcceptsVectorTypes(t *testing.T) {
+// TestCheckNamedValueAcceptsNativeTypes verifies named VECTOR and LONG types
+// bypass database/sql's default conversion while ordinary slices do not.
+func TestCheckNamedValueAcceptsNativeTypes(t *testing.T) {
 	if err := checkNamedValue(nil); err != driver.ErrSkip {
 		t.Fatalf("nil NamedValue: got %v want driver.ErrSkip", err)
 	}
@@ -61,6 +61,8 @@ func TestCheckNamedValueAcceptsVectorTypes(t *testing.T) {
 		{"float32", datatype.VectorFloat32{1, 2}, true},
 		{"int8", datatype.VectorInt8{1, 2}, true},
 		{"binary", datatype.VectorBinary{0xAA}, true},
+		{"long", datatype.Long("text"), true},
+		{"long raw", datatype.LongRaw{0xAA}, true},
 		{"plain float64", []float64{1, 2}, false},
 		{"raw bytes", []byte{1}, false},
 	}
@@ -68,7 +70,7 @@ func TestCheckNamedValueAcceptsVectorTypes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			err := checkNamedValue(&driver.NamedValue{Ordinal: 1, Value: tc.value})
 			if tc.ok && err != nil {
-				t.Fatalf("expected accepted VECTOR type, got %v", err)
+				t.Fatalf("expected accepted native type, got %v", err)
 			}
 			if !tc.ok && err != driver.ErrSkip {
 				t.Fatalf("expected driver.ErrSkip, got %v", err)

@@ -349,6 +349,7 @@ func (e *statementExecutorExec) initExecRunner(args []sqldriver.Value) {
 					e.outColumnContexts = append(e.outColumnContexts, columnContext{
 						Index:       outIndex,
 						DataType:    int16(oac.dataType),
+						isOutBind:   true,
 						Precision:   int64(oac.precision),
 						Scale:       int8(oac.scale),
 						CharsetForm: uint8(oac.characterSetForm),
@@ -568,6 +569,11 @@ func (e *statementProcessor) createMessages(query *qualifiedSQLStatement, args [
 	if err != nil {
 		return nil, err
 	}
+	// The negotiated threshold is shared by every bind in this message batch.
+	maxBindByteSize := rxdBindDeferByteLimit(e.shelf.GetCapabilities())
+	// Build the ordinary-then-deferred wire order once; bind metadata and OACs
+	// are shared by every row.
+	bindOrder := bindPayloadOrder(metadata, oacs, query.kind, maxBindByteSize)
 	messages := []driverCommon.Message[driverCommon.MessageType]{message}
 	for _, row := range rows {
 		bindMessage, err := e.shelf.GetMessageFactory().(Factory).GetMessage(TTIRXD)
@@ -578,7 +584,7 @@ func (e *statementProcessor) createMessages(query *qualifiedSQLStatement, args [
 		for i, payload := range row {
 			bindValues[i] = encodedBindValue{payload: payload, metadata: metadata[i]}
 		}
-		bindMessage.(*tTIrxd).setBindValues(bindValues)
+		bindMessage.(*tTIrxd).setBindValues(bindValues, bindOrder)
 		messages = append(messages, bindMessage)
 	}
 	return messages, nil
@@ -1092,6 +1098,7 @@ func (e *statementExecutorPlSql) createRXD(t *messageHeader) (driverCommon.Messa
 	rxd := msg.(*tTIrxd)
 	rxd.setNumberofReturningArgs(len(e.outDestPtrs))
 	rxd.setColumnContexts(e.outColumnContexts)
+	rxd.isPlSql = true
 	return rxd, nil
 }
 

@@ -139,14 +139,17 @@ func TestDriver_Functional_SelectDualBOOLEAN(t *testing.T) {
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
 	}
-	if TestingConfig.DatabaseVersion.Major < 23 {
-		t.Skip("Boolean Type is not supported for DB < 23")
-	}
+
 	db, err := openTestDBWithConfig(TestingConfig)
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
 	}
 	defer db.Close()
+
+	dbInfo, _ := getRemoteDBDetails(db)
+	if dbInfo.Version.Major < 23 {
+		t.Skip("Boolean Type is not supported for DB < 23")
+	}
 
 	for _, tc := range []struct {
 		query string

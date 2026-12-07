@@ -71,7 +71,6 @@ func TestCategoryExecutor(t *testing.T) {
 	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
 }
 
-type Version = oracleTest.Version
 type TestConfig = oracleTest.TestConfig
 type TestingEnvironment = oracleTest.TestingEnvironment
 
@@ -96,6 +95,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestCapabilityMarshalTo_Success", Categories: "unitary", Exclusive: false, Fn: TestCapabilityMarshalTo_Success},
 	{Name: "TestCapabilityMarshalTo_Fail", Categories: "unitary", Exclusive: false, Fn: TestCapabilityMarshalTo_Fail},
 	{Name: "TestCapabilityUnmarshalFrom_Success", Categories: "unitary", Exclusive: false, Fn: TestCapabilityUnmarshalFrom_Success},
+	{Name: "TestCapabilityUnmarshalFrom_EmptyRuntimeCapabilities", Categories: "unitary", Exclusive: false, Fn: TestCapabilityUnmarshalFrom_EmptyRuntimeCapabilities},
 	{Name: "TestCapabilityUnmarshalFrom_Fail", Categories: "unitary", Exclusive: false, Fn: TestCapabilityUnmarshalFrom_Fail},
 	{Name: "TestCapability_AdjustCapabilityFrom", Categories: "unitary", Exclusive: false, Fn: TestCapability_AdjustCapabilityFrom},
 	{Name: "TestCapability_toMap", Categories: "unitary", Exclusive: false, Fn: TestCapability_toMap},
@@ -436,6 +436,9 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIrxd_BvcCarriedNullKeepsLobContextAligned", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_BvcCarriedNullKeepsLobContextAligned},
 	{Name: "TestTTIrxd_BvcCarriedClobPreservesLobContext", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_BvcCarriedClobPreservesLobContext},
 	{Name: "TestTTIrxd_MarshalTo_Success", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_Success},
+	{Name: "TestTTIrxd_LongBindOrderingAndEncoderPairing", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_LongBindOrderingAndEncoderPairing},
+	{Name: "TestRXDBindDeferByteLimit", Categories: "unitary", Exclusive: false, Fn: TestRXDBindDeferByteLimit},
+	{Name: "TestShouldDeferBind", Categories: "unitary", Exclusive: false, Fn: TestShouldDeferBind},
 	{Name: "TestTTIrxd_MarshalTo_FailOnNullIndicator", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_FailOnNullIndicator},
 	{Name: "TestTTIrxd_MarshalTo_FailOnCLRDataWrite", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_FailOnCLRDataWrite},
 	{Name: "TestTTIrxhConstructor", Categories: "unitary", Exclusive: false, Fn: TestTTIrxhConstructor},
@@ -488,8 +491,11 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIShelf_NewShelf", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_NewShelf},
 	{Name: "TestTTIShelf_RegisterCodecFactoryAndGetter", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_RegisterCodecFactoryAndGetter},
 
+	{Name: "TestPrepareBindsAndOAC_Float64Range", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Float64Range},
 	{Name: "TestPrepareBindsAndOAC_Normalize_Supported", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Normalize_Supported},
 	{Name: "TestPrepareBindsAndOAC_Normalize_Errors", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Normalize_Errors},
+	{Name: "TestPrepareBindsAndOAC_LongBindOACLengths", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_LongBindOACLengths},
+	{Name: "TestPrepareBinds_EmptyLongPayloadsAndNullMetadata", Categories: "unitary", Exclusive: false, Fn: TestPrepareBinds_EmptyLongPayloadsAndNullMetadata},
 	{Name: "TestPrepareBindsAndOAC_Encode_Supported", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Encode_Supported},
 	{Name: "TestPrepareBindsAndOAC_Encode_Errors", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_Encode_Errors},
 	{Name: "TestPushBindRowsIfAny_EncodeBindValues_Error", Categories: "unitary", Exclusive: false, Fn: TestPushBindRowsIfAny_EncodeBindValues_Error},
@@ -497,6 +503,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestPushBindRowsIfAny_Push_RXD_Error", Categories: "unitary", Exclusive: false, Fn: TestPushBindRowsIfAny_Push_RXD_Error},
 	{Name: "TestPrepareBindsAndOAC_OAC_Supported", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_OAC_Supported},
 	{Name: "TestPrepareBindsAndOAC_OAC_Errors", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_OAC_Errors},
+	{Name: "TestPrepareBindsAndOAC_LargeBindOrderPreservesOACPositions", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_LargeBindOrderPreservesOACPositions},
 	{Name: "TestStatementExecutor_DML_Insert_Prepared_MarshalAndExec", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutor_DML_Insert_Prepared_MarshalAndExec},
 	{Name: "TestStatementExecutor_Select_Prepared_MarshalAndQuery", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutor_Select_Prepared_MarshalAndQuery},
 
@@ -654,6 +661,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestStatementExecutor_Select_SuccessOERWithoutDCB", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutor_Select_SuccessOERWithoutDCB},
 	{Name: "TestStatementHandleContextCancelledRunsBreakReset", Categories: "unitary", Exclusive: false, Fn: TestStatementHandleContextCancelledRunsBreakReset},
 	{Name: "TestStatementQueryContextLocalization", Categories: "unitary", Exclusive: false, Fn: TestStatementQueryContextLocalization},
+	{Name: "TestTTCRowsColumnTypeLength", Categories: "unitary", Exclusive: false, Fn: TestTTCRowsColumnTypeLength},
 	{Name: "TestTTCRowsColumnTypeScanType", Categories: "unitary", Exclusive: false, Fn: TestTTCRowsColumnTypeScanType},
 	{Name: "TestTTCRowsImplementsColumnTypeInterfaces", Categories: "unitary", Exclusive: false, Fn: TestTTCRowsImplementsColumnTypeInterfaces},
 	{Name: "TestTTILobRpa_SetDefinition_NilDefinition", Categories: "unitary", Exclusive: false, Fn: TestTTILobRpa_SetDefinition_NilDefinition},
@@ -679,7 +687,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIlob_SetDefinition_NilDefinition", Categories: "unitary", Exclusive: false, Fn: TestTTIlob_SetDefinition_NilDefinition},
 	{Name: "TestTTIoer_getConnectionShouldBeDropped", Categories: "unitary", Exclusive: false, Fn: TestTTIoer_getConnectionShouldBeDropped},
 	{Name: "TestTTIrxd_MarshalTo_LargeCLR", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_LargeCLR},
-	{Name: "TestTTIrxd_ProcessDMLPlSqlIndicator_ReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_ProcessDMLPlSqlIndicator_ReadError},
+	{Name: "TestTTIrxd_UnmarshalColumn_OUTBindIndicatorReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalColumn_OUTBindIndicatorReadError},
 	{Name: "TestTTIrxd_SetNumberofReturningArgs_SwitchesMode", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_SetNumberofReturningArgs_SwitchesMode},
 	{Name: "TestTTIrxd_UnmarshalFrom_Returning_DataReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalFrom_Returning_DataReadError},
 	{Name: "TestTTIrxd_UnmarshalFrom_Returning_IndicatorReadError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalFrom_Returning_IndicatorReadError},

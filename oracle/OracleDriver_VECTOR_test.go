@@ -48,15 +48,30 @@ import (
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 )
 
-// TestDriver_Vector_Basic verifies dense VECTOR INSERT, SELECT, and UPDATE for
-// each supported element type, followed by row deletion.
-func TestDriver_Vector_Basic(t *testing.T) {
+// requireVectorDatabase checks the actual database version before VECTOR tests.
+func requireVectorDatabase(t *testing.T) {
+	t.Helper()
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
 	}
-	if TestingConfig.DatabaseVersion.Major < 23 {
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	defer db.Close()
+	info, err := getRemoteDBDetails(db)
+	if err != nil {
+		t.Fatalf("read database version: %v", err)
+	}
+	if info.Version.Major < 23 {
 		t.Skip("VECTOR datatype requires Oracle Database 23c+")
 	}
+}
+
+// TestDriver_Vector_Basic verifies dense VECTOR INSERT, SELECT, and UPDATE for
+// each supported element type, followed by row deletion.
+func TestDriver_Vector_Basic(t *testing.T) {
+	requireVectorDatabase(t)
 
 	ctx := context.Background()
 	const dimensions = 1024
@@ -155,12 +170,7 @@ func TestDriver_Vector_Basic(t *testing.T) {
 // TestDriver_Vector_SpecialFloatValues verifies FLOAT32 and FLOAT64 VECTOR
 // values preserve NaN and positive and negative infinity through Oracle.
 func TestDriver_Vector_SpecialFloatValues(t *testing.T) {
-	if TestingConfig == nil {
-		t.Skip("No configuration available")
-	}
-	if TestingConfig.DatabaseVersion.Major < 23 {
-		t.Skip("VECTOR datatype requires Oracle Database 23c+")
-	}
+	requireVectorDatabase(t)
 
 	ctx := context.Background()
 	tests := []struct {

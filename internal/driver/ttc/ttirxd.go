@@ -71,10 +71,13 @@ type tTIrxd struct {
 	bvcFound bool
 
 	// Outgoing bind values for TTIRXD bind-row marshalling.
-	bindValues     []encodedBindValue
+	bindValues []encodedBindValue
+	// bindOrder lists bindValues positions in RXD payload serialization order.
+	bindOrder      []int
 	columnContexts []columnContext
 
 	numberOfReturningPositions int
+	isPlSql                    bool // RXD carries a PL/SQL OUT-bind response.
 	isDmlReturning             bool
 
 	// session character set
@@ -87,6 +90,86 @@ type tTIrxd struct {
 type encodedBindValue struct {
 	payload  driverCommon.B1Array
 	metadata bindValueMetadata
+}
+
+// Standard and extended bind byte limits for deferring values in RXD order.
+const (
+	standardBindDeferByteLimit driverCommon.UB4 = 4_000
+	extendedBindDeferByteLimit driverCommon.UB4 = 32_767
+)
+
+// rxdBindDeferByteLimit returns the 32K threshold when the server advertises
+// support for 32K VARCHAR binds, otherwise the standard 4K threshold.
+func rxdBindDeferByteLimit(capabilities map[string]driverCommon.Capability) driverCommon.UB4 {
+	if capability, ok := capabilities[kpccapRtbTtc32k]; ok && capability.IsSet {
+		return extendedBindDeferByteLimit
+	}
+	return standardBindDeferByteLimit
+}
+
+// shouldDeferBind reports whether a bind's input payload is sent after
+// ordinary binds. OUT-only binds are never deferred; LONG and LONG RAW input
+// binds are always deferred. Other input binds are deferred only for
+// non-PL/SQL statements when their tTIoac OAC exceeds maxBindByteSize, except
+// VECTOR binds, which retain their original order.
+//
+// Parameters:
+//   - metadata: Normalized bind type and flags, including whether it is OUT-only.
+//   - oac: Bind OAC used to inspect the wire type and maximum length.
+//   - statementKind: Parsed SQL kind used to determine PL/SQL handling.
+//   - maxBindByteSize: Maximum OAC length before an eligible bind is deferred.
+//
+// Returns:
+//   - bool: True if the bind should be sent after ordinary bind values.
+func shouldDeferBind(
+	metadata bindValueMetadata,
+	oac driverCommon.Marshallable,
+	statementKind sqlKind,
+	maxBindByteSize driverCommon.UB4,
+) bool {
+	// OUT-only binds have no input payload to defer.
+	if metadata.isOutOnly {
+		return false
+	}
+
+	// Input LONG and LONG RAW binds are sent after ordinary bind values.
+	if isLongBindType(metadata.goType) {
+		return true
+	}
+
+	// PL/SQL binds are not deferred based on size.
+	if statementKind == plsql {
+		return false
+	}
+
+	descriptor, ok := oac.(*tTIoac)
+	if !ok || descriptor.maxLength <= maxBindByteSize {
+		return false
+	}
+
+	// VECTOR binds are not deferred based on size.
+	return DtyType(descriptor.dataType) != DtyVec
+}
+
+// bindPayloadOrder returns stable RXD wire order with deferred binds after
+// ordinary binds. Indices refer to the original placeholder-ordered bind data.
+func bindPayloadOrder(
+	metadata []bindValueMetadata,
+	oacs []driverCommon.Marshallable,
+	statementKind sqlKind,
+	maxBindByteSize driverCommon.UB4,
+) []int {
+	order := make([]int, 0, len(metadata))
+	deferred := make([]int, 0, len(metadata))
+	for i, bindMetadata := range metadata {
+		if shouldDeferBind(bindMetadata, oacs[i], statementKind, maxBindByteSize) {
+			deferred = append(deferred, i)
+		} else {
+			order = append(order, i)
+		}
+	}
+	order = append(order, deferred...)
+	return order
 }
 
 // newTTIrxd instantiates a TTIrxd struct configured to decode plain RXD resultset messages from Oracle's TTC protocol.
@@ -157,19 +240,25 @@ setBindValues sets the prepared outgoing bind values for marshalling as an RXD m
 
 Parameters:
 - values: one encoded bind value per bind position for a single row.
+- order: bind positions in RXD payload serialization order.
 */
 
-func (rxd *tTIrxd) setBindValues(values []encodedBindValue) {
+func (rxd *tTIrxd) setBindValues(values []encodedBindValue, order []int) {
 	rxd.bindValues = values
+	rxd.bindOrder = order
 }
 
 /*
 MarshalTo writes the RXD bind payload for outgoing messages (single row).
 It resolves each encoder from the message's protocol-matched codec factory and
-uses that encoder's transport wrapper for the corresponding payload.
+uses that encoder's transport wrapper for the corresponding payload. Large
+character, binary, and LONG payloads are deferred until after ordinary values
+while preserving placeholder order within each group; OAC descriptors remain
+in placeholder order.
 */
 func (rxd *tTIrxd) MarshalTo(ctx context.Context, engine driverCommon.Marshaller) error {
-	for _, bind := range rxd.bindValues {
+	for _, index := range rxd.bindOrder {
+		bind := rxd.bindValues[index]
 		encoder, err := rxd.getFactory().getEncoderForGoType(bind.metadata)
 		if err != nil {
 			return err
@@ -201,15 +290,12 @@ func (rxd *tTIrxd) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 				if err := rxd._unmarshalScalarColumn(ctx, mar, col); err != nil {
 					return err
 				}
-				if err := rxd._processDMLPlSqlIndicator(ctx, mar, col); err != nil {
-					return err
-				}
 			}
 		}
 		return nil
 	}
 	// PL/SQL case
-	if rxd.numberOfReturningPositions > 0 {
+	if rxd.isPlSql && rxd.numberOfReturningPositions > 0 {
 		rxd.numberOfColumns = driverCommon.UB4(rxd.numberOfReturningPositions)
 	}
 
@@ -244,14 +330,9 @@ func (rxd *tTIrxd) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 		rxd.row = make([]columnPayload, rxd.numberOfColumns)
 		for col := 0; col < int(rxd.numberOfColumns); col++ {
 			if rxd.bvcColSent != nil && rxd.bvcColSent.Get(col) {
-				err := rxd._unmarshalColumn(ctx, rxd.getColumnDataType(col), mar, col)
+				err := rxd._unmarshalResultColumn(ctx, mar, col)
 				if err != nil {
 					return err
-				}
-				if rxd.numberOfReturningPositions > 0 {
-					if err := rxd._processDMLPlSqlIndicator(ctx, mar, col); err != nil {
-						return err
-					}
 				}
 			} else {
 				// Not present: carry the previous value and its matching LOB metadata.
@@ -262,14 +343,9 @@ func (rxd *tTIrxd) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 		// Non-BVC: all columns present, unmarshal each as fresh.
 		rxd.row = make([]columnPayload, rxd.numberOfColumns)
 		for col := 0; col < int(rxd.numberOfColumns); col++ {
-			err := rxd._unmarshalColumn(ctx, rxd.getColumnDataType(col), mar, col)
+			err := rxd._unmarshalResultColumn(ctx, mar, col)
 			if err != nil {
 				return err
-			}
-			if rxd.numberOfReturningPositions > 0 {
-				if err := rxd._processDMLPlSqlIndicator(ctx, mar, col); err != nil {
-					return err
-				}
 			}
 		}
 	}
@@ -284,13 +360,49 @@ func (rxd *tTIrxd) getColumnDataType(col int) DtyType {
 	return rxd.columnContexts[col].DataType
 }
 
+// _unmarshalResultColumn decodes one result-set column. Oracle can describe
+// an untyped NULL/empty expression with a zero buffer length. Such a column
+// has no per-row bytes on the wire, so treating the next byte as a CLR length
+// would consume the following column and corrupt row framing.
+//
+// The special wire formats below still have framing bytes even when their
+// logical value is NULL, so they must continue through _unmarshalColumn.
+func (rxd *tTIrxd) _unmarshalResultColumn(ctx context.Context, mar driverCommon.Marshaller, col int) error {
+	column := rxd.columnContexts[col]
+	if !rxd.isPlSql && column.Length == 0 && zeroLengthColumnHasNoWireData(column.DataType) {
+		rxd.row[col] = columnPayload{}
+		return nil
+	}
+	return rxd._unmarshalColumn(ctx, column.DataType, mar, col)
+}
+
+// zeroLengthColumnHasNoWireData reports whether a result column with a
+// metadata length of zero has no per-row bytes to consume. Ordinary scalar
+// CLR columns use this representation for untyped NULL/empty expressions.
+// LONG, LOB, JSON, REF CURSOR, and vector types are excluded because their
+// NULL values still use datatype-specific framing on the TTC wire.
+func zeroLengthColumnHasNoWireData(dtyType DtyType) bool {
+	switch dtyType {
+	case DtyLng, DtyLbi,
+		DtyClob, DtyDclob,
+		DtyBlob, DtyDblob, DtyBFil,
+		DtyJSON, DtyDjson,
+		DtyCur, DtyRSet, DtyVec:
+		return false
+	default:
+		return true
+	}
+}
+
 /*
 _unmarshalColumn unmarshals a single RXD column according to its Oracle wire type.
 
 Description:
 
 	Dispatches to the LOB-specific or scalar unmarshalling helper based on the TTC datatype.
-	Each payload retains its value and optional LOB metadata together.
+	Each payload retains its value and optional LOB metadata together. For PL/SQL
+	OUT binds, the selected column handler consumes the generic indicator or its
+	datatype-specific trailer.
 
 Parameters:
   - ctx: Request context used by the marshaller while reading from the wire.
@@ -310,7 +422,13 @@ func (rxd *tTIrxd) _unmarshalColumn(ctx context.Context, dtyType DtyType, mar dr
 	if decoder, err := rxd.codecFactory.getDecoder(dtyType); err == nil && decoder != nil && decoder.unwrapColumn != nil {
 		handler = decoder.unwrapColumn
 	}
-	payload, err := handler(ctx, mar, columnUnwrapContext{column: rxd.columnContexts[col], index: col, sessCharSet: rxd.sessCharSet, sessNCharSet: rxd.sessNCharSet})
+	payload, err := handler(ctx, mar, columnUnwrapContext{
+		column:       rxd.columnContexts[col],
+		index:        col,
+		sessCharSet:  rxd.sessCharSet,
+		sessNCharSet: rxd.sessNCharSet,
+		isPlSql:      rxd.isPlSql,
+	})
 	if err != nil {
 		return err
 	}
@@ -330,21 +448,17 @@ func (rxd *tTIrxd) getRefCursorRows() []*ttcRowsRefCursor {
 }
 
 // _unmarshalScalarColumn decodes a single column's value into rxd.row[col].
-// Reads length and value per TTC wire format. Returns error on failure.
+// Reads length and value per TTC wire format and consumes the trailing DML
+// RETURNING indicator. Returns error on failure.
 func (rxd *tTIrxd) _unmarshalScalarColumn(ctx context.Context, mar driverCommon.Marshaller, col int) error {
 	payload, err := unwrapCLRColumn(ctx, mar, columnUnwrapContext{index: col})
 	if err != nil {
 		return err
 	}
 	rxd.row[col] = payload
-	return nil
-}
-
-func (rxd *tTIrxd) _processDMLPlSqlIndicator(ctx context.Context, mar driverCommon.Marshaller, col int) error {
-	var err error
 	if _, err = mar.UnmarshalSB2(ctx); err != nil {
-		common.Odl.Error("tTIrxd._unwrapBlobColumn: failed to read JSON indicator 1",
-			"error", err, "stage", "json-indicator-1", "index", col)
+		common.Odl.Error("tTIrxd._unmarshalScalarColumn: failed to read DML RETURNING indicator",
+			"error", err, "stage", "dml-returning-indicator", "index", col)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[rxd.GetMsgCode()])
 	}
 	return nil
