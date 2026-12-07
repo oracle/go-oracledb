@@ -239,7 +239,7 @@ func TestVectorDecodeEndianRepresentations(t *testing.T) {
 				typeCode = vectorTypeFloat64
 			}
 			wire := make([]byte, VectorHeaderLength+2*tc.width)
-			writeVectorHeader(wire, vectorVersion, flags, typeCode, 2)
+			writeVectorHeader(wire, vectorVersionDense, flags, typeCode, 2)
 			values := []float64{1.25, -2.5}
 			for i, value := range values {
 				dst := wire[VectorHeaderLength+i*tc.width:]
