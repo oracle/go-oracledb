@@ -84,6 +84,11 @@ const (
 	// variable-width character payloads, including space for the TTC length prefix.
 	MaxVarcharLength common.UB4 = 32768
 
+	// MaxVectorLength is 512 KiB plus 20 bytes: 65,535 FLOAT64 dimensions use
+	// 512 KiB minus 8 bytes and the VECTOR envelope adds 28 bytes. It is the
+	// fixed prefetch size that keeps supported dense VECTOR values inline.
+	MaxVectorLength common.UB4 = 512*1024 + 20
+
 	// LONG and LONG RAW value-size limits used by the TTC driver.
 	// MaxLongValueLength is the driver's maximum bind and fetch length for
 	// LONG and LONG RAW, in bytes (2^31 - 1).

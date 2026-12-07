@@ -114,8 +114,8 @@ func TestColumnUnwrapSelection(t *testing.T) {
 }
 
 // TestColumnDecoderRegistrations checks every built-in decoder version has an
-// explicit wire reader, including specialized framing for LONG, LOB, JSON, and
-// REF CURSOR values.
+// explicit wire reader, including specialized framing for LONG, LOB, JSON,
+// VECTOR, and REF CURSOR values.
 func TestColumnDecoderRegistrations(t *testing.T) {
 	t.Parallel()
 	specialized := map[DtyType]map[int8]columnUnwrapFunc{
@@ -126,6 +126,7 @@ func TestColumnDecoderRegistrations(t *testing.T) {
 		DtyClob: {MinTTCProtocolVersion: unwrapClobColumn},
 		DtyBlob: {MinTTCProtocolVersion: unwrapBlobColumn},
 		DtyJSON: {MinTTCProtocolVersion: unwrapJSONColumn},
+		DtyVec:  {MinTTCProtocolVersion: unwrapVectorColumn},
 		DtyCur: {
 			MinTTCProtocolVersion: unwrapRefCursorColumn12,
 			17:                    unwrapRefCursorColumn17,
