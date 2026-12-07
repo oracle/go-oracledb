@@ -137,6 +137,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTimeoutConnectTimeoutPrecedence4", Categories: "functional", Exclusive: false, Fn: TestTimeoutConnectTimeoutPrecedence4},
 	{Name: "TestDriver_Functional_SelectDual", Categories: "sanity,functional", Exclusive: false, Fn: TestDriver_Functional_SelectDual},
 	{Name: "TestDriver_Functional_SelectDualSmallValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Functional_SelectDualSmallValues},
+	{Name: "TestDriver_Functional_ExecSleepWithTimeout", Categories: "functional", Exclusive: false, Fn: TestDriver_Functional_ExecSleepWithTimeout},
 	{Name: "TestDriver_SimpleConnection", Categories: "sanity,functional", Exclusive: false, Fn: TestDriver_SimpleConnection},
 	{Name: "TestDriver_Authentication_TTIWRN", Categories: "functional", Exclusive: true, Fn: TestDriver_Authentication_TTIWRN},
 	{Name: "TestDriver_Authentication_Proxy", Categories: "functional", Exclusive: false, Fn: TestDriver_Authentication_Proxy},
@@ -245,6 +246,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_Table_Select_NullJSON", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_NullJSON},
 	{Name: "TestDriver_Table_Select_CLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_CLOB},
 	{Name: "TestDriver_Table_Select_BLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_BLOB},
+	{Name: "TestDriver_EmptyLOBValuesAreNotNull", Categories: "functional", Exclusive: false, Fn: TestDriver_EmptyLOBValuesAreNotNull},
+	{Name: "TestDriver_NullLOBValuesWithStrictNullHandling", Categories: "functional", Exclusive: false, Fn: TestDriver_NullLOBValuesWithStrictNullHandling},
 	{Name: "TestDriver_Table_Insert_Select_CLOB_BLOB_MultiRows", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_Select_CLOB_BLOB_MultiRows},
 	{Name: "TestDriver_Table_Insert_Select_JSON_MultiRows", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_Select_JSON_MultiRows},
 
@@ -339,6 +342,12 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_LongPLSQLInsertSQLSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLInsertSQLSelect},
 	{Name: "TestDriver_LongPLSQLSelectOut", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLSelectOut},
 	{Name: "TestDriver_LongBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_LongBindOrdering},
+	{Name: "TestConnectorRegisterProviderMakesProviderAvailableToConnectionFactory", Categories: "unitary", Exclusive: false, Fn: TestConnectorRegisterProviderMakesProviderAvailableToConnectionFactory},
+	{Name: "TestDriver_Functional_NetworkCompression", Categories: "functional", Exclusive: false, Fn: TestDriver_Functional_NetworkCompression},
+	{Name: "TestDriver_Functional_SelectDualBOOLEAN", Categories: "functional", Exclusive: false, Fn: TestDriver_Functional_SelectDualBOOLEAN},
+	{Name: "TestDriver_Select_EmptySlice", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_EmptySlice},
+	{Name: "TestDriver_Table_Insert_LargeNumber", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_LargeNumber},
+	{Name: "TestDriver_implementDriverContext", Categories: "unitary", Exclusive: false, Fn: TestDriver_implementDriverContext},
 }
 
 func TestCategoryExecutor(t *testing.T) {

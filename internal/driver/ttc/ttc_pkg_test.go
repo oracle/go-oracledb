@@ -656,10 +656,10 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestNeedToSendOACs_TypeChanged", Categories: "unitary", Exclusive: false, Fn: TestNeedToSendOACs_TypeChanged},
 	{Name: "TestNewConnectionReturnsServerTimezoneError", Categories: "unitary", Exclusive: false, Fn: TestNewConnectionReturnsServerTimezoneError},
 	{Name: "TestPasswordAuthenticatorValidatePasswordLength", Categories: "unitary", Exclusive: false, Fn: TestPasswordAuthenticatorValidatePasswordLength},
-	{Name: "TestStatementCancellationCleanupReleasesStartedAfterFunc", Categories: "unitary", Exclusive: false, Fn: TestStatementCancellationCleanupReleasesStartedAfterFunc},
 	{Name: "TestStatementExecContextTransactionCancellationBeforeSetup", Categories: "unitary", Exclusive: false, Fn: TestStatementExecContextTransactionCancellationBeforeSetup},
 	{Name: "TestStatementExecutor_Select_SuccessOERWithoutDCB", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutor_Select_SuccessOERWithoutDCB},
-	{Name: "TestStatementHandleContextCancelledRunsBreakReset", Categories: "unitary", Exclusive: false, Fn: TestStatementHandleContextCancelledRunsBreakReset},
+	{Name: "TestStatementExecutorExecRunExecReturnsPullCancellation", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutorExecRunExecReturnsPullCancellation},
+	{Name: "TestStatementExecutorSelectRunQueryReturnsPullCancellation", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutorSelectRunQueryReturnsPullCancellation},
 	{Name: "TestStatementQueryContextLocalization", Categories: "unitary", Exclusive: false, Fn: TestStatementQueryContextLocalization},
 	{Name: "TestTTCRowsColumnTypeLength", Categories: "unitary", Exclusive: false, Fn: TestTTCRowsColumnTypeLength},
 	{Name: "TestTTCRowsColumnTypeScanType", Categories: "unitary", Exclusive: false, Fn: TestTTCRowsColumnTypeScanType},
@@ -710,6 +710,36 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "Test_ttiSTA_getConnectionShouldBeDropped", Categories: "unitary", Exclusive: false, Fn: Test_ttiSTA_getConnectionShouldBeDropped},
 
 	{Name: "TestTypeRep_UnmarshalFrom_TooManyTypeRepresentations", Categories: "unitary", Exclusive: false, Fn: TestTypeRep_UnmarshalFrom_TooManyTypeRepresentations},
+	{Name: "TestClobExecutor_SetSessionContext", Categories: "unitary", Exclusive: false, Fn: TestClobExecutor_SetSessionContext},
+	{Name: "TestCodecFactory_getEncoderForDtyType", Categories: "unitary", Exclusive: false, Fn: TestCodecFactory_getEncoderForDtyType},
+	{Name: "TestDefaultCapabilityAdvertisesLoginResetState", Categories: "unitary", Exclusive: false, Fn: TestDefaultCapabilityAdvertisesLoginResetState},
+	{Name: "TestGetQueryStatementExecutor_ReturnsRefCursor", Categories: "unitary", Exclusive: false, Fn: TestGetQueryStatementExecutor_ReturnsRefCursor},
+	{Name: "TestImplicitResultRowsNextResultSet", Categories: "unitary", Exclusive: false, Fn: TestImplicitResultRowsNextResultSet},
+	{Name: "TestIsRefCursorDestination", Categories: "unitary", Exclusive: false, Fn: TestIsRefCursorDestination},
+	{Name: "TestLOBExecutors_SetShelf", Categories: "unitary", Exclusive: false, Fn: TestLOBExecutors_SetShelf},
+	{Name: "TestNeedToSendOACs_EmptyOACs", Categories: "unitary", Exclusive: false, Fn: TestNeedToSendOACs_EmptyOACs},
+	{Name: "TestTTCRows_RefCursorNextAndClose", Categories: "unitary", Exclusive: false, Fn: TestTTCRows_RefCursorNextAndClose},
+	{Name: "TestTTIShelf_RefCursors", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_RefCursors},
+	{Name: "TestTTIimplresOER14Decode", Categories: "unitary", Exclusive: false, Fn: TestTTIimplresOER14Decode},
+	{Name: "TestTTIimplresOER_BaseDecode", Categories: "unitary", Exclusive: false, Fn: TestTTIimplresOER_BaseDecode},
+	{Name: "TestTTIimplresOER_Constructors", Categories: "unitary", Exclusive: false, Fn: TestTTIimplresOER_Constructors},
+	{Name: "TestTTIimplres_ConfigurationAndUnexpectedPrefetchMessage", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_ConfigurationAndUnexpectedPrefetchMessage},
+	{Name: "TestTTIimplres_DecodeErrors", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_DecodeErrors},
+	{Name: "TestTTIimplres_DescriptorAndPrefetchErrors", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_DescriptorAndPrefetchErrors},
+	{Name: "TestTTIimplres_MultipleResultSets", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_MultipleResultSets},
+	{Name: "TestTTIimplres_NewDCBUsesMessageVersion", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_NewDCBUsesMessageVersion},
+	{Name: "TestTTIimplres_PrefetchColumnPresenceVector", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_PrefetchColumnPresenceVector},
+	{Name: "TestTTIimplres_PrefetchCompletion", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_PrefetchCompletion},
+	{Name: "TestTTIimplres_PrefetchCompletionForMultipleCursors", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_PrefetchCompletionForMultipleCursors},
+	{Name: "TestTTIimplres_PrefetchOERErrors", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_PrefetchOERErrors},
+	{Name: "TestTTIimplres_RefCursorDCBHeaderErrors", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_RefCursorDCBHeaderErrors},
+	{Name: "TestTTIimplres_RejectsTruncatedMessages", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_RejectsTruncatedMessages},
+	{Name: "TestTTIimplres_ZeroResultSets", Categories: "unitary", Exclusive: false, Fn: TestTTIimplres_ZeroResultSets},
+	{Name: "TestTTIoac_AddFlagsContinuation", Categories: "unitary", Exclusive: false, Fn: TestTTIoac_AddFlagsContinuation},
+	{Name: "TestTTIoac_SignedArrayElementCount", Categories: "unitary", Exclusive: false, Fn: TestTTIoac_SignedArrayElementCount},
+	{Name: "TestTTIoac_UnmarshalNormalizesDateAndTimestampTZLength", Categories: "unitary", Exclusive: false, Fn: TestTTIoac_UnmarshalNormalizesDateAndTimestampTZLength},
+	{Name: "TestTTIoac_UnmarshalNormalizesNumberLength", Categories: "unitary", Exclusive: false, Fn: TestTTIoac_UnmarshalNormalizesNumberLength},
+	{Name: "TestTTIrxd_MarshalTo_PreparedBindValue", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_PreparedBindValue},
 }
 
 // ArrayBasedDataBuffer is an implementation of DataBuffer for testing purposes.
@@ -1205,6 +1235,7 @@ func (m *mockOer) GetMsgCode() common.MessageType { return TTIOER }
 type mockNetworkSession struct {
 	cancelCalls     atomic.Int32 // needed by -race
 	disconnectCalls atomic.Int32 // needed by -race
+	disconnectFlags atomic.Int32
 	disconnectErr   error
 	sleepDuration   time.Duration
 	cancelErr       error
@@ -1253,6 +1284,7 @@ func (m *mockNetworkSession) CancelOperation(ctx context.Context) error {
 
 func (m *mockNetworkSession) Disconnect(ctx context.Context, flags int) error {
 	m.disconnectCalls.Add(1)
+	m.disconnectFlags.Store(int32(flags))
 	time.Sleep(m.sleepDuration)
 	return m.disconnectErr
 }

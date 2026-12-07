@@ -332,6 +332,11 @@ func TestColumnPayloadConstructedValues(t *testing.T) {
 	if (columnPayload{}).clone().data != nil {
 		t.Fatal("NULL clone changed")
 	}
+	emptyClone := (columnPayload{data: driverCommon.B1Array{}}).clone()
+	emptyBytes, ok := emptyClone.data.(driverCommon.B1Array)
+	if !ok || emptyBytes == nil || len(emptyBytes) != 0 {
+		t.Fatalf("empty clone = %#v; want non-nil empty byte array", emptyClone.data)
+	}
 }
 
 // TestTTIrxdTracksRefCursorRows verifies that RXD retains every constructed

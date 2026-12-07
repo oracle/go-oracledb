@@ -41,6 +41,7 @@ package ttc
 import (
 	"context"
 	"math"
+	"slices"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -69,7 +70,7 @@ Returns:
 */
 func (p columnPayload) clone() columnPayload {
 	if data, ok := p.data.(driverCommon.B1Array); ok {
-		p.data = append(driverCommon.B1Array(nil), data...)
+		p.data = slices.Clone(data)
 	}
 	return p
 }
@@ -281,7 +282,8 @@ Parameters:
   - env: Column position and session character sets used for diagnostics and charset fallback.
 
 Returns:
-  - columnPayload: Prefetched bytes and LOB metadata, with nil data for a NULL value.
+  - columnPayload: Prefetched bytes and LOB metadata. A NULL LOB has nil data;
+    a non-NULL LOB with no prefetched bytes has a non-nil empty payload.
   - error: Non-nil if any required LOB field cannot be read.
 
 Errors:
@@ -362,7 +364,7 @@ func unwrapClobColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 		"col", env.index,
 		"length", length,
 		"data", colData)
-	payload = byteColumnPayload(colData)
+	payload = lobColumnPayload(colData)
 	// ------------------------------------------
 
 	// locator
@@ -392,7 +394,8 @@ Parameters:
   - env: Column context providing the position used in diagnostics.
 
 Returns:
-  - columnPayload: Prefetched bytes and LOB metadata, with nil data for a NULL value.
+  - columnPayload: Prefetched bytes and LOB metadata. A NULL LOB has nil data;
+    a non-NULL LOB with no prefetched bytes has a non-nil empty payload.
   - error: Non-nil if any required LOB field cannot be read.
 
 Errors:
@@ -440,7 +443,7 @@ func unwrapBlobColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 		"col", env.index,
 		"length", length,
 		"data", colData)
-	payload = byteColumnPayload(colData)
+	payload = lobColumnPayload(colData)
 	// ------------------------------------------
 
 	// locator
@@ -543,6 +546,21 @@ Returns:
 func byteColumnPayload(data driverCommon.B1Array) columnPayload {
 	if len(data) == 0 {
 		return columnPayload{}
+	}
+	return columnPayload{data: data}
+}
+
+// lobColumnPayload wraps the prefetched bytes of a non-NULL LOB.
+//
+// Parameters:
+//   - data: Prefetched LOB bytes. A nil slice represents zero prefetched bytes.
+//
+// Returns:
+//   - columnPayload: A payload containing data, with nil input represented by
+//     a non-nil empty B1Array.
+func lobColumnPayload(data driverCommon.B1Array) columnPayload {
+	if data == nil {
+		data = driverCommon.B1Array{}
 	}
 	return columnPayload{data: data}
 }
