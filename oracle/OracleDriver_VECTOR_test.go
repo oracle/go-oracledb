@@ -40,6 +40,7 @@ package oracle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -168,8 +169,8 @@ func TestDriver_Vector_Basic(t *testing.T) {
 	}
 }
 
-// TestDriver_Vector_SpecialFloatValues verifies FLOAT32 and FLOAT64 VECTOR
-// values preserve NaN and positive and negative infinity through Oracle.
+// TestDriver_Vector_SpecialFloatValues verifies that Oracle rejects NaN and
+// infinities in both FLOAT32 and FLOAT64 VECTOR values.
 func TestDriver_Vector_SpecialFloatValues(t *testing.T) {
 	requireVectorDatabase(t)
 
@@ -178,34 +179,19 @@ func TestDriver_Vector_SpecialFloatValues(t *testing.T) {
 		name       string
 		table      string
 		definition string
-		value      any
-		assert     func(*testing.T, any)
+		makeValue  func(float64) any
 	}{
 		{
 			name:       "float64",
 			table:      "vector_special_f64",
-			definition: "VECTOR(3, FLOAT64)",
-			value:      datatype.VectorFloat64{math.NaN(), math.Inf(1), math.Inf(-1)},
-			assert: func(t *testing.T, value any) {
-				t.Helper()
-				got := value.([]float64)
-				if len(got) != 3 || !math.IsNaN(got[0]) || !math.IsInf(got[1], 1) || !math.IsInf(got[2], -1) {
-					t.Fatalf("special FLOAT64 VECTOR = %v", got)
-				}
-			},
+			definition: "VECTOR(1, FLOAT64)",
+			makeValue:  func(v float64) any { return datatype.VectorFloat64{v} },
 		},
 		{
 			name:       "float32",
 			table:      "vector_special_f32",
-			definition: "VECTOR(3, FLOAT32)",
-			value:      datatype.VectorFloat32{float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1))},
-			assert: func(t *testing.T, value any) {
-				t.Helper()
-				got := value.([]float32)
-				if len(got) != 3 || !math.IsNaN(float64(got[0])) || !math.IsInf(float64(got[1]), 1) || !math.IsInf(float64(got[2]), -1) {
-					t.Fatalf("special FLOAT32 VECTOR = %v", got)
-				}
-			},
+			definition: "VECTOR(1, FLOAT32)",
+			makeValue:  func(v float64) any { return datatype.VectorFloat32{float32(v)} },
 		},
 	}
 
@@ -223,21 +209,22 @@ func TestDriver_Vector_SpecialFloatValues(t *testing.T) {
 			}
 			defer func() { _ = dropTable(ctx, db, tc.table) }()
 
-			if _, err := db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (id, vec) VALUES (:1, :2)", tc.table), 1, tc.value); err != nil {
-				t.Fatalf("insert special values: %v", err)
+			for _, special := range []struct {
+				name  string
+				value float64
+			}{
+				{"NaN", math.NaN()},
+				{"positive infinity", math.Inf(1)},
+				{"negative infinity", math.Inf(-1)},
+			} {
+				t.Run(special.name, func(t *testing.T) {
+					_, err := db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (id, vec) VALUES (:1, :2)", tc.table), 1, tc.makeValue(special.value))
+					var oracleErr interface{ ErrorCode() string }
+					if !errors.As(err, &oracleErr) || oracleErr.ErrorCode() != "ORA-51805" {
+						t.Fatalf("insert %s: got error %v, want ORA-51805", special.name, err)
+					}
+				})
 			}
-
-			var got any
-			switch tc.name {
-			case "float64":
-				got = new([]float64)
-			case "float32":
-				got = new([]float32)
-			}
-			if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT vec FROM %s WHERE id = :1", tc.table), 1).Scan(got); err != nil {
-				t.Fatalf("fetch special values: %v", err)
-			}
-			tc.assert(t, reflect.ValueOf(got).Elem().Interface())
 		})
 	}
 }
