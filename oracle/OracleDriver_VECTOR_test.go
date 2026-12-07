@@ -68,8 +68,9 @@ func requireVectorDatabase(t *testing.T) {
 	}
 }
 
-// TestDriver_Vector_Basic verifies dense VECTOR INSERT, SELECT, and UPDATE for
-// each supported element type, followed by row deletion.
+// TestDriver_Vector_Basic inserts and fetches each dense VECTOR type and a
+// typed NULL, verifies an updated vector, and deletes the non-NULL row. The
+// FLOAT64 case also exercises a larger 1,024-dimensional value.
 func TestDriver_Vector_Basic(t *testing.T) {
 	requireVectorDatabase(t)
 

@@ -46,7 +46,8 @@ import (
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
 
-// TestUnmarshalVectorColumn verifies VECTOR prefetch framing leaves the full payload available.
+// TestUnmarshalVectorColumn writes a prefetched payload and locator to TTC
+// framing, then verifies unwrapping returns the original inline bytes.
 func TestUnmarshalVectorColumn(t *testing.T) {
 	ctx := context.Background()
 	buf, writer := NewMarshalEngineTest(driverCommon.BIG_ENDIAN, B2, Universal, 256)

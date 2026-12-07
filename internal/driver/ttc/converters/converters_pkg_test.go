@@ -70,6 +70,16 @@ var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestVectorFloat64RoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorFloat64RoundTrip},
+	{Name: "TestVectorFloat32RoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorFloat32RoundTrip},
+	{Name: "TestVectorInt8RoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorInt8RoundTrip},
+	{Name: "TestVectorBinaryRoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorBinaryRoundTrip},
+	{Name: "TestVectorSpecialFloatRoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorSpecialFloatRoundTrip},
+	{Name: "TestVectorEncodersNil", Categories: "unitary", Exclusive: false, Fn: TestVectorEncodersNil},
+	{Name: "TestVectorDecodeWireVariantsAndBounds", Categories: "unitary", Exclusive: false, Fn: TestVectorDecodeWireVariantsAndBounds},
+	{Name: "TestVectorIEEEAndLittleEndianDimensions", Categories: "unitary", Exclusive: false, Fn: TestVectorIEEEAndLittleEndianDimensions},
+	{Name: "TestVectorDecodeEndianRepresentations", Categories: "unitary", Exclusive: false, Fn: TestVectorDecodeEndianRepresentations},
+	{Name: "TestDecodeVectorRejectsMalformedPayload", Categories: "unitary", Exclusive: false, Fn: TestDecodeVectorRejectsMalformedPayload},
 	{Name: "TestVarchar_EncodeDecode_Roundtrip", Categories: "unitary", Exclusive: false, Fn: TestVarchar_EncodeDecode_Roundtrip},
 	{Name: "TestVarchar_Encode_Table", Categories: "unitary", Exclusive: false, Fn: TestVarchar_Encode_Table},
 	{Name: "TestVarchar_Decode_Table", Categories: "unitary", Exclusive: false, Fn: TestVarchar_Decode_Table},

@@ -50,7 +50,8 @@ import (
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 )
 
-// TestPrepareVectorBinds verifies VECTOR values use DtyVec OACs and encode as bind payloads.
+// TestPrepareVectorBinds prepares all four VECTOR types in one bind row and
+// checks each has a nonempty payload and a DtyVec descriptor.
 func TestPrepareVectorBinds(t *testing.T) {
 	args := []driver.Value{
 		datatype.VectorFloat64{1.25, -2.5},
@@ -98,7 +99,8 @@ func TestPrepareNullVectorBinds(t *testing.T) {
 	}
 }
 
-// TestWrapVectorColumn verifies native VECTOR bind framing contains locator then payload.
+// TestWrapVectorColumn checks the locator length and exact quasi-locator bytes,
+// then verifies the following CLR contains the original encoded payload.
 func TestWrapVectorColumn(t *testing.T) {
 	payload := driverCommon.B1Array{0xAA, 0xBB, 0xCC}
 	buf, writer := NewMarshalEngineTest(driverCommon.BIG_ENDIAN, B2, Universal, 128)
@@ -149,7 +151,8 @@ func TestVectorQuasiLocatorPayloadLength(t *testing.T) {
 	}
 }
 
-// TestUnwrapVectorColumn verifies a fully prefetched VECTOR payload is retained.
+// TestUnwrapVectorColumn constructs a locator-prefetch response and checks the
+// unwrapped value is the complete inline payload, not the trailing locator.
 func TestUnwrapVectorColumn(t *testing.T) {
 	ctx := context.Background()
 	buf, writer := NewMarshalEngineTest(driverCommon.BIG_ENDIAN, B2, Universal, 256)
@@ -179,7 +182,8 @@ func TestUnwrapVectorColumn(t *testing.T) {
 	}
 }
 
-// TestVectorDecoderAndDefine verifies VECTOR decoding and define OAC prefetch configuration.
+// TestVectorDecoderAndDefine checks FLOAT32 output decoding and confirms the
+// VECTOR define OAC requests the fixed prefetch size.
 func TestVectorDecoderAndDefine(t *testing.T) {
 	payload, err := converters.EncodeVectorFloat32(datatype.VectorFloat32{1.5, -2.5})
 	if err != nil {
@@ -198,7 +202,8 @@ func TestVectorDecoderAndDefine(t *testing.T) {
 	}
 }
 
-// TestCheckNamedValueAcceptsVector verifies named VECTOR values bypass default conversion.
+// TestCheckNamedValueAcceptsVector checks VECTOR values bypass default argument
+// conversion while ordinary values are delegated to database/sql.
 func TestCheckNamedValueAcceptsVector(t *testing.T) {
 	if err := checkNamedValue(&driver.NamedValue{Ordinal: 1, Value: datatype.VectorFloat64{1}}); err != nil {
 		t.Fatalf("VECTOR bind was rejected: %v", err)

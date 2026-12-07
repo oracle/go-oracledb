@@ -79,6 +79,15 @@ var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestCheckNamedValueAcceptsNativeTypes", Categories: "unitary", Exclusive: false, Fn: TestCheckNamedValueAcceptsNativeTypes},
+	{Name: "TestUnmarshalVectorColumn", Categories: "unitary", Exclusive: false, Fn: TestUnmarshalVectorColumn},
+	{Name: "TestPrepareVectorBinds", Categories: "unitary", Exclusive: false, Fn: TestPrepareVectorBinds},
+	{Name: "TestPrepareNullVectorBinds", Categories: "unitary", Exclusive: false, Fn: TestPrepareNullVectorBinds},
+	{Name: "TestWrapVectorColumn", Categories: "unitary", Exclusive: false, Fn: TestWrapVectorColumn},
+	{Name: "TestVectorQuasiLocatorPayloadLength", Categories: "unitary", Exclusive: false, Fn: TestVectorQuasiLocatorPayloadLength},
+	{Name: "TestUnwrapVectorColumn", Categories: "unitary", Exclusive: false, Fn: TestUnwrapVectorColumn},
+	{Name: "TestVectorDecoderAndDefine", Categories: "unitary", Exclusive: false, Fn: TestVectorDecoderAndDefine},
+	{Name: "TestCheckNamedValueAcceptsVector", Categories: "unitary", Exclusive: false, Fn: TestCheckNamedValueAcceptsVector},
 	{Name: "TestColumnDecoderRegistrations", Categories: "unitary", Exclusive: false, Fn: TestColumnDecoderRegistrations},
 	{Name: "TestColumnUnwrapExecutors", Categories: "unitary", Exclusive: false, Fn: TestColumnUnwrapExecutors},
 	{Name: "TestColumnUnwrapPLSQLFailures", Categories: "unitary", Exclusive: false, Fn: TestColumnUnwrapPLSQLFailures},
