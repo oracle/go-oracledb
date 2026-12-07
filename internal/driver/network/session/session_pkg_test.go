@@ -161,4 +161,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestReadBytesWithContext", Categories: "unitary", Exclusive: false, Fn: TestReadBytesWithContext},
 	{Name: "TestPrepareClampsSDU", Categories: "unitary", Exclusive: false, Fn: TestPrepareClampsSDU},
 	{Name: "TestReadBytesWithContextDoesNotTruncateLargeLength", Categories: "unitary", Exclusive: false, Fn: TestReadBytesWithContextDoesNotTruncateLargeLength},
+	{Name: "TestCIDNode", Categories: "unitary", Exclusive: false, Fn: TestCIDNode},
+	{Name: "TestGetRemoteEndpoint", Categories: "unitary", Exclusive: false, Fn: TestGetRemoteEndpoint},
+	{Name: "TestSanitizeCIDValue", Categories: "unitary", Exclusive: false, Fn: TestSanitizeCIDValue},
+	{Name: "TestSendPacketCompressedTruncatedDataHeader", Categories: "unitary", Exclusive: false, Fn: TestSendPacketCompressedTruncatedDataHeader},
 }

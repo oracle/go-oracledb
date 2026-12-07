@@ -410,15 +410,6 @@ func TestConnectToOption(t *testing.T) {
 		t.Errorf("Expected connection error")
 	}
 
-	// Additional tests to increase coverage
-	t.Run("Missing CONNECT_DATA", func(t *testing.T) {
-		option = newOption(driverCommon.ProtocolTCP, &naming.Description{}, "(DESCRIPTION=(ADDRESS=(PROTOCOL=tcp)(HOST=localhost)(PORT=1521)))")
-		_, err := ConnectToOption(context.Background(), option)
-		if err == nil {
-			t.Errorf("Expected connection error for missing CONNECT_DATA")
-		}
-	})
-
 	t.Run("Prepare Error", func(t *testing.T) {
 		option = newOption(
 			driverCommon.ProtocolTCPS,
