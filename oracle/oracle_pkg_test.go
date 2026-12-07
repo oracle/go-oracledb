@@ -246,6 +246,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_Table_Select_NullJSON", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_NullJSON},
 	{Name: "TestDriver_Table_Select_CLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_CLOB},
 	{Name: "TestDriver_Table_Select_BLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_BLOB},
+	{Name: "TestDriver_EmptyLOBValuesAreNotNull", Categories: "functional", Exclusive: false, Fn: TestDriver_EmptyLOBValuesAreNotNull},
+	{Name: "TestDriver_NullLOBValuesWithStrictNullHandling", Categories: "functional", Exclusive: false, Fn: TestDriver_NullLOBValuesWithStrictNullHandling},
 	{Name: "TestDriver_Table_Insert_Select_CLOB_BLOB_MultiRows", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_Select_CLOB_BLOB_MultiRows},
 	{Name: "TestDriver_Table_Insert_Select_JSON_MultiRows", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_Select_JSON_MultiRows},
 
