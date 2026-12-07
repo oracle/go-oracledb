@@ -231,7 +231,6 @@ func TestConfiguration_AssignFromEnvClientLanguageTag(t *testing.T) {
 //
 //	no failure
 func TestConfiguration_AssignFromEmptyFlags(t *testing.T) {
-
 	withIsolatedOracleFlags(t, func(fs *flag.FlagSet) {
 		conf := NewOracleDriverConfig()
 		conf.Credentials.User = "configured_user"
@@ -239,12 +238,13 @@ func TestConfiguration_AssignFromEmptyFlags(t *testing.T) {
 		if err := conf.AssignFromFlags(); err != nil {
 			t.Fatalf("assign empty flags: %v", err)
 		}
-		if conf.Credentials.User != "configured_user" || conf.Locale.Territory != "AMERICA" {
+		if fs.NFlag() != 0 || conf.Credentials.User != "configured_user" || conf.Locale.Territory != "AMERICA" {
 			t.Fatal("unvisited flags changed the supplied configuration")
 		}
 		for name, value := range map[string]string{
-			"oracle.go.Locale.Territory": "FOO",
-			"oracle.go.Credentials.User": "myuser",
+			"oracle.go.Locale.Territory":       "FOO",
+			"oracle.go.Credentials.User":       "myuser",
+			"oracle.go.Credentials.logon_mode": "SYSDBA",
 		} {
 			if err := fs.Set(name, value); err != nil {
 				t.Fatalf("set configuration flag %q: %v", name, err)
@@ -253,11 +253,10 @@ func TestConfiguration_AssignFromEmptyFlags(t *testing.T) {
 		if err := conf.AssignFromFlags(); err != nil {
 			t.Fatalf("assign explicit flags: %v", err)
 		}
-		if conf.Credentials.User != "myuser" || conf.Locale.Territory != "FOO" {
+		if conf.Credentials.User != "myuser" || conf.Credentials.LogonMode != "SYSDBA" || conf.Locale.Territory != "FOO" {
 			t.Fatal("explicit flags did not override the supplied configuration")
 		}
 	})
-
 }
 
 // TestConfiguration_Clone checks Clone of configuration

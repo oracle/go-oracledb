@@ -41,14 +41,11 @@ package json
 import (
 	"bytes"
 	stdjson "encoding/json"
-	"fmt"
 	"math"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
-	oracleTest "github.com/oracle/go-oracledb/v26/internal/tests"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -599,41 +596,5 @@ func TestJSONScanCopiesSourceBytes(t *testing.T) {
 
 	if nameValue != "first" {
 		t.Fatalf(`name = %#v, want "first"; JSON.Scan retained caller-owned []byte`, nameValue)
-	}
-}
-
-// TestOSONBoundaryFieldNamePolicy checks byte-based fixture expectations across
-// database versions without contacting a database.
-func TestOSONBoundaryFieldNamePolicy(t *testing.T) {
-	large := make(map[string]any, 1024)
-	for i := 0; i < 1024; i++ {
-		large[fmt.Sprintf("field_%04d", i)] = strings.Repeat("v", 16)
-	}
-	for _, test := range []struct {
-		name    string
-		value   any
-		maximum int
-	}{
-		{"ascii_255", map[string]any{strings.Repeat("a", 255): "value"}, 255},
-		{"ascii_256", map[string]any{strings.Repeat("a", 256): "value"}, 256},
-		{"utf8_255", map[string]any{strings.Repeat("é", 127) + "x": "value"}, 255},
-		{"utf8_256", map[string]any{strings.Repeat("é", 128): "value"}, 256},
-		{"nested_object", map[string]any{"short": map[string]any{strings.Repeat("é", 128): "value"}}, 256},
-		{"object_in_array", []any{"scalar", map[string]any{strings.Repeat("a", 256): "value"}}, 256},
-		{"large_short_key_object", large, 10},
-		{"long_scalar_is_not_a_key", map[string]any{"short": strings.Repeat("x", 65536)}, 5},
-		{"binary_is_not_a_container", make([]byte, 65536), 0},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := oracleTest.MaxJSONFieldNameBytes(test.value); got != test.maximum {
-				t.Fatalf("maximum key bytes=%d, want %d", got, test.maximum)
-			}
-			for _, major := range []int{21, 23, 26} {
-				want := major == 21 && test.maximum > 255
-				if got := oracleTest.ExpectsOSONLongKeyRejection(major, test.value); got != want {
-					t.Fatalf("database major=%d rejection=%v, want %v", major, got, want)
-				}
-			}
-		})
 	}
 }

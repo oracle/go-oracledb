@@ -42,7 +42,6 @@ import (
 	"context"
 	"database/sql"
 	"flag"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -59,7 +58,6 @@ func withIsolatedOracleFlags(t *testing.T, fn func(*flag.FlagSet)) {
 	t.Helper()
 	original := flag.CommandLine
 	isolated := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
-	isolated.SetOutput(io.Discard)
 	for _, name := range []string{
 		"oracle.go.Credentials.User",
 		"oracle.go.Credentials.logon_mode",
@@ -115,29 +113,6 @@ func TestConfiguration_FlagIsolation(t *testing.T) {
 	}
 	t.Cleanup(func() { assertOriginal(t) })
 
-	t.Run("unset_flags_preserve_configuration", func(t *testing.T) {
-		withIsolatedOracleFlags(t, func(fs *flag.FlagSet) {
-			config := NewOracleDriverConfig()
-			config.Credentials.User = "configured_user"
-			config.Locale.Territory = "AMERICA"
-			if err := config.AssignFromFlags(); err != nil {
-				t.Fatalf("assign unvisited flags: %v", err)
-			}
-			if fs.NFlag() != 0 || config.Credentials.User != "configured_user" || config.Locale.Territory != "AMERICA" {
-				t.Fatal("unvisited flags changed supplied configuration")
-			}
-			set(t, fs, "oracle.go.Credentials.User", "flag_user")
-			set(t, fs, "oracle.go.Credentials.logon_mode", "SYSDBA")
-			set(t, fs, "oracle.go.Locale.Territory", "FOO")
-			if err := config.AssignFromFlags(); err != nil {
-				t.Fatalf("assign explicit flags: %v", err)
-			}
-			if config.Credentials.User != "flag_user" || config.Credentials.LogonMode != "SYSDBA" || config.Locale.Territory != "FOO" {
-				t.Fatal("explicit flags did not override the isolated configuration")
-			}
-		})
-		assertOriginal(t)
-	})
 	t.Run("empty_override_does_not_leak_to_next_configuration", func(t *testing.T) {
 		withIsolatedOracleFlags(t, func(outer *flag.FlagSet) {
 			withIsolatedOracleFlags(t, func(inner *flag.FlagSet) {
@@ -278,9 +253,21 @@ func TestDriver_ConfigurationWithConnectorWithEnvOverwrite(t *testing.T) {
 // TestDriver_ConfigurationWithConnectorWithFlagOverwrite verifies that
 // credentials from flags are applied to connector configuration.
 func TestDriver_ConfigurationWithConnectorWithFlagOverwrite(t *testing.T) {
-
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
+	}
+
+	// Environment values are applied after flags, and even an empty value
+	// overrides a flag. Setenv registers cleanup before we unset each value.
+	for _, name := range []string{
+		"ORACLE_GO_CREDENTIALS_USER",
+		"ORACLE_GO_CREDENTIALS_PASSWORD",
+		"ORACLE_GO_CREDENTIALS_LOGON_MODE",
+	} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatalf("unset %s for the flag test: %v", name, err)
+		}
 	}
 
 	c := NewOracleDriverConfig()
@@ -311,7 +298,6 @@ func TestDriver_ConfigurationWithConnectorWithFlagOverwrite(t *testing.T) {
 			t.Fatalf("failed to connect using flag overrides: %v", err)
 		}
 	})
-
 }
 
 // TestDriver_ConfigurationWithConnectorWithDsnNegative

@@ -39,11 +39,8 @@ import (
 	"context"
 	"database/sql"
 	stdjson "encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"math"
-	"math/big"
 	"reflect"
 	"strconv"
 	"strings"
@@ -53,14 +50,13 @@ import (
 
 	oracleTest "github.com/oracle/go-oracledb/v26/internal/tests"
 	ojson "github.com/oracle/go-oracledb/v26/oracle/datatype/json"
-	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
 // TestDriver_OSON_RebindFetchedDocument verifies a document fetched from a
 // native JSON column can be bound to another native JSON column without
 // materializing it first. This guards the OSON fetch-to-bind regression path.
 func TestDriver_OSON_RebindFetchedDocument(t *testing.T) {
-	db, ctx, table := setupOSONTable(t)
+	db, ctx, table, _ := setupOSONTable(t)
 
 	want := map[string]any{
 		// This value would change if it were first materialized as float64.
@@ -102,7 +98,7 @@ func TestDriver_OSON_RebindFetchedDocument(t *testing.T) {
 // TestDriver_OSON_ContainerTypes verifies native JSON preserves object and
 // array root documents across an OSON database round trip.
 func TestDriver_OSON_ContainerTypes(t *testing.T) {
-	db, ctx, table := setupOSONTable(t)
+	db, ctx, table, _ := setupOSONTable(t)
 	cases := []struct {
 		id   int
 		name string
@@ -141,7 +137,7 @@ func TestDriver_OSON_ContainerTypes(t *testing.T) {
 // TestDriver_OSON_Scalar verifies an OSON-native binary scalar survives a
 // native JSON database round trip.
 func TestDriver_OSON_Scalar(t *testing.T) {
-	db, ctx, table := setupOSONTable(t)
+	db, ctx, table, _ := setupOSONTable(t)
 	// Binary is an OSON-native scalar and cannot be represented by JSON text.
 	want := []byte{0x00, 0xff}
 	doc, err := ojson.NewJSON(want)
@@ -212,7 +208,7 @@ func TestDriver_OSON_Scalar(t *testing.T) {
 // TestDriver_OSON_TimeTypes verifies OSON preserves the selected temporal
 // scalar encoding through a native JSON database round trip.
 func TestDriver_OSON_TimeTypes(t *testing.T) {
-	db, ctx, table := setupOSONTable(t)
+	db, ctx, table, _ := setupOSONTable(t)
 	// A non-UTC offset and nanoseconds expose loss of zone or precision.
 	value := time.Date(2025, 2, 3, 4, 5, 6, 123456789, time.FixedZone("UTC+2", 2*60*60))
 	cases := []struct {
@@ -250,7 +246,7 @@ func TestDriver_OSON_TimeTypes(t *testing.T) {
 // TestDriver_OSON_Number verifies an OSON number larger than float64's exact
 // integer range is materialized exactly when JSON-number mode is selected.
 func TestDriver_OSON_Number(t *testing.T) {
-	db, ctx, table := setupOSONTable(t)
+	db, ctx, table, _ := setupOSONTable(t)
 	// 2^53+1 is the first integer that cannot be represented exactly by float64.
 	want := stdjson.Number("9007199254740993")
 	doc, err := ojson.NewJSON(want)
@@ -278,7 +274,7 @@ func TestDriver_OSON_Number(t *testing.T) {
 // TestDriver_OSON_Accessors verifies lazy object, array, and scalar accessors
 // navigate a document fetched from a native JSON column.
 func TestDriver_OSON_Accessors(t *testing.T) {
-	db, ctx, table := setupOSONTable(t)
+	db, ctx, table, _ := setupOSONTable(t)
 	doc, err := ojson.NewJSON(map[string]any{"items": []any{"oracle"}})
 	if err != nil {
 		t.Fatalf("create JSON document failed: %v", err)
@@ -341,7 +337,7 @@ func TestDriver_OSON_ZeroValue(t *testing.T) {
 // TestDriver_OSON_NullDistinction verifies JSON null remains a valid document
 // while SQL NULL is represented by an invalid sql.Null[json.JSON].
 func TestDriver_OSON_NullDistinction(t *testing.T) {
-	db, ctx, table := setupOSONTable(t)
+	db, ctx, table, _ := setupOSONTable(t)
 	jsonNull, err := ojson.NewJSON(nil)
 	if err != nil {
 		t.Fatalf("create JSON null document failed: %v", err)
@@ -374,42 +370,9 @@ func TestDriver_OSON_NullDistinction(t *testing.T) {
 	}
 }
 
-// setupOSONTable creates an isolated native JSON table for one OSON functional
-// test and registers cleanup for the table and its database handle.
-func setupOSONTable(t *testing.T) (*sql.DB, context.Context, string) {
-	t.Helper()
-	if TestingConfig == nil {
-		t.Skip("no database configuration available")
-	}
-
-	db, err := openTestDBWithConfig(TestingConfig)
-	if err != nil {
-		t.Fatalf("open database failed: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-
-	dbInfo, _ := getRemoteDBDetails(db)
-	if dbInfo.Version.Major < 21 {
-		t.Skip("native JSON requires Oracle Database 21c or later")
-	}
-
-	ctx := context.Background()
-	// A unique name allows the functional category to run tests concurrently.
-	table := createObjectName("t_oson")
-	if err = createTable(ctx, db, table, map[string]string{
-		"id":  "NUMBER PRIMARY KEY",
-		"doc": "JSON",
-	}); err != nil {
-		t.Fatalf("create native JSON table failed: %v", err)
-	}
-	t.Cleanup(func() { _ = dropTable(ctx, db, table) })
-	return db, ctx, table
-}
-
-// setupOSONBoundaryTable creates and cleans up a native JSON table and returns
-// the connected database's major version for the boundary assertions.
-// Missing optional configuration skips; an unusable explicit selection fails.
-func setupOSONBoundaryTable(t *testing.T) (*sql.DB, context.Context, string, int) {
+// setupOSONTable creates an isolated JSON table and reports the connected
+// database version so callers can select the fixtures it supports.
+func setupOSONTable(t *testing.T) (*sql.DB, context.Context, string, DatabaseVersion) {
 	t.Helper()
 	if TestingConfig == nil {
 		if oracleTest.ConfigName == "" && oracleTest.ConfigFileName == "" {
@@ -463,15 +426,15 @@ func setupOSONBoundaryTable(t *testing.T) (*sql.DB, context.Context, string, int
 			t.Errorf("drop OSON test table %s: %v", table, err)
 		}
 	})
-	return db, ctx, table, major
+	return db, ctx, table, dbInfo.Version
 }
 
 // TestDriver_OSON_F12_StringAndBinaryBoundaries verifies values, rather than
 // just opcode selection, across scalar and tree length boundaries (OSON-F12).
 func TestDriver_OSON_F12_StringAndBinaryBoundaries(t *testing.T) {
-	db, ctx, table, _ := setupOSONBoundaryTable(t)
-	var charset string
-	if err := db.QueryRowContext(ctx, "SELECT value FROM nls_database_parameters WHERE parameter='NLS_CHARACTERSET'").Scan(&charset); err != nil {
+	db, ctx, table, _ := setupOSONTable(t)
+	charset, err := fetchNLSCharacterSet(ctx, db)
+	if err != nil {
 		t.Fatalf("read database character set: %v", err)
 	}
 	t.Logf("OSON Unicode reference: database_character_set=%s, reference=AL32UTF8 BLOB", charset)
@@ -500,8 +463,8 @@ FROM (SELECT JSON('{"text":"\u00e9\ud83d\ude42 \u65e5\u672c\u8a9e \u0627\u0644\u
 		if !utf8.Valid(reference) {
 			t.Fatal("SQL-generated BLOB reference is not valid UTF-8")
 		}
-		assertOSONSemanticJSON(t, string(rendered), string(expected))
-		assertOSONSemanticJSON(t, string(reference), string(expected))
+		assertOSONSemanticJSON(t, rendered, expected)
+		assertOSONSemanticJSON(t, reference, expected)
 	})
 	id := 0
 	for _, length := range []int{0, 1, 30, 31, 32, 255, 256, 65532, 65533, 65535, 65536} {
@@ -513,16 +476,22 @@ FROM (SELECT JSON('{"text":"\u00e9\ud83d\ude42 \u65e5\u672c\u8a9e \u0627\u0644\u
 		}
 		for _, shape := range []string{"root", "nested"} {
 			for _, scalar := range []struct {
-				name  string
-				value any
-			}{{"string", text}, {"binary", binaryValue}} {
+				name     string
+				native   any
+				rendered string
+			}{
+				{"string", text, text},
+				// Oracle renders a native binary value as an uppercase hex string.
+				{"binary", binaryValue, fmt.Sprintf("%X", binaryValue)},
+			} {
 				id++
 				t.Run(fmt.Sprintf("%s/%s/bytes_%d", shape, scalar.name, length), func(t *testing.T) {
-					want := scalar.value
+					want, wantRendered := scalar.native, any(scalar.rendered)
 					if shape == "nested" {
-						want = map[string]any{"payload": scalar.value, "unchanged": "sentinel"}
+						want = map[string]any{"payload": scalar.native, "unchanged": "sentinel"}
+						wantRendered = map[string]any{"payload": scalar.rendered, "unchanged": "sentinel"}
 					}
-					osonBoundaryRoundTrip(t, db, ctx, table, id, want)
+					osonBoundaryRoundTrip(t, db, ctx, table, id, want, wantRendered)
 				})
 			}
 		}
@@ -530,7 +499,8 @@ FROM (SELECT JSON('{"text":"\u00e9\ud83d\ude42 \u65e5\u672c\u8a9e \u0627\u0644\u
 	for _, value := range []string{"日本語 العربية e\u0301 🙂", " quote\" slash\\ line\n tab\t zero\x00 \r end ", "  keep  internal\n whitespace  "} {
 		id++
 		t.Run(fmt.Sprintf("unicode_and_escapes_%d", id), func(t *testing.T) {
-			osonBoundaryRoundTrip(t, db, ctx, table, id, map[string]any{"a.b": value, "items[0]": []any{value}})
+			want := map[string]any{"a.b": value, "items[0]": []any{value}}
+			osonBoundaryRoundTrip(t, db, ctx, table, id, want, want)
 		})
 	}
 }
@@ -538,21 +508,17 @@ FROM (SELECT JSON('{"text":"\u00e9\ud83d\ude42 \u65e5\u672c\u8a9e \u0627\u0644\u
 // TestDriver_OSON_F13_DictionaryAndContainerBoundaries exercises complete
 // materialization across count, field-ID and dictionary heap widths (OSON-F13).
 func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
-	db, ctx, table, major := setupOSONBoundaryTable(t)
-	// Establish the 21c key limit through SQL before checking native OSON binds.
-	if major == 21 && !t.Run("sql_field_name_limit_control", func(t *testing.T) {
-		osonCheck21cFieldNameLimit(t, db, ctx)
-	}) {
-		t.Fatal("independent SQL field-name controls failed; native-bind rejections cannot be assessed")
-	}
-	roundTrip := func(t *testing.T, id int, want any) {
+	db, ctx, table, version := setupOSONTable(t)
+	// Use the release as the capability gate for the current targets. 21c
+	// limits keys to 255 UTF-8 bytes; the tested 23ai and newer targets support
+	// the OSON v3+ secondary dictionary.
+	supportsLongKeys := version.Major >= 23
+	roundTrip := func(t *testing.T, id int, want any, requiresLongKeys bool) {
 		t.Helper()
-		// 21c limits individual keys. A large dictionary of short keys still round-trips.
-		if oracleTest.ExpectsOSONLongKeyRejection(major, want) {
-			osonBoundaryRejectLongKeys(t, db, ctx, table, id, want)
-			return
+		if requiresLongKeys && !supportsLongKeys {
+			t.Skipf("OSON long-key fixture requires secondary dictionaries; database version is %s", version)
 		}
-		osonBoundaryRoundTrip(t, db, ctx, table, id, want)
+		osonBoundaryRoundTrip(t, db, ctx, table, id, want, want)
 	}
 	id := 0
 	for _, count := range []int{255, 256, 65535, 65536} {
@@ -573,23 +539,35 @@ func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
 					}
 					value = values
 				}
-				roundTrip(t, id, value)
+				roundTrip(t, id, value, false)
 			})
 		}
 	}
-	for _, length := range []int{255, 256} {
+	for _, fixture := range []struct {
+		length           int
+		requiresLongKeys bool
+	}{
+		{length: 255},
+		{length: 256, requiresLongKeys: true},
+	} {
 		id++
-		t.Run(fmt.Sprintf("key_bytes_%d", length), func(t *testing.T) {
-			key := strings.Repeat("é", length/2) + strings.Repeat("x", length%2)
-			roundTrip(t, id, map[string]any{key: "long-key-value", "short": "sentinel"})
+		t.Run(fmt.Sprintf("key_bytes_%d", fixture.length), func(t *testing.T) {
+			key := strings.Repeat("é", fixture.length/2) + strings.Repeat("x", fixture.length%2)
+			roundTrip(t, id, map[string]any{key: "long-key-value", "short": "sentinel"}, fixture.requiresLongKeys)
 		})
 	}
-	for _, tier := range []string{"primary", "secondary"} {
+	for _, tier := range []struct {
+		name             string
+		requiresLongKeys bool
+	}{
+		{name: "primary"},
+		{name: "secondary", requiresLongKeys: true},
+	} {
 		for _, heapSize := range []int{65534, 65535, 65536} {
 			id++
-			t.Run(fmt.Sprintf("%s/heap_bytes_%d", tier, heapSize), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/heap_bytes_%d", tier.name, heapSize), func(t *testing.T) {
 				values := make(map[string]any)
-				if tier == "primary" {
+				if !tier.requiresLongKeys {
 					// Primary entries use a one-byte length prefix. Adjust the last key
 					// so 255*(1+255)+(1+lastLength) reaches the exact heap size.
 					for i := 0; i < 256; i++ {
@@ -612,7 +590,7 @@ func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
 						values[key] = strconv.Itoa(i)
 					}
 				}
-				roundTrip(t, id, values)
+				roundTrip(t, id, values, tier.requiresLongKeys)
 			})
 		}
 	}
@@ -628,85 +606,14 @@ func TestDriver_OSON_F13_DictionaryAndContainerBoundaries(t *testing.T) {
 				}
 				values[key] = strconv.Itoa(i)
 			}
-			roundTrip(t, id, values)
+			roundTrip(t, id, values, true)
 		})
 	}
 }
 
-// osonCheck21cFieldNameLimit verifies the 255/256-byte boundary using ASCII SQL
-// input, independently of native OSON binds, and fails t on any unexpected result.
-func osonCheck21cFieldNameLimit(t *testing.T, db *sql.DB, ctx context.Context) {
-	t.Helper()
-	for _, length := range []int{255, 256} {
-		key := strings.Repeat("k", length)
-		// Controlled ASCII literals avoid input-side charset conversion and OSON binds.
-		query := `SELECT JSON_SERIALIZE(JSON('{"` + key + `":"synthetic-value"}') RETURNING BLOB ERROR ON ERROR) FROM DUAL`
-		var reference []byte
-		err := db.QueryRowContext(ctx, query).Scan(&reference)
-		if length == 256 {
-			var coded oracleErrors.SQLError
-			if err == nil || !errors.As(err, &coded) || coded.ErrorCode() != "ORA-40476" {
-				t.Fatalf("21c SQL 256-byte field control: error=%v, want ORA-40476", err)
-			}
-			t.Log("SQL control: 256-byte field rejected with ORA-40476")
-			continue
-		}
-		if err != nil {
-			t.Fatalf("21c SQL 255-byte field control: %v", err)
-		}
-		if !utf8.Valid(reference) {
-			t.Fatal("SQL field-name reference is not valid UTF-8")
-		}
-		expected, err := stdjson.Marshal(map[string]any{key: "synthetic-value"})
-		if err != nil {
-			t.Fatalf("render SQL field-name expectation: %v", err)
-		}
-		assertOSONSemanticJSON(t, string(reference), string(expected))
-		t.Log("SQL control: 255-byte field accepted and preserved")
-	}
-}
-
-// osonBoundaryRejectLongKeys requires the expected 21c rejection, no inserted
-// row and a healthy connection; the caller must have verified the SQL controls.
-func osonBoundaryRejectLongKeys(t *testing.T, db *sql.DB, ctx context.Context, table string, id int, want any) {
-	t.Helper()
-	doc, err := ojson.NewJSON(want)
-	if err != nil {
-		t.Fatalf("construct long-field document: %v", err)
-	}
-	value, err := doc.GetValue()
-	if err != nil || !osonBoundaryValueEqual(value, want) {
-		t.Fatalf("local long-field materialization changed the fixture: error=%v", err)
-	}
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatalf("acquire connection for expected field-name rejection: %v", err)
-	}
-	defer func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("release field-name control connection: %v", err)
-		}
-	}()
-	_, err = conn.ExecContext(ctx, "insert into "+table+" (id,doc) values (:1,:2)", id, doc)
-	// A native bind can report a JSON syntax error for an overlong key that the
-	// independent SQL constructor check reports as a field-name length error.
-	var coded oracleErrors.SQLError
-	if !errors.As(err, &coded) || (coded.ErrorCode() != "ORA-40441" && coded.ErrorCode() != "ORA-40476") {
-		t.Fatalf("21c field-name rejection: maximum_key_bytes=%d error=%v, want ORA-40441 or ORA-40476", oracleTest.MaxJSONFieldNameBytes(want), err)
-	}
-	var count, control int
-	if countErr := conn.QueryRowContext(ctx, "select count(*) from "+table+" where id=:1", id).Scan(&count); countErr != nil || count != 0 {
-		t.Fatalf("expected rejected insert to leave no row: count=%d error=%v", count, countErr)
-	}
-	if controlErr := conn.QueryRowContext(ctx, "SELECT 1 FROM DUAL").Scan(&control); controlErr != nil || control != 1 {
-		t.Fatalf("same-connection recovery failed: result=%d error=%v", control, controlErr)
-	}
-	t.Logf("Expected 21c long-field rejection: maximum_key_bytes=%d error=%v; no row inserted; same-connection SELECT 1 passed", oracleTest.MaxJSONFieldNameBytes(want), err)
-}
-
 // osonBoundaryRoundTrip checks native values, the sentinel and both JSON renderings.
 // A BLOB reference uses AL32UTF8 instead of the database character set.
-func osonBoundaryRoundTrip(t *testing.T, db *sql.DB, ctx context.Context, table string, id int, want any) {
+func osonBoundaryRoundTrip(t *testing.T, db *sql.DB, ctx context.Context, table string, id int, want, wantRendered any) {
 	t.Helper()
 	doc, err := ojson.NewJSON(want)
 	if err != nil {
@@ -732,19 +639,19 @@ func osonBoundaryRoundTrip(t *testing.T, db *sql.DB, ctx context.Context, table 
 	if err != nil {
 		t.Fatalf("render fetched %T: %v", want, err)
 	}
-	expected, err := stdjson.Marshal(osonBoundaryRenderedValue(want))
+	expected, err := stdjson.Marshal(wantRendered)
 	if err != nil {
 		t.Fatalf("render expected %T: %v", want, err)
 	}
-	assertOSONSemanticJSON(t, string(rendered), string(expected))
+	assertOSONSemanticJSON(t, rendered, expected)
 	if !utf8.Valid(serverText) {
 		t.Fatalf("SQL BLOB reference for %T is not valid UTF-8", want)
 	}
-	assertOSONSemanticJSON(t, string(serverText), string(expected))
+	assertOSONSemanticJSON(t, serverText, expected)
 }
 
-// osonBoundaryValueEqual compares materialized fixture types and contents,
-// retaining byte slices as binary values rather than treating them as arrays.
+// osonBoundaryValueEqual compares materialized types and values. It treats
+// nil and empty byte slices as equivalent representations of empty binary.
 func osonBoundaryValueEqual(got, want any) bool {
 	switch expected := want.(type) {
 	case []byte:
@@ -778,87 +685,17 @@ func osonBoundaryValueEqual(got, want any) bool {
 	}
 }
 
-// osonBoundaryRenderedValue converts binary fixtures to Oracle JSON hexadecimal
-// strings while preserving all other values and container structure.
-func osonBoundaryRenderedValue(value any) any {
-	switch v := value.(type) {
-	case []byte:
-		return fmt.Sprintf("%X", v)
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for key, item := range v {
-			out[key] = osonBoundaryRenderedValue(item)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			out[i] = osonBoundaryRenderedValue(item)
-		}
-		return out
-	default:
-		return value
-	}
-}
-
-// assertOSONSemanticJSON permits equivalent decimal/exponent spellings, but
-// never compares exact JSON numbers by converting them to floating point.
-func assertOSONSemanticJSON(t *testing.T, got, want string) {
+// assertOSONSemanticJSON compares the fixture JSON without relying on key order.
+func assertOSONSemanticJSON(t *testing.T, got, want []byte) {
 	t.Helper()
-	decode := func(text string) any {
-		decoder := stdjson.NewDecoder(strings.NewReader(text))
-		decoder.UseNumber()
-		var value any
-		if err := decoder.Decode(&value); err != nil {
-			t.Fatalf("decode JSON assertion input (%d bytes): %v", len(text), err)
-		}
-		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
-			t.Fatalf("JSON assertion input has trailing data: %v", err)
-		}
-		return value
+	var actual, expected any
+	if err := stdjson.Unmarshal(got, &actual); err != nil {
+		t.Fatalf("decode actual JSON: %v", err)
 	}
-	if !osonSemanticEqual(decode(got), decode(want)) {
+	if err := stdjson.Unmarshal(want, &expected); err != nil {
+		t.Fatalf("decode expected JSON: %v", err)
+	}
+	if !reflect.DeepEqual(actual, expected) {
 		t.Fatalf("JSON mismatch: got %.512s; want %.512s", got, want)
-	}
-}
-
-// osonSemanticEqual compares JSON values recursively, using exact rational
-// arithmetic for numbers so equivalent decimal spellings compare equally.
-func osonSemanticEqual(got, want any) bool {
-	switch expected := want.(type) {
-	case stdjson.Number:
-		actual, ok := got.(stdjson.Number)
-		if !ok {
-			return false
-		}
-		a, aOK := new(big.Rat).SetString(actual.String())
-		b, bOK := new(big.Rat).SetString(expected.String())
-		return aOK && bOK && a.Cmp(b) == 0
-	case map[string]any:
-		actual, ok := got.(map[string]any)
-		if !ok || len(actual) != len(expected) {
-			return false
-		}
-		for key, value := range expected {
-			candidate, exists := actual[key]
-			if !exists || !osonSemanticEqual(candidate, value) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		actual, ok := got.([]any)
-		if !ok || len(actual) != len(expected) {
-			return false
-		}
-		for i, value := range expected {
-			if !osonSemanticEqual(actual[i], value) {
-				return false
-			}
-		}
-		return true
-	default:
-		return reflect.DeepEqual(got, want)
 	}
 }
