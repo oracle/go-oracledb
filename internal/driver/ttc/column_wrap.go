@@ -87,21 +87,27 @@ func newVectorBindEncoder(encode encoderFunc) *typeEncoder {
 // Returns an error if any field cannot be written.
 func wrapVectorColumn(ctx context.Context, engine driverCommon.Marshaller, payload driverCommon.B1Array) error {
 	if payload == nil {
+		common.Odl.Fine("Wrapping NULL VECTOR bind")
 		return engine.MarshalUB4(ctx, 0)
 	}
 
 	locator, err := buildVectorQuasiLocator(len(payload))
 	if err != nil {
+		common.Odl.Error("Failed to build VECTOR quasi-locator", "error", err)
 		return err
 	}
 	locLen := len(locator)
+	common.Odl.Fine("Wrapping VECTOR bind", "payloadLength", len(payload), "locatorLength", locLen)
 	if err := engine.MarshalUB4(ctx, driverCommon.UB4(locLen)); err != nil {
+		common.Odl.Error("Failed to marshal VECTOR locator length", "error", err)
 		return err
 	}
 	if err := engine.MarshalCLR(ctx, locator, 0, locLen); err != nil {
+		common.Odl.Error("Failed to marshal VECTOR locator", "error", err)
 		return err
 	}
 	if err := engine.MarshalCLR(ctx, payload, 0, len(payload)); err != nil {
+		common.Odl.Error("Failed to marshal VECTOR payload", "error", err)
 		return err
 	}
 	return nil

@@ -61,23 +61,21 @@ const (
 
 	// vectorMagic identifies a VECTOR envelope.
 	vectorMagic = 0xDB
-	// vectorVersionV0 is the dense VECTOR envelope version supported here.
-	vectorVersionV0 = 0
-	// vectorBaseHeaderBytes is the header size without the optional norm field.
-	vectorBaseHeaderBytes = 9
-	// vectorFloat64Bytes is the size of a FLOAT64 value.
-	vectorFloat64Bytes = 8
-	// vectorFloat32Bytes is the size of a FLOAT32 value.
-	vectorFloat32Bytes = 4
-	// vectorNormBytes is the size of the reserved norm field.
-	vectorNormBytes = vectorFloat64Bytes
-	// VectorHeaderBytes is the encoded dense VECTOR header, including the reserved norm field.
-	VectorHeaderBytes = vectorBaseHeaderBytes + vectorNormBytes
+	// vectorVersion is the dense VECTOR envelope version supported here.
+	vectorVersion = 0
+	// vectorBaseHeaderLength is the header size without the optional norm field.
+	vectorBaseHeaderLength = 9
+	// vectorFloat64Length is the size of a FLOAT64 value.
+	vectorFloat64Length = 8
+	// vectorFloat32Length is the size of a FLOAT32 value.
+	vectorFloat32Length = 4
+	// vectorNormLength is the size of the reserved norm field.
+	vectorNormLength = vectorFloat64Length
+	// VectorHeaderLength is the encoded dense VECTOR header, including the reserved norm field.
+	VectorHeaderLength = vectorBaseHeaderLength + vectorNormLength
 	// vectorBitsPerByte is the number of BINARY dimensions packed into one byte.
 	vectorBitsPerByte = 8
 
-	// vectorFlagOptional indicates unsupported optional envelope flags.
-	vectorFlagOptional = 0x8000
 	// vectorFlagLittle indicates little-endian floating-point dimension bytes.
 	vectorFlagLittle = 0x0001
 	// vectorFlagNorm indicates norm metadata is present.
@@ -88,6 +86,8 @@ const (
 	vectorFlagNormSource = 0x0010
 	// vectorFlagSparse identifies an unsupported sparse VECTOR.
 	vectorFlagSparse = 0x0020
+	// vectorFlagOptional indicates unsupported optional envelope flags.
+	vectorFlagOptional = 0x8000
 
 	// vectorTypeFloat32 identifies FLOAT32 dimensions.
 	vectorTypeFloat32 = 0x02
@@ -117,10 +117,10 @@ func EncodeVectorFloat64(v driver.Value) (driverCommon.B1Array, error) {
 	if len(values) > maxVectorDimensions {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonOutOfRange, "dimensions<=65535")
 	}
-	out := newVectorEnvelope(len(values)*vectorFloat64Bytes, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat64, uint32(len(values)))
+	out := newVectorEnvelope(len(values)*vectorFloat64Length, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat64, uint32(len(values)))
 	for i, value := range values {
-		start := VectorHeaderBytes + i*vectorFloat64Bytes
-		putOracleBinaryDouble(out[start:start+vectorFloat64Bytes], value)
+		start := VectorHeaderLength + i*vectorFloat64Length
+		putOracleBinaryDouble(out[start:start+vectorFloat64Length], value)
 	}
 	return out, nil
 }
@@ -143,10 +143,10 @@ func EncodeVectorFloat32(v driver.Value) (driverCommon.B1Array, error) {
 	if len(values) > maxVectorDimensions {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonOutOfRange, "dimensions<=65535")
 	}
-	out := newVectorEnvelope(len(values)*vectorFloat32Bytes, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat32, uint32(len(values)))
+	out := newVectorEnvelope(len(values)*vectorFloat32Length, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat32, uint32(len(values)))
 	for i, value := range values {
-		start := VectorHeaderBytes + i*vectorFloat32Bytes
-		putOracleBinaryFloat(out[start:start+vectorFloat32Bytes], value)
+		start := VectorHeaderLength + i*vectorFloat32Length
+		putOracleBinaryFloat(out[start:start+vectorFloat32Length], value)
 	}
 	return out, nil
 }
@@ -171,7 +171,7 @@ func EncodeVectorInt8(v driver.Value) (driverCommon.B1Array, error) {
 	}
 	out := newVectorEnvelope(len(values), vectorFlagNorm|vectorFlagNormSource, vectorTypeInt8, uint32(len(values)))
 	for i, value := range values {
-		out[VectorHeaderBytes+i] = byte(value)
+		out[VectorHeaderLength+i] = byte(value)
 	}
 	return out, nil
 }
@@ -196,14 +196,15 @@ func EncodeVectorBinary(v driver.Value) (driverCommon.B1Array, error) {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonOutOfRange, "dimensions<=65528")
 	}
 	out := newVectorEnvelope(len(values), vectorFlagNormSource, vectorTypeBinary, uint32(len(values))*vectorBitsPerByte)
-	copy(out[VectorHeaderBytes:], values)
+	copy(out[VectorHeaderLength:], values)
 	return out, nil
 }
 
 // newVectorEnvelope allocates an encoded value and initializes its common header.
 func newVectorEnvelope(payloadBytes int, flags uint16, typeCode byte, dimensions uint32) driverCommon.B1Array {
-	out := make(driverCommon.B1Array, VectorHeaderBytes+payloadBytes)
-	writeVectorHeader(out, vectorVersionV0, flags, typeCode, dimensions)
+	common.Odl.Fine("Encoding VECTOR envelope", "type", typeCode, "dimensions", dimensions, "payloadLength", payloadBytes)
+	out := make(driverCommon.B1Array, VectorHeaderLength+payloadBytes)
+	writeVectorHeader(out, vectorVersion, flags, typeCode, dimensions)
 	return out
 }
 
@@ -227,7 +228,7 @@ func writeVectorHeader(out []byte, version byte, flags uint16, typeCode byte, di
 	// NORM|NORMSRC asks the database to compute the norm; BINARY reserves the
 	// field with NORMSRC because a BINARY vector has no norm. A zero value is
 	// therefore intentional, not an encoded norm calculated by this driver.
-	clear(out[vectorBaseHeaderBytes:VectorHeaderBytes])
+	clear(out[vectorBaseHeaderLength:VectorHeaderLength])
 }
 
 /*
@@ -243,10 +244,12 @@ Output:
 */
 func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 	if data == nil {
+		common.Odl.Fine("Decoding NULL VECTOR")
 		return nil, nil
 	}
-	if len(data) < vectorBaseHeaderBytes {
-		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, ">="+strconv.Itoa(vectorBaseHeaderBytes))
+	if len(data) < vectorBaseHeaderLength {
+		common.Odl.Warn("VECTOR header is too short", "actualLength", len(data), "minimumLength", vectorBaseHeaderLength)
+		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, ">="+strconv.Itoa(vectorBaseHeaderLength))
 	}
 	reader := driverCommon.NewReadBuffer(data, driverCommon.BIG_ENDIAN)
 	magic, err := reader.ReadUB1()
@@ -254,6 +257,7 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 		return nil, err
 	}
 	if magic != vectorMagic {
+		common.Odl.Warn("Invalid VECTOR envelope signature", "magic", magic)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "magic=0xDB")
 	}
 	version, err := reader.ReadUB1()
@@ -272,29 +276,35 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 	if err != nil {
 		return nil, err
 	}
+	common.Odl.Fine("Decoding VECTOR envelope", "version", version, "flags", flags, "type", typeCode, "dimensions", dimensionCount, "envelopeLength", len(data))
 
 	if flags&vectorFlagOptional != 0 {
+		common.Odl.Warn("Unsupported VECTOR optional flags", "flags", flags)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "optional-flags-unsupported")
 	}
 	if flags&vectorFlagSparse != 0 {
+		common.Odl.Warn("Sparse VECTOR is not supported", "flags", flags)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "sparse-unsupported")
 	}
-	if version != vectorVersionV0 {
+	if version != vectorVersion {
+		common.Odl.Warn("Unsupported VECTOR envelope version", "version", version)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidValue, "version=0")
 	}
 
-	valueBytes, err := vectorValueByteLength(byte(typeCode), uint32(dimensionCount))
+	valueBytes, err := vectorValueLength(byte(typeCode), uint32(dimensionCount))
 	if err != nil {
+		common.Odl.Warn("Invalid VECTOR dimensions or type", "type", typeCode, "dimensions", dimensionCount, "error", err)
 		return nil, err
 	}
 	payloadOffset := reader.Position()
 	if flags&(vectorFlagNorm|vectorFlagNormSource) != 0 {
 		// The norm field is present whenever either flag is set. Accepting both
 		// forms keeps decoding compatible with clients that omit norm metadata.
-		payloadOffset += vectorNormBytes
+		payloadOffset += vectorNormLength
 	}
 	expected := payloadOffset + valueBytes
 	if len(data) != expected {
+		common.Odl.Warn("VECTOR payload length mismatch", "actualLength", len(data), "expectedLength", expected)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, "=="+strconv.Itoa(expected))
 	}
 
@@ -319,7 +329,7 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 }
 
 /*
-vectorValueByteLength returns the payload length implied by a VECTOR type and dimension count.
+vectorValueLength returns the payload length implied by a VECTOR type and dimension count.
 
 Input:
   - typeCode: The VECTOR element type code.
@@ -328,16 +338,16 @@ Input:
 Output:
   - The payload size in bytes, or an error for an unsupported type or invalid count.
 */
-func vectorValueByteLength(typeCode byte, dimensions uint32) (int, error) {
+func vectorValueLength(typeCode byte, dimensions uint32) (int, error) {
 	maxDimensions := uint32(maxVectorDimensions)
 	switch typeCode {
 	case vectorTypeFloat64:
 		if dimensions <= maxDimensions {
-			return int(dimensions) * vectorFloat64Bytes, nil
+			return int(dimensions) * vectorFloat64Length, nil
 		}
 	case vectorTypeFloat32:
 		if dimensions <= maxDimensions {
-			return int(dimensions) * vectorFloat32Bytes, nil
+			return int(dimensions) * vectorFloat32Length, nil
 		}
 	case vectorTypeInt8:
 		if dimensions <= maxDimensions {
@@ -362,7 +372,7 @@ func vectorValueByteLength(typeCode byte, dimensions uint32) (int, error) {
 decodeVectorFloat64 decodes a FLOAT64 payload.
 
 Input:
-  - payload: Exactly dimensions * vectorFloat64Bytes encoded bytes.
+  - payload: Exactly dimensions * vectorFloat64Length encoded bytes.
   - dimensions: Number of FLOAT64 values in payload.
   - flags: VECTOR byte-order and IEEE representation flags.
 
@@ -386,7 +396,7 @@ func decodeVectorFloat64(payload []byte, dimensions uint32, flags uint16) ([]flo
 decodeVectorFloat32 decodes a FLOAT32 payload.
 
 Input:
-  - payload: Exactly dimensions * vectorFloat32Bytes encoded bytes.
+  - payload: Exactly dimensions * vectorFloat32Length encoded bytes.
   - dimensions: Number of FLOAT32 values in payload.
   - flags: VECTOR byte-order and IEEE representation flags.
 
@@ -428,7 +438,7 @@ func decodeVectorInt8(payload []byte, dimensions uint32) []int8 {
 decodeFloat64Dimension decodes one FLOAT64 dimension.
 
 Input:
-  - raw: Exactly vectorFloat64Bytes bytes.
+  - raw: Exactly vectorFloat64Length bytes.
   - flags: VECTOR byte-order and IEEE representation flags.
 
 Output:
@@ -445,7 +455,7 @@ func decodeFloat64Dimension(raw []byte, flags uint16) (float64, error) {
 decodeFloat32Dimension decodes one FLOAT32 dimension.
 
 Input:
-  - raw: Exactly vectorFloat32Bytes bytes.
+  - raw: Exactly vectorFloat32Length bytes.
   - flags: VECTOR byte-order and IEEE representation flags.
 
 Output:
@@ -475,7 +485,7 @@ func readVectorFloat64(reader *driverCommon.ReadBuffer, flags uint16) (float64, 
 	if flags&vectorFlagIEEE != 0 {
 		return math.Float64frombits(uint64(bits)), nil
 	}
-	var ordered [vectorFloat64Bytes]byte
+	var ordered [vectorFloat64Length]byte
 	binary.BigEndian.PutUint64(ordered[:], uint64(bits))
 	return DecodeBinaryDouble(ordered[:])
 }
@@ -489,7 +499,7 @@ func readVectorFloat32(reader *driverCommon.ReadBuffer, flags uint16) (float32, 
 	if flags&vectorFlagIEEE != 0 {
 		return math.Float32frombits(uint32(bits)), nil
 	}
-	var ordered [vectorFloat32Bytes]byte
+	var ordered [vectorFloat32Length]byte
 	binary.BigEndian.PutUint32(ordered[:], uint32(bits))
 	return DecodeBinaryFloat(ordered[:])
 }
@@ -498,7 +508,7 @@ func readVectorFloat32(reader *driverCommon.ReadBuffer, flags uint16) (float32, 
 putOracleBinaryDouble writes FLOAT64 in Oracle's ordered binary representation.
 
 Input:
-  - dst: Storage for vectorFloat64Bytes bytes.
+  - dst: Storage for vectorFloat64Length bytes.
   - value: Go FLOAT64 value to encode.
 */
 func putOracleBinaryDouble(dst []byte, value float64) {
@@ -516,7 +526,7 @@ func putOracleBinaryDouble(dst []byte, value float64) {
 putOracleBinaryFloat writes FLOAT32 in Oracle's ordered binary representation.
 
 Input:
-  - dst: Storage for vectorFloat32Bytes bytes.
+  - dst: Storage for vectorFloat32Length bytes.
   - value: Go FLOAT32 value to encode.
 */
 func putOracleBinaryFloat(dst []byte, value float32) {

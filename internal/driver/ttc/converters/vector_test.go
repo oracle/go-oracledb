@@ -48,7 +48,8 @@ import (
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 )
 
-// TestVectorFloat64RoundTrip verifies FLOAT64 values survive VECTOR encoding and decoding.
+// TestVectorFloat64RoundTrip encodes positive, negative, zero, and fractional
+// FLOAT64 dimensions, then checks the decoded type, length, and values.
 func TestVectorFloat64RoundTrip(t *testing.T) {
 	input := datatype.VectorFloat64{1.25, -2.5, 0, math.Pi}
 	wire, err := EncodeVectorFloat64(input)
@@ -74,8 +75,8 @@ func TestVectorFloat64RoundTrip(t *testing.T) {
 	}
 }
 
-// TestVectorSpecialFloatRoundTrip verifies the codec preserves the IEEE class
-// and sign of NaN and infinity without requiring a special encoding path.
+// TestVectorSpecialFloatRoundTrip checks the local FLOAT32 and FLOAT64 codecs
+// preserve NaN and signed infinities; it does not test database acceptance.
 func TestVectorSpecialFloatRoundTrip(t *testing.T) {
 	float64Wire, err := EncodeVectorFloat64(datatype.VectorFloat64{math.NaN(), math.Inf(1), math.Inf(-1)})
 	if err != nil {
@@ -104,7 +105,8 @@ func TestVectorSpecialFloatRoundTrip(t *testing.T) {
 	}
 }
 
-// TestVectorEncodersNil verifies typed nil vectors are encoded as SQL NULL.
+// TestVectorEncodersNil checks typed nil binds and nil decoding, and distinguishes
+// an encoded empty vector from an invalid empty wire payload.
 func TestVectorEncodersNil(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -142,8 +144,8 @@ func TestVectorEncodersNil(t *testing.T) {
 	}
 }
 
-// TestVectorDecodeWireVariantsAndBounds verifies unsupported flags, versions,
-// types, and dimension counts are rejected.
+// TestVectorDecodeWireVariantsAndBounds mutates a valid envelope and checks
+// invalid flags, versions, types, and dimension limits in both directions.
 func TestVectorDecodeWireVariantsAndBounds(t *testing.T) {
 	valid, err := EncodeVectorFloat32(datatype.VectorFloat32{1})
 	if err != nil {
@@ -161,18 +163,18 @@ func TestVectorDecodeWireVariantsAndBounds(t *testing.T) {
 			t.Fatal("expected malformed vector error")
 		}
 	}
-	if _, err := vectorValueByteLength(vectorTypeBinary, 7); err == nil {
+	if _, err := vectorValueLength(vectorTypeBinary, 7); err == nil {
 		t.Fatal("expected unaligned binary dimension error")
 	}
-	if _, err := vectorValueByteLength(vectorTypeFloat64, maxVectorDimensions+1); err == nil {
+	if _, err := vectorValueLength(vectorTypeFloat64, maxVectorDimensions+1); err == nil {
 		t.Fatal("expected out-of-range dimension error")
 	}
 	for _, typeCode := range []byte{vectorTypeFloat32, vectorTypeInt8, vectorTypeBinary} {
-		if _, err := vectorValueByteLength(typeCode, maxVectorDimensions+1); err == nil {
+		if _, err := vectorValueLength(typeCode, maxVectorDimensions+1); err == nil {
 			t.Fatalf("type %d: expected out-of-range dimension error", typeCode)
 		}
 	}
-	if _, err := vectorValueByteLength(0xFF, 1); err == nil {
+	if _, err := vectorValueLength(0xFF, 1); err == nil {
 		t.Fatal("expected unknown type error")
 	}
 	if _, err := EncodeVectorFloat64(make(datatype.VectorFloat64, maxVectorDimensions+1)); err == nil {
@@ -189,7 +191,8 @@ func TestVectorDecodeWireVariantsAndBounds(t *testing.T) {
 	}
 }
 
-// TestVectorIEEEAndLittleEndianDimensions verifies IEEE and little-endian flags.
+// TestVectorIEEEAndLittleEndianDimensions checks little-endian IEEE FLOAT32
+// and FLOAT64 values and rejects truncated single-dimension inputs.
 func TestVectorIEEEAndLittleEndianDimensions(t *testing.T) {
 	if value, err := decodeFloat64Dimension([]byte{0, 0, 0, 0, 0, 0, 0xF0, 0x3F}, vectorFlagIEEE|vectorFlagLittle); err != nil || value != 1 {
 		t.Fatalf("float64 IEEE little-endian: value=%v err=%v", value, err)
@@ -235,11 +238,11 @@ func TestVectorDecodeEndianRepresentations(t *testing.T) {
 			if tc.width == 8 {
 				typeCode = vectorTypeFloat64
 			}
-			wire := make([]byte, VectorHeaderBytes+2*tc.width)
-			writeVectorHeader(wire, vectorVersionV0, flags, typeCode, 2)
+			wire := make([]byte, VectorHeaderLength+2*tc.width)
+			writeVectorHeader(wire, vectorVersion, flags, typeCode, 2)
 			values := []float64{1.25, -2.5}
 			for i, value := range values {
-				dst := wire[VectorHeaderBytes+i*tc.width:]
+				dst := wire[VectorHeaderLength+i*tc.width:]
 				if tc.width == 4 {
 					bits := math.Float32bits(float32(value))
 					if !tc.ieee {
@@ -279,7 +282,8 @@ func TestVectorDecodeEndianRepresentations(t *testing.T) {
 	}
 }
 
-// TestVectorFloat32RoundTrip verifies FLOAT32 values survive VECTOR encoding and decoding.
+// TestVectorFloat32RoundTrip checks positive, negative, zero, and fractional
+// FLOAT32 dimensions retain their type, length, and values after a round trip.
 func TestVectorFloat32RoundTrip(t *testing.T) {
 	input := datatype.VectorFloat32{1.5, -2.25, 0, 3.75}
 	wire, err := EncodeVectorFloat32(input)
@@ -305,7 +309,8 @@ func TestVectorFloat32RoundTrip(t *testing.T) {
 	}
 }
 
-// TestVectorInt8RoundTrip verifies INT8 values survive VECTOR encoding and decoding.
+// TestVectorInt8RoundTrip checks signed values, zero, and both INT8 boundaries
+// retain their type, length, and values after encoding and decoding.
 func TestVectorInt8RoundTrip(t *testing.T) {
 	input := datatype.VectorInt8{1, -2, 0, 127, -128}
 	wire, err := EncodeVectorInt8(input)
@@ -331,7 +336,8 @@ func TestVectorInt8RoundTrip(t *testing.T) {
 	}
 }
 
-// TestVectorBinaryRoundTrip verifies packed BINARY bytes survive VECTOR encoding and decoding.
+// TestVectorBinaryRoundTrip checks packed BINARY dimension bytes and their
+// decoded type and length after encoding and decoding.
 func TestVectorBinaryRoundTrip(t *testing.T) {
 	input := datatype.VectorBinary{0xA5, 0x0F}
 	wire, err := EncodeVectorBinary(input)
@@ -357,7 +363,8 @@ func TestVectorBinaryRoundTrip(t *testing.T) {
 	}
 }
 
-// TestDecodeVectorRejectsMalformedPayload verifies malformed envelopes are rejected.
+// TestDecodeVectorRejectsMalformedPayload rejects a short header, bad magic,
+// unsupported sparse flag, and truncated dimension payload.
 func TestDecodeVectorRejectsMalformedPayload(t *testing.T) {
 	valid, err := EncodeVectorFloat32(datatype.VectorFloat32{1})
 	if err != nil {

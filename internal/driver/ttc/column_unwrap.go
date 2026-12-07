@@ -235,6 +235,7 @@ func unwrapVectorColumn(ctx context.Context, mar driverCommon.Marshaller, env co
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	if locatorLength == 0 {
+		logger.Debug("NULL VECTOR column", "index", env.index)
 		return columnPayload{}, nil
 	}
 
