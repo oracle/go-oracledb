@@ -41,11 +41,13 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strconv"
 	"testing"
 
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 )
+
 
 // TestDriver_RefCursorOut verifies that datatype.Cursor exposes a REF CURSOR OUT
 // bind as standard database/sql rows.
@@ -53,58 +55,97 @@ func TestDriver_RefCursorOut(t *testing.T) {
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
 	}
-
 	db, err := openTestDBWithConfig(TestingConfig)
 	if err != nil {
 		t.Fatalf("open test DB: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	doTestDriver_RefCursorOut(1, db , t )
+}
 
+// TestDriver_RefCursorOut verifies that datatype.Cursor exposes a REF CURSOR OUT
+// bind as standard database/sql rows.
+func TestDriver_RefCursorOut_leak(t *testing.T) {
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("open test DB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	err = doTestDriver_RefCursorOut(10000, db, t)
+	if err != nil {
+		t.Fatalf("cursor loop test failed: %v",err)
+	}
+}
+
+// TestDriver_RefCursorOut verifies that datatype.Cursor exposes a REF CURSOR OUT
+// bind as standard database/sql rows.
+func doTestDriver_RefCursorOut(loopCount int, db *sql.DB , t *testing.T) error {
 	ctx := context.Background()
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatalf("acquire dedicated connection: %v", err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	wrapper, err := NewConnectionWrapper(conn)
-	if err != nil {
-		t.Fatalf("wrap dedicated connection: %v", err)
-	}
+	for range loopCount {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatalf("acquire dedicated connection: %v", err)
+		}
 
-	var raw datatype.Cursor
-	_, err = conn.ExecContext(ctx, `
+		wrapper, err := NewConnectionWrapper(conn)
+		if err != nil {
+			conn.Close()
+			return fmt.Errorf("wrap dedicated connection: %v", err)
+		}
+
+		var raw datatype.Cursor
+		_, err = conn.ExecContext(ctx, `
 BEGIN
   OPEN :1 FOR SELECT 42 AS n, 'cursor' AS label FROM dual;
 END;`, sql.Out{Dest: &raw})
-	if err != nil {
-		t.Fatalf("open REF CURSOR: %v", err)
-	}
-	rows, err := wrapper.Fetch(ctx, &raw)
-	if err != nil {
-		t.Fatalf("get REF CURSOR rows: %v", err)
-	}
-	if rows == nil {
-		t.Fatal("REF CURSOR returned nil rows")
-	}
-	defer rows.Close()
+		if err != nil {
+			conn.Close()
+			return fmt.Errorf("open cursor: %v", err)
+		}
+		rows, err := wrapper.Fetch(ctx, &raw)
+		if err != nil {
+			conn.Close()
+			return fmt.Errorf("get REF CURSOR rows: %v", err)
+		}
+		if rows == nil {
+			conn.Close()
+			return fmt.Errorf("REF CURSOR returned nil rows")
+		}
 
-	if !rows.Next() {
-		t.Fatalf("fetch REF CURSOR row: %v", rows.Err())
+		if !rows.Next() {
+			rows.Close()
+			conn.Close()
+			return fmt.Errorf("fetch REF CURSOR row: %v", rows.Err())
+		}
+		var number int64
+		var label string
+		if err = rows.Scan(&number, &label); err != nil {
+			rows.Close()
+			conn.Close()
+			return fmt.Errorf("scan REF CURSOR row: %v", err)
+		}
+		if number != 42 || label != "cursor" {
+			rows.Close()
+			conn.Close()
+			return fmt.Errorf("REF CURSOR row = (%d, %q), want (42, cursor)", number, label)
+		}
+		if rows.Next() {
+			rows.Close()
+			conn.Close()
+			return fmt.Errorf("REF CURSOR returned an unexpected second row")
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			conn.Close()
+			return fmt.Errorf("REF CURSOR rows: %v", err)
+		}
+		rows.Close()
+		conn.Close()
 	}
-	var number int64
-	var label string
-	if err = rows.Scan(&number, &label); err != nil {
-		t.Fatalf("scan REF CURSOR row: %v", err)
-	}
-	if number != 42 || label != "cursor" {
-		t.Fatalf("REF CURSOR row = (%d, %q), want (42, cursor)", number, label)
-	}
-	if rows.Next() {
-		t.Fatal("REF CURSOR returned an unexpected second row")
-	}
-	if err = rows.Err(); err != nil {
-		t.Fatalf("REF CURSOR rows: %v", err)
-	}
+	return nil
 }
 
 // TestDriver_RefCursorOutAsSQLRows verifies that datatype.Cursor fetches a REF
