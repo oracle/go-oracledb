@@ -858,6 +858,18 @@ func init() {
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(float64(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeFloat)); err != nil {
 		common.Odl.Warn("Failed to register float64 encoder", "error", err)
 	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorFloat64(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorFloat64)); err != nil {
+		common.Odl.Warn("Failed to register VectorFloat64 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorFloat32(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorFloat32)); err != nil {
+		common.Odl.Warn("Failed to register VectorFloat32 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorInt8(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorInt8)); err != nil {
+		common.Odl.Warn("Failed to register VectorInt8 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorBinary(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorBinary)); err != nil {
+		common.Odl.Warn("Failed to register VectorBinary encoder", "error", err)
+	}
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[converters.BinaryDoubleBind]()}, MinTTCProtocolVersion, newCLRBindEncoder(func(v driver.Value) (driverCommon.B1Array, error) {
 		return converters.EncodeBinaryDouble(float64(v.(converters.BinaryDoubleBind)))
 	})); err != nil {
@@ -898,7 +910,7 @@ func init() {
 	}
 
 	// Register default decoders with explicit wire readers. Scalar types use CLR;
-	// CLOB, JSON, and BLOB supply their specialized framing readers.
+	// CLOB, JSON, BLOB, and VECTOR supply their specialized framing readers.
 	if err := DecoderRegistry.Register(DtyNum, MinTTCProtocolVersion,
 		newTypeDecoder(
 			DecodeNumberColumn,
@@ -991,6 +1003,10 @@ func init() {
 	if err := DecoderRegistry.Register(DtyBin, MinTTCProtocolVersion, newTypeDecoder(DecodeBinaryColumn,
 		GetScanTypeForBinaryColumn, unwrapCLRColumn)); err != nil {
 		common.Odl.Warn("Failed to register binary decoder", "error", err)
+	}
+	if err := DecoderRegistry.Register(DtyVec, MinTTCProtocolVersion, newTypeDecoder(
+		DecodeVectorColumn, GetScanTypeForVectorColumn, unwrapVectorColumn)); err != nil {
+		common.Odl.Warn("Failed to register VECTOR decoder", "error", err)
 	}
 
 	// LONG and LONG RAW decoder entry
@@ -1097,6 +1113,19 @@ func init() {
 	if err := BindOacRegistry.Register(reflect.TypeOf([]byte(nil)), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacBytes, maxLength: 32767}); err != nil {
 		common.Odl.Warn("Failed to register []byte bind OAC", "error", err)
 	}
+	for _, vectorType := range []reflect.Type{
+		reflect.TypeOf(datatype.VectorFloat64(nil)),
+		reflect.TypeOf(datatype.VectorFloat32(nil)),
+		reflect.TypeOf(datatype.VectorInt8(nil)),
+		reflect.TypeOf(datatype.VectorBinary(nil)),
+	} {
+		if err := BindOacRegistry.Register(vectorType, MinTTCProtocolVersion, bindOacType{
+			bindOacFunc: newTTIOacVectorBind,
+			maxLength:   converters.MaxVarcharLength,
+		}); err != nil {
+			common.Odl.Warn("Failed to register VECTOR bind OAC", "goType", vectorType, "error", err)
+		}
+	}
 	// LONG and LONG RAW bind OACs
 	if err := BindOacRegistry.Register(reflect.TypeFor[datatype.Long](), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacLong, maxLength: converters.MaxLongValueLength}); err != nil {
 		common.Odl.Warn("Failed to register LONG bind OAC", "error", err)
@@ -1135,6 +1164,9 @@ func init() {
 
 	if err := DefineOacRegistry.Register(DtyBlob, MinTTCProtocolVersion, newTTIOacBlobDefine); err != nil {
 		common.Odl.Warn("Failed to register BLOB define OAC", "error", err)
+	}
+	if err := DefineOacRegistry.Register(DtyVec, MinTTCProtocolVersion, newTTIOacVectorDefine); err != nil {
+		common.Odl.Warn("Failed to register VECTOR define OAC", "error", err)
 	}
 
 	if err := DefineOacRegistry.Register(DtyVCS, MinTTCProtocolVersion, func(columnContext columnContext, _ driverCommon.UB4) driverCommon.Marshallable {
