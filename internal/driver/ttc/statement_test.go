@@ -254,6 +254,7 @@ func TestStatementExecutorSelectRunQueryReturnsPullCancellation(t *testing.T) {
 	})
 	exec := &statementExecutorSelect{}
 	exec.SetShelf(shelf)
+	exec.logger = &common.Odl
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
