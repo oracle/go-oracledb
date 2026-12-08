@@ -70,6 +70,16 @@ var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestVectorFloat64RoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorFloat64RoundTrip},
+	{Name: "TestVectorFloat32RoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorFloat32RoundTrip},
+	{Name: "TestVectorInt8RoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorInt8RoundTrip},
+	{Name: "TestVectorBinaryRoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorBinaryRoundTrip},
+	{Name: "TestVectorSpecialFloatRoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorSpecialFloatRoundTrip},
+	{Name: "TestVectorEncodersNil", Categories: "unitary", Exclusive: false, Fn: TestVectorEncodersNil},
+	{Name: "TestVectorDecodeWireVariantsAndBounds", Categories: "unitary", Exclusive: false, Fn: TestVectorDecodeWireVariantsAndBounds},
+	{Name: "TestVectorIEEEAndLittleEndianDimensions", Categories: "unitary", Exclusive: false, Fn: TestVectorIEEEAndLittleEndianDimensions},
+	{Name: "TestVectorDecodeEndianRepresentations", Categories: "unitary", Exclusive: false, Fn: TestVectorDecodeEndianRepresentations},
+	{Name: "TestDecodeVectorRejectsMalformedPayload", Categories: "unitary", Exclusive: false, Fn: TestDecodeVectorRejectsMalformedPayload},
 	{Name: "TestVarchar_EncodeDecode_Roundtrip", Categories: "unitary", Exclusive: false, Fn: TestVarchar_EncodeDecode_Roundtrip},
 	{Name: "TestVarchar_Encode_Table", Categories: "unitary", Exclusive: false, Fn: TestVarchar_Encode_Table},
 	{Name: "TestVarchar_Decode_Table", Categories: "unitary", Exclusive: false, Fn: TestVarchar_Decode_Table},
@@ -138,4 +148,5 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestEncodeBoolean_Wires", Categories: "unitary", Exclusive: false, Fn: TestEncodeBoolean_Wires},
 	{Name: "TestDecodeBoolean_FromKnownWires", Categories: "unitary", Exclusive: false, Fn: TestDecodeBoolean_FromKnownWires},
 	{Name: "TestEncodeBinary_ReturnsSameBytes", Categories: "unitary", Exclusive: false, Fn: TestEncodeBinary_ReturnsSameBytes},
+	{Name: "TestIntervalDayToSecond_DecodeRegionID", Categories: "unitary", Exclusive: false, Fn: TestIntervalDayToSecond_DecodeRegionID},
 }

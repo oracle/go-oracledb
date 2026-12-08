@@ -114,4 +114,5 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestReadBuffer", Categories: "unitary", Exclusive: false, Fn: TestReadBuffer},
 	{Name: "TestWriteBuffer", Categories: "unitary", Exclusive: false, Fn: TestWriteBuffer},
 	{Name: "TestInvalidBufferOperation", Categories: "unitary", Exclusive: false, Fn: TestInvalidBufferOperation},
+	{Name: "TestGet_OutOfBounds", Categories: "unitary", Exclusive: false, Fn: TestGet_OutOfBounds},
 }

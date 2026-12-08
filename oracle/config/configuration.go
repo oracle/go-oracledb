@@ -72,6 +72,9 @@ type OracleDriverProperties struct {
 	// TTIInitOptimizationEnabled combines TTC negotiation and the first authentication
 	// request when the server supports it; enabled by default.
 	TTIInitOptimizationEnabled bool `default:"true" validator:"validateBoolean" help:"enables TTIINIT optimization"`
+	// StatementCancellationTimeout sets the timeout, in seconds, for cancelling
+	// a statement after its context is cancelled.
+	StatementCancellationTimeout int `propertyName:"statementCancellationTimeout" default:"10" validator:"validateZeroOrPositive" help:"sets the timeout duration in seconds for statement cancellation"`
 }
 
 func (config OracleDriverProperties) String() string {
@@ -89,6 +92,10 @@ func (config OracleDriverProperties) GetDefaultLobPrefetchSize() int {
 // IsTTIInitOptimizationEnabled reports whether TTIINIT optimization is enabled.
 func (config OracleDriverProperties) IsTTIInitOptimizationEnabled() bool {
 	return config.TTIInitOptimizationEnabled
+}
+
+func (config OracleDriverProperties) GetStatementCancellationTimeout() int {
+	return config.StatementCancellationTimeout
 }
 
 // OracleConnectionProperties contains Oracle Net connection properties used to
