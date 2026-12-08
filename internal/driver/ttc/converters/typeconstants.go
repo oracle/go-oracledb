@@ -62,6 +62,12 @@ const (
 	// in TTC (variable-length up to 22 bytes).
 	MaxNumberLength common.UB4 = 22
 
+	// _binaryFloatLen is the TTC payload size in bytes for Oracle BINARY_FLOAT.
+	_binaryFloatLen = 4
+
+	// MaxBinaryDoubleLength is the TTC payload size in bytes for Oracle BINARY_DOUBLE.
+	MaxBinaryDoubleLength = 8
+
 	// MaxDateLength is the maximum number of bytes required by DATE/TIMESTAMP
 	// without time zone in TTC (up to 11 bytes).
 	MaxDateLength common.UB4 = 11
@@ -77,6 +83,11 @@ const (
 	// MaxVarcharLength is the maximum TTC byte length used for VARCHAR2-style
 	// variable-width character payloads, including space for the TTC length prefix.
 	MaxVarcharLength common.UB4 = 32768
+
+	// MaxVectorLength is 512 KiB plus 20 bytes: 65,535 FLOAT64 dimensions use
+	// 512 KiB minus 8 bytes and the VECTOR envelope adds 28 bytes. It is the
+	// fixed prefetch size that keeps supported dense VECTOR values inline.
+	MaxVectorLength common.UB4 = 512*1024 + 20
 
 	// LONG and LONG RAW value-size limits used by the TTC driver.
 	// MaxLongValueLength is the driver's maximum bind and fetch length for

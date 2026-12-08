@@ -40,6 +40,8 @@ package ttc
 
 import (
 	"context"
+	"math"
+	"slices"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -69,7 +71,7 @@ Returns:
 */
 func (p columnPayload) clone() columnPayload {
 	if data, ok := p.data.(driverCommon.B1Array); ok {
-		p.data = append(driverCommon.B1Array(nil), data...)
+		p.data = slices.Clone(data)
 	}
 	return p
 }
@@ -206,6 +208,67 @@ func unwrapCLRColumn(ctx context.Context, mar driverCommon.Marshaller, env colum
 }
 
 /*
+unwrapVectorColumn reads the prefetched VECTOR envelope.
+
+Description:
+
+	Reads the locator length, prefetch metadata, complete VECTOR bytes, and the
+	trailing locator. The fixed VECTOR prefetch size covers every supported dense
+	VECTOR, so the locator is consumed only to keep the RXD stream aligned.
+
+Parameters:
+  - ctx: Request context used while reading from the wire.
+  - mar: Marshaller positioned at the VECTOR locator length.
+  - env: Column context providing the position used in diagnostics.
+
+Returns:
+  - columnPayload: Complete raw VECTOR envelope, or nil data for SQL NULL.
+  - error: Non-nil if the envelope cannot be read or is incomplete.
+
+Errors:
+  - Returns FailUnmarshal when a VECTOR envelope field is invalid or cannot be read.
+*/
+func unwrapVectorColumn(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
+	logger := common.OdlT("unwrapVectorColumn")
+	locatorLength, err := mar.UnmarshalUB4(ctx)
+	if err != nil {
+		logger.Error("failed to read locator length", "error", err, "index", env.index)
+		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
+	}
+	if locatorLength == 0 {
+		logger.Debug("NULL VECTOR column", "index", env.index)
+		return columnPayload{}, nil
+	}
+
+	totalLen, err := mar.UnmarshalUB8(ctx)
+	if err != nil {
+		logger.Error("failed to read prefetch length", "error", err, "index", env.index)
+		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
+	}
+	if _, err = mar.UnmarshalUB4(ctx); err != nil {
+		logger.Error("failed to read prefetch chunk size", "error", err, "index", env.index)
+		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
+	}
+
+	prefetchedData, prefetchedLength, err := mar.UnmarshalCLRColumnData(ctx)
+	if err != nil {
+		logger.Error("failed to read prefetched data", "error", err, "index", env.index)
+		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
+	}
+	if _, _, err = mar.UnmarshalCLRColumnData(ctx); err != nil {
+		logger.Error("failed to read locator", "error", err, "index", env.index)
+		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
+	}
+	if totalLen > driverCommon.UB8(math.MaxInt) || prefetchedLength != int(totalLen) {
+		logger.Error("incomplete prefetch", "prefetchedBytes", prefetchedLength, "totalBytes", totalLen, "index", env.index)
+		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, nil, TTCMsgTypeDescription[TTIRXD])
+	}
+
+	logger.Debug("fully prefetched payload", "totalBytes", totalLen)
+	return byteColumnPayload(prefetchedData), nil
+}
+
+/*
 unwrapClobColumn reads a prefetched CLOB or NCLOB column.
 
 Description:
@@ -221,7 +284,8 @@ Parameters:
   - env: Column position and session character sets used for diagnostics and charset fallback.
 
 Returns:
-  - columnPayload: Prefetched bytes and LOB metadata, with nil data for a NULL value.
+  - columnPayload: Prefetched bytes and LOB metadata. A NULL LOB has nil data;
+    a non-NULL LOB with no prefetched bytes has a non-nil empty payload.
   - error: Non-nil if any required LOB field cannot be read.
 
 Errors:
@@ -302,7 +366,7 @@ func unwrapClobColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 		"col", env.index,
 		"length", length,
 		"data", colData)
-	payload = byteColumnPayload(colData)
+	payload = lobColumnPayload(colData)
 	// ------------------------------------------
 
 	// locator
@@ -332,7 +396,8 @@ Parameters:
   - env: Column context providing the position used in diagnostics.
 
 Returns:
-  - columnPayload: Prefetched bytes and LOB metadata, with nil data for a NULL value.
+  - columnPayload: Prefetched bytes and LOB metadata. A NULL LOB has nil data;
+    a non-NULL LOB with no prefetched bytes has a non-nil empty payload.
   - error: Non-nil if any required LOB field cannot be read.
 
 Errors:
@@ -380,7 +445,7 @@ func unwrapBlobColumn(ctx context.Context, mar driverCommon.Marshaller, env colu
 		"col", env.index,
 		"length", length,
 		"data", colData)
-	payload = byteColumnPayload(colData)
+	payload = lobColumnPayload(colData)
 	// ------------------------------------------
 
 	// locator
@@ -483,6 +548,21 @@ Returns:
 func byteColumnPayload(data driverCommon.B1Array) columnPayload {
 	if len(data) == 0 {
 		return columnPayload{}
+	}
+	return columnPayload{data: data}
+}
+
+// lobColumnPayload wraps the prefetched bytes of a non-NULL LOB.
+//
+// Parameters:
+//   - data: Prefetched LOB bytes. A nil slice represents zero prefetched bytes.
+//
+// Returns:
+//   - columnPayload: A payload containing data, with nil input represented by
+//     a non-nil empty B1Array.
+func lobColumnPayload(data driverCommon.B1Array) columnPayload {
+	if data == nil {
+		data = driverCommon.B1Array{}
 	}
 	return columnPayload{data: data}
 }

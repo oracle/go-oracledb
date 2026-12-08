@@ -193,6 +193,25 @@ func TestTTIbvc_UnmarshalFrom(t *testing.T) {
 }
 
 /*
+TestTTIbvcUnmarshalFromInitializesMissingBitVector verifies that an otherwise
+valid BVC message cannot panic when the bitmap was not initialized by a
+pre-unmarshal callback. The decoder must allocate the bitmap and complete
+normally.
+*/
+func TestTTIbvcUnmarshalFromInitializesMissingBitVector(t *testing.T) {
+	t.Parallel()
+	bvc := newTTIbvc().(*tTIbvc)
+	bvc.numberOfColumns = 1
+
+	if err := bvc.UnmarshalFrom(context.Background(), createMarshaller([]byte{0, 0, 0}, 0, 0)); err != nil {
+		t.Fatalf("UnmarshalFrom failed: %v", err)
+	}
+	if bvc.bvcColSent == nil {
+		t.Fatal("UnmarshalFrom left bvcColSent nil")
+	}
+}
+
+/*
 TestTTIbvc_SetBitVector directly exercises bit vector initialization from server-provided arrays:
 - It checks that the columns specified as present set the appropriate bits in bvcColSent.
 - It also verifies the logic for handling found/not-found status.

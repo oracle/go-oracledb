@@ -132,7 +132,11 @@ func setCLRBindValues(rxd *tTIrxd, payloads ...common.B1Array) {
 		}
 	}
 	rxd.setCodecFactory(bindCodecFactoryStub{encoder: newCLRBindEncoder(func(driver.Value) (common.B1Array, error) { return nil, nil })})
-	rxd.setBindValues(bindValues)
+	bindOrder := make([]int, len(bindValues))
+	for i := range bindOrder {
+		bindOrder[i] = i
+	}
+	rxd.setBindValues(bindValues, bindOrder)
 }
 
 // TestTTIrxd_GetMsgCode verifies that GetMsgCode returns TTIRXD for tTIrxd message.
@@ -178,7 +182,7 @@ func TestTTIrxd_MarshalTo_PreparedBindValue(t *testing.T) {
 	rxd.setCodecFactory(bindCodecFactoryStub{encoder: &typeEncoder{wrapColumn: func(ctx context.Context, mar common.Marshaller, _ common.B1Array) error {
 		return mar.MarshalUB1(ctx, 0x7F)
 	}}})
-	rxd.setBindValues([]encodedBindValue{{payload: common.B1Array{0x01, 0x02, 0x03}}})
+	rxd.setBindValues([]encodedBindValue{{payload: common.B1Array{0x01, 0x02, 0x03}}}, []int{0})
 
 	buf, eng := NewMarshalEngineTest(common.BIG_ENDIAN, B2, Universal, 64)
 	if err := rxd.MarshalTo(context.Background(), eng); err != nil {
@@ -270,7 +274,7 @@ func TestTTIrxd_BvcOnFirstRow_ReturnsError(t *testing.T) {
 	rxd := newTTIrxd().(*tTIrxd)
 	rxd.setNumberOfColumns(2)
 	rxd.setRowCount(0)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS}, {DataType: DtyVCS}})
+	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, Length: 1}, {DataType: DtyVCS, Length: 1}})
 	bitset := common.NewBitSet(2)
 	bitset.SetBytes(0, []byte{0x03})
 	rxd.setBvcState(bitset, true)
@@ -409,7 +413,7 @@ func TestTTIrxd_UnmarshalFrom_ErrorCases(t *testing.T) {
 			tc.setup(rxd)
 			columnContexts := make([]columnContext, int(rxd.numberOfColumns))
 			for i := range columnContexts {
-				columnContexts[i].DataType = DtyVCS
+				columnContexts[i] = columnContext{DataType: DtyVCS, Length: 1}
 			}
 			rxd.setColumnContexts(columnContexts)
 			// Create the test marshaller with provided payload
@@ -445,7 +449,7 @@ func TestTTIrxd_UnmarshalFrom(t *testing.T) {
 	rxd.setRowCount(rowCount)
 	rxd.setPrevRow(nil)
 	rxd.setBvcState(nil, false)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS}, {DataType: DtyVCS}})
+	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, Length: 1}, {DataType: DtyVCS, Length: 1}})
 
 	// Attempt to unmarshal: should succeed with valid data
 	err := rxd.UnmarshalFrom(context.Background(), mar)
@@ -469,6 +473,106 @@ func TestTTIrxd_UnmarshalFrom(t *testing.T) {
 	want := [][]byte{{193, 2}, {97, 98, 99}}
 	if !reflect.DeepEqual(rowToBytes(rxd.row), want) {
 		t.Errorf("row data mismatch.\nGot:  %v\nWant: %v", rowToBytes(rxd.row), want)
+	}
+}
+
+/*
+TestTTIrxdZeroLengthResultColumnsDoNotConsumeFollowingColumns verifies that
+server-described zero-payload scalar columns are returned as SQL NULL without
+consuming the CLR framing of an adjacent typed column. It covers zero-length
+columns before and after typed values, plus a row containing only zero-length
+columns.
+*/
+func TestTTIrxdZeroLengthResultColumnsDoNotConsumeFollowingColumns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		columns []columnContext
+		payload []byte
+	}{
+		{
+			name: "zero column first",
+			columns: []columnContext{
+				{DataType: DtyVCS, Length: 0},
+				{DataType: DtyVCS, Length: 1},
+			},
+			payload: []byte{1, 0x42},
+		},
+		{
+			name: "zero column second",
+			columns: []columnContext{
+				{DataType: DtyVCS, Length: 1},
+				{DataType: DtyVCS, Length: 0},
+			},
+			payload: []byte{1, 0x42},
+		},
+		{
+			name: "all columns zero",
+			columns: []columnContext{
+				{DataType: DtyVCS, Length: 0},
+				{DataType: DtyNum, Length: 0},
+			},
+			payload: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rxd := newTTIrxd().(*tTIrxd)
+			rxd.setCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
+			rxd.setNumberOfColumns(common.UB4(len(tc.columns)))
+			rxd.setColumnContexts(tc.columns)
+
+			if err := rxd.UnmarshalFrom(ctx, createMarshaller(tc.payload, 0, 0)); err != nil {
+				t.Fatalf("UnmarshalFrom failed: %v", err)
+			}
+			if len(rxd.row) != len(tc.columns) {
+				t.Fatalf("row length = %d, want %d", len(rxd.row), len(tc.columns))
+			}
+			if rxd.row[0].data != nil && tc.columns[0].Length == 0 {
+				t.Fatalf("zero-length first column = %#v, want SQL NULL", rxd.row[0])
+			}
+			if rxd.row[1].data != nil && tc.columns[1].Length == 0 {
+				t.Fatalf("zero-length second column = %#v, want SQL NULL", rxd.row[1])
+			}
+			for i, column := range tc.columns {
+				if column.Length == 1 && !reflect.DeepEqual(rxd.row[i].data, common.B1Array{0x42}) {
+					t.Fatalf("typed column %d = %#v, want %v", i, rxd.row[i].data, common.B1Array{0x42})
+				}
+			}
+		})
+	}
+}
+
+/*
+TestTTIrxdBvcZeroLengthPresentColumnDoesNotConsumeFollowingColumn verifies the
+same no-wire-payload rule when BVC marks a zero-length column as present. The
+following typed column must still decode from its own CLR bytes.
+*/
+func TestTTIrxdBvcZeroLengthPresentColumnDoesNotConsumeFollowingColumn(t *testing.T) {
+	t.Parallel()
+	rxd := newTTIrxd().(*tTIrxd)
+	rxd.setCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
+	rxd.setNumberOfColumns(2)
+	rxd.setRowCount(1)
+	rxd.setPrevRow([]columnPayload{{}, {}})
+	rxd.setColumnContexts([]columnContext{
+		{DataType: DtyVCS, Length: 0},
+		{DataType: DtyVCS, Length: 1},
+	})
+	present := common.NewBitSet(2)
+	present.SetBytes(0, []byte{0x03})
+	rxd.setBvcState(present, true)
+
+	if err := rxd.UnmarshalFrom(context.Background(), createMarshaller([]byte{1, 0x42}, 0, 0)); err != nil {
+		t.Fatalf("UnmarshalFrom failed: %v", err)
+	}
+	if rxd.row[0].data != nil {
+		t.Fatalf("zero-length BVC column = %#v, want SQL NULL", rxd.row[0])
+	}
+	if !reflect.DeepEqual(rxd.row[1].data, common.B1Array{0x42}) {
+		t.Fatalf("typed BVC column = %#v, want %v", rxd.row[1].data, common.B1Array{0x42})
 	}
 }
 
@@ -555,7 +659,7 @@ func runBvcIntegration(t *testing.T, dump []string, expRows [][][]byte, noCols c
 			rxd.setPrevRow(prevRow)
 			columnContexts := make([]columnContext, int(noCols))
 			for i := range columnContexts {
-				columnContexts[i].DataType = DtyVCS
+				columnContexts[i] = columnContext{DataType: DtyVCS, Length: 1}
 			}
 			rxd.setColumnContexts(columnContexts)
 			// Step: Attempt to unmarshal row data
@@ -608,7 +712,7 @@ func TestTTIrxd_BvcPresentColumn_UnmarshalError(t *testing.T) {
 	bitset := common.NewBitSet(numCols)
 	bitset.SetBytes(0, []byte{0x01}) // Only column 0 marked present
 	rxd.setBvcState(bitset, true)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS}, {DataType: DtyVCS}})
+	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, Length: 1}, {DataType: DtyVCS, Length: 1}})
 
 	// Payload with only length byte, not enough data (forces error in _unmarshalScalarColumn)
 	payload := []byte{5}
@@ -637,7 +741,7 @@ func TestTTIrxd_BvcCarriedNullKeepsLobContextAligned(t *testing.T) {
 	rxd.setRowCount(2)
 	rxd.setPrevRow(testColumnRow([]common.B1Array{{0x11}, nil}))
 	rxd.setColumnContexts([]columnContext{
-		{DataType: DtyVCS},
+		{DataType: DtyVCS, Length: 1},
 		{DataType: DtyClob},
 	})
 
@@ -677,7 +781,7 @@ func TestTTIrxd_BvcCarriedClobPreservesLobContext(t *testing.T) {
 			sessCtx: common.NewSessionContext(),
 		},
 		resultMetadata: selectResultMetadata{columns: []columnContext{
-			{DataType: DtyVCS},
+			{DataType: DtyVCS, Length: 1},
 			{DataType: DtyClob},
 		}},
 	}
@@ -729,16 +833,14 @@ func testColumnRow(row []common.B1Array) []columnPayload {
 	return result
 }
 
-// TestTTIrxd_LongBindOrderingAndEncoderPairing verifies the explicit LONG-family
-// ordering rule: datatype.Long or datatype.LongRaw binds follow ordinary binds
-// while retaining encoder/payload pairing and OUT metadata. Each fixture
-// contains one LONG-family type. Large ordinary values deliberately remain in
-// the ordinary group; size-based postponement is outside this test's scope.
+// TestTTIrxd_LongBindOrderingAndEncoderPairing verifies that RXD follows a
+// supplied bind index order without losing its encoder/payload pairing. Each
+// fixture contains one LONG-family type and ordinary character/binary values.
 //
 // Test cases:
-//   - LONG: ordinary strings/bytes, NULL, and 40 KiB values stay first; LONG
-//     binds follow in their original relative order and use the LONG encoder.
-//   - LONG RAW: the same checks for LONG RAW binds, including its matching encoder.
+//   - LONG: ordinary values appear first; remaining binds follow supplied order
+//     and use the matching encoders.
+//   - LONG RAW: same checks for LONG RAW and its matching encoder.
 func TestTTIrxd_LongBindOrderingAndEncoderPairing(t *testing.T) {
 	t.Parallel()
 
@@ -747,52 +849,21 @@ func TestTTIrxd_LongBindOrderingAndEncoderPairing(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		goType     reflect.Type
-		value      any
-		emptyValue any
-		outDest    any
 		encoderTag byte
 	}{
 		{
 			name:       "LONG",
 			goType:     reflect.TypeFor[datatype.Long](),
-			value:      datatype.Long("long-a"),
-			emptyValue: datatype.Long(""),
-			outDest:    new(datatype.Long),
 			encoderTag: 0x03,
 		},
 		{
 			name:       "LONG_RAW",
 			goType:     reflect.TypeFor[datatype.LongRaw](),
-			value:      datatype.LongRaw{0xC0},
-			emptyValue: datatype.LongRaw(nil),
-			outDest:    new(datatype.LongRaw),
 			encoderTag: 0x04,
 		},
 	} {
-		// Check stable ordering with ordinary string/byte binds, SQL NULL,
-		// 40 KiB values, an empty typed value, and a pure OUT bind of this type.
-		longOut := extractBindValueMetadata(sql.Out{Dest: tc.outDest, In: false})
-		values := []encodedBindValue{
-			{payload: common.B1Array{0xA0}, metadata: extractBindValueMetadata(tc.value)},
-			{payload: common.B1Array{0xB0}, metadata: extractBindValueMetadata("ordinary-a")},
-			{payload: common.B1Array{0xC0}, metadata: extractBindValueMetadata(tc.value)},
-			{payload: common.B1Array{0xD0}, metadata: extractBindValueMetadata([]byte{0xD0})},
-			{payload: nil, metadata: extractBindValueMetadata(tc.emptyValue)},
-			{payload: nil, metadata: longOut},
-			{payload: nil, metadata: extractBindValueMetadata(nil)},
-			{payload: make(common.B1Array, 40_000), metadata: extractBindValueMetadata(strings.Repeat("x", 40_000))},
-			{payload: make(common.B1Array, 40_000), metadata: extractBindValueMetadata(make([]byte, 40_000))},
-		}
-		wantIndices := []int{1, 3, 6, 7, 8, 0, 2, 4, 5}
-		if got := orderedBindIndices(values); !reflect.DeepEqual(got, wantIndices) {
-			t.Fatalf("%s ordered bind indices = %v, want %v", tc.name, got, wantIndices)
-		}
-		if !values[5].metadata.isOutOnly || values[5].metadata.goType != tc.goType {
-			t.Fatalf("%s pure OUT metadata changed: %+v", tc.name, values[5].metadata)
-		}
-
-		// Check actual marshalling with a unique encoder tag so a type/payload
-		// mismatch is visible in the expected byte sequence.
+		// Unique encoder tags make a payload/metadata mismatch visible in the
+		// marshalled bytes.
 		rxd := newTTIrxd().(*tTIrxd)
 		rxd.setCodecFactory(bindCodecFactoryByGoType{
 			encoders: map[reflect.Type]*typeEncoder{
@@ -806,8 +877,11 @@ func TestTTIrxd_LongBindOrderingAndEncoderPairing(t *testing.T) {
 			{payload: common.B1Array{0xB1}, metadata: bindValueMetadata{goType: stringType}},
 			{payload: common.B1Array{0xC1}, metadata: bindValueMetadata{goType: tc.goType}},
 			{payload: common.B1Array{0xD1}, metadata: bindValueMetadata{goType: bytesType}},
+			{payload: common.B1Array{0xE1}, metadata: bindValueMetadata{goType: stringType}},
+			{payload: common.B1Array{0xF1}, metadata: bindValueMetadata{goType: bytesType}},
 		}
-		rxd.setBindValues(marshalValues)
+		bindOrder := []int{1, 3, 0, 2, 4, 5}
+		rxd.setBindValues(marshalValues, bindOrder)
 
 		buf, eng := NewMarshalEngineTest(common.BIG_ENDIAN, B2, Universal, 64)
 		if err := rxd.MarshalTo(context.Background(), eng); err != nil {
@@ -818,6 +892,8 @@ func TestTTIrxd_LongBindOrderingAndEncoderPairing(t *testing.T) {
 			0x02, 0xD1,
 			tc.encoderTag, 0xA1,
 			tc.encoderTag, 0xC1,
+			0x01, 0xE1,
+			0x02, 0xF1,
 		}
 		if got := buf.bytes[:buf.currentWritePosition]; !reflect.DeepEqual(got, wantBytes) {
 			t.Fatalf("%s marshalled bind order/pairing = %v, want %v", tc.name, got, wantBytes)
@@ -825,5 +901,97 @@ func TestTTIrxd_LongBindOrderingAndEncoderPairing(t *testing.T) {
 		if !reflect.DeepEqual(rxd.bindValues, marshalValues) {
 			t.Fatalf("%s MarshalTo mutated the source bind values", tc.name)
 		}
+		if !reflect.DeepEqual(rxd.bindOrder, bindOrder) {
+			t.Fatalf("%s MarshalTo mutated the bind order: got %v, want %v", tc.name, rxd.bindOrder, bindOrder)
+		}
+	}
+}
+
+// TestRXDBindDeferByteLimit verifies the RXD threshold follows the server's
+// negotiated 32K VARCHAR capability, using the standard limit when absent.
+//
+// Test cases:
+//   - Missing or disabled capability selects the 4,000-byte threshold.
+//   - Enabled capability selects the 32,767-byte threshold.
+func TestRXDBindDeferByteLimit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		capabilities map[string]common.Capability
+		want         common.UB4
+	}{
+		{
+			name: "capability_missing",
+			want: standardBindDeferByteLimit,
+		},
+		{
+			name: "capability_disabled",
+			capabilities: map[string]common.Capability{
+				kpccapRtbTtc32k: {},
+			},
+			want: standardBindDeferByteLimit,
+		},
+		{
+			name: "capability_enabled",
+			capabilities: map[string]common.Capability{
+				kpccapRtbTtc32k: {Value: 0x04, IsSet: true},
+			},
+			want: extendedBindDeferByteLimit,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := rxdBindDeferByteLimit(tc.capabilities); got != tc.want {
+				t.Fatalf("rxdBindDeferByteLimit() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestShouldDeferBind verifies OAC byte length, wire type, PL/SQL status,
+// and OUT direction determine whether an ordinary bind is deferred.
+//
+// Test cases:
+//   - Character and binary OACs defer only when maxLength exceeds the active threshold.
+//   - VECTOR, LONG RAW, pure OUT, and PL/SQL binds stay out of the size-based pass.
+//   - A multibyte Go string is classified using its encoded OAC byte length.
+func TestShouldDeferBind(t *testing.T) {
+	t.Parallel()
+	standardLimit := standardBindDeferByteLimit
+	extendedLimit := extendedBindDeferByteLimit
+	multibyte := strings.Repeat("🙂", 1_001)
+	multibyteLength := common.UB4(len([]byte(multibyte)))
+	for _, tc := range []struct {
+		name          string
+		metadata      bindValueMetadata
+		oac           common.Marshallable
+		statementKind sqlKind
+		limit         common.UB4
+		want          bool
+	}{
+		{name: "binary_below_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, standardLimit-1), limit: standardLimit},
+		{name: "binary_at_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, standardLimit), limit: standardLimit},
+		{name: "binary_above_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, standardLimit+1), limit: standardLimit, want: true},
+		{name: "character_below_standard", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, standardLimit-1), limit: standardLimit},
+		{name: "character_at_standard", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, standardLimit), limit: standardLimit},
+		{name: "character_above_standard", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, standardLimit+1), limit: standardLimit, want: true},
+		{name: "character_below_extended", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, extendedLimit-1), limit: extendedLimit},
+		{name: "character_at_extended", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, extendedLimit), limit: extendedLimit},
+		{name: "character_above_extended", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, extendedLimit+1), limit: extendedLimit, want: true},
+		{name: "binary_below_extended", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, extendedLimit-1), limit: extendedLimit},
+		{name: "binary_at_extended", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, extendedLimit), limit: extendedLimit},
+		{name: "binary_above_extended", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, extendedLimit+1), limit: extendedLimit, want: true},
+		{name: "vector_above_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyVec, standardLimit+1), limit: standardLimit},
+		{name: "long_raw_above_standard", metadata: extractBindValueMetadata(datatype.LongRaw{1}), oac: newTTIoac(DtyLbi, standardLimit+1), limit: standardLimit, want: true},
+		{name: "out_only_character", metadata: extractBindValueMetadata(sql.Out{Dest: new(string), In: false}), oac: newTTIoac(DtyVCS, standardLimit+1), limit: standardLimit},
+		{name: "plsql_character", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, standardLimit+1), statementKind: plsql, limit: standardLimit},
+		{name: "multibyte_string_uses_oac_bytes", metadata: extractBindValueMetadata(multibyte), oac: newTTIoac(DtyVCS, multibyteLength), limit: standardLimit, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := shouldDeferBind(tc.metadata, tc.oac, tc.statementKind, tc.limit); got != tc.want {
+				t.Fatalf("shouldDeferBind() = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }
