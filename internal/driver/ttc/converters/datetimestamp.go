@@ -98,7 +98,7 @@ func EncodeDate(v driver.Value) (driverCommon.B1Array, error) {
 	return driverCommon.B1Array{cent, yr, mon, day, hh, mm, ss}, nil
 }
 
-// DecodeDate interprets an Oracle 7-byte DATE in the server's time zone.
+// DecodeDate interprets an Oracle 7-byte DATE in the server's time zone and returns it in local time.
 func DecodeDate(b driverCommon.B1Array, serverTimeZoneDuration time.Duration) (time.Time, error) {
 	if len(b) != _dateLength {
 		return time.Time{}, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "DATE", "Decode", driverCommon.ReasonInvalidLength, strconv.Itoa(_dateLength))
@@ -111,8 +111,9 @@ func DecodeDate(b driverCommon.B1Array, serverTimeZoneDuration time.Duration) (t
 	hour := int(b[4]) - _hourBias
 	minute := int(b[5]) - _minuteBias
 	second := int(b[6]) - _secondBias
-	loc := time.FixedZone("", int(serverTimeZoneDuration/time.Second))
-	return time.Date(year, month, day, hour, minute, second, 0, loc), nil
+	utc := time.Date(year, month, day, hour, minute, second, 0, time.UTC)
+	utc = utc.Add(-serverTimeZoneDuration)
+	return utc.In(time.Local), nil
 }
 
 // Oracle TIMESTAMP (without timezone) is an 11-byte encoding:
@@ -172,6 +173,8 @@ func DecodeTimestamp(b driverCommon.B1Array) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	// DecodeDate used a zero offset, so UTC recovers the wire fields.
+	dt = dt.UTC()
 	return time.Date(dt.Year(), dt.Month(), dt.Day(), dt.Hour(), dt.Minute(), dt.Second(), int(ns), time.Local), nil
 }
 
@@ -271,6 +274,8 @@ func DecodeTimestampWithTimeZone(b driverCommon.B1Array) (time.Time, error) {
 	tzm := int(int8(int(minuteByte) - _tzMinuteBias))
 	offset := tzh*_timestampSecondsPerHour + tzm*_timestampSecondsPerMinute
 	loc := time.FixedZone("", offset)
+	// DecodeDate used a zero offset, so UTC recovers the wire fields.
+	dt = dt.UTC()
 	return time.Date(dt.Year(), dt.Month(), dt.Day(), dt.Hour(), dt.Minute(), dt.Second(), int(ns), loc), nil
 }
 
