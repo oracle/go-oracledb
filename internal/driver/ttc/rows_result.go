@@ -500,8 +500,8 @@ type ttcRowsRefCursor struct {
 	cursorID       driverCommon.SB4
 	cursorExecutor *refCursorExecutor
 	fetched        bool
-	closed   bool
-	closeErr error
+	closed         bool
+	closeErr       error
 }
 
 // ttcRowsRefCursorImplicitFetch exposes ordered implicit cursors as result sets.

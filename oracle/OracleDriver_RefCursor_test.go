@@ -48,7 +48,6 @@ import (
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 )
 
-
 // TestDriver_RefCursorOut verifies that datatype.Cursor exposes a REF CURSOR OUT
 // bind as standard database/sql rows.
 func TestDriver_RefCursorOut(t *testing.T) {
@@ -60,7 +59,7 @@ func TestDriver_RefCursorOut(t *testing.T) {
 		t.Fatalf("open test DB: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	doTestDriver_RefCursorOut(1, db , t )
+	doTestDriver_RefCursorOut(1, db, t)
 }
 
 // TestDriver_RefCursorOut verifies that datatype.Cursor exposes a REF CURSOR OUT
@@ -76,13 +75,13 @@ func TestDriver_RefCursorOut_leak(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	err = doTestDriver_RefCursorOut(10000, db, t)
 	if err != nil {
-		t.Fatalf("cursor loop test failed: %v",err)
+		t.Fatalf("cursor loop test failed: %v", err)
 	}
 }
 
 // TestDriver_RefCursorOut verifies that datatype.Cursor exposes a REF CURSOR OUT
 // bind as standard database/sql rows.
-func doTestDriver_RefCursorOut(loopCount int, db *sql.DB , t *testing.T) error {
+func doTestDriver_RefCursorOut(loopCount int, db *sql.DB, t *testing.T) error {
 	ctx := context.Background()
 	for range loopCount {
 		conn, err := db.Conn(ctx)

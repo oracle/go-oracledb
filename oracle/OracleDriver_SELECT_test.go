@@ -538,7 +538,7 @@ func TestDriver_Conn_Select_Query_cursor_leak(t *testing.T) {
 	}
 	defer db.Close()
 	var limit int = 10000
-	conn, err  := db.Conn(context.Background())
+	conn, err := db.Conn(context.Background())
 	if err != nil {
 		t.Fatalf("failed to grab a connection: %v", err)
 	}
