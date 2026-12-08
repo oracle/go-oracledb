@@ -497,9 +497,9 @@ func (r *ttcRows) ColumnTypeScanType(index int) reflect.Type {
 // ttcRowsRefCursor owns state specific to an already-open server REF CURSOR.
 type ttcRowsRefCursor struct {
 	*ttcRows
-	cursorID driverCommon.SB4
-	executor *refCursorExecutor
-	fetched  bool
+	cursorID       driverCommon.SB4
+	cursorExecutor *refCursorExecutor
+	fetched        bool
 	closed   bool
 	closeErr error
 }
@@ -520,19 +520,19 @@ func newRefCursorResultRows(rows *ttcRows, cursorID driverCommon.SB4) *ttcRowsRe
 // executor. The rows object owns the executor so a cursor has one fetch path.
 func newRefCursorRows(cursorID driverCommon.SB4, columns []columnContext) *ttcRowsRefCursor {
 	rows := newRefCursorResultRows(newTTCRows(columns), cursorID)
-	rows.executor = newRefCursorExecutor(cursorID, columns)
+	rows.cursorExecutor = newRefCursorExecutor(cursorID, columns)
 	return rows
 }
 
 // attachShelf supplies the shelf for row decoding, cursor cleanup, and fetching.
 func (r *ttcRowsRefCursor) attachShelf(shelf *ttiShelf[driverCommon.MessageType]) {
 	r.ttcRows.SetShelf(shelf)
-	r.executor.SetShelf(shelf)
+	r.cursorExecutor.SetShelf(shelf)
 }
 
-// attachSessionContext forwards the session context to the cursor's fetch executor.
+// attachSessionContext forwards the session context to the cursor's fetch cursorExecutor.
 func (r *ttcRowsRefCursor) attachSessionContext(sessCtx *driverCommon.SessionContext) {
-	r.executor.SetSessionContext(sessCtx)
+	r.cursorExecutor.SetSessionContext(sessCtx)
 }
 
 // Next delegates row decoding to the common rows implementation.
@@ -589,7 +589,7 @@ func (r *ttcRowsRefCursor) Fetch(ctx context.Context) error {
 	if !r.shelf.hasRefCursor(r) {
 		return common.NewOracleError(oracleErrors.RefCursorConnectionMismatch, nil)
 	}
-	if err := r.executor.Fetch(ctx, r); err != nil {
+	if err := r.cursorExecutor.Fetch(ctx, r); err != nil {
 		return err
 	}
 	r.fetched = true

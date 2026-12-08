@@ -178,7 +178,12 @@ func (c *connection) ExecContext(ctx context.Context, query string, args []drive
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
-	defer stmt.Close()
+	defer func() {
+		err := stmt.Close()
+		if err != nil {
+			common.Odl.Warn("Connection.ExecContext: failed to close statement", "error", err)
+		}
+	}()
 	result, execErr := stmt.ExecContext(ctx, args)
 	return result, c.shelf.LocalizeError(execErr)
 }
@@ -190,9 +195,14 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
+	defer func() {
+		err := stmt.Close()
+		if err != nil {
+			common.Odl.Warn("Connection.ExecContext: failed to close statement", "error", err)
+		}
+	}()
 	result, err := stmt.QueryContext(ctx, args)
 	if err != nil {
-		_ = stmt.Close()
 		return nil, c.shelf.LocalizeError(err)
 	}
 	return result, nil
