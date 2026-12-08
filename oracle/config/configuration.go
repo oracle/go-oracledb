@@ -157,9 +157,9 @@ type OracleConnectionProperties struct {
 	// Enable contains the Oracle Net ENABLE value, such as BROKEN.
 	Enable string `ns_name:"enable" help:"sets the Oracle Net ENABLE value"`
 
-	// CompressionLevels contains comma-separated Oracle Net compression levels
-	// or algorithms.
-	CompressionLevels string `ns_name:"compression_levels" validator:"validateStringList" help:"sets Oracle Net compression levels or algorithms"`
+	// CompressionLevels contains comma-separated Oracle Net compression levels.
+	// Accepted values are low and high.
+	CompressionLevels string `ns_name:"compression_levels" validator:"validateCompressionLevels" help:"sets Oracle Net compression levels (low or high)"`
 
 	// TypeOfService contains the Oracle Net type-of-service value.
 	TypeOfService string `ns_name:"type_of_service" help:"sets the Oracle Net type of service"`
@@ -1101,6 +1101,7 @@ func init() {
 	_fieldsValidators["validateDurationString"] = validateDurationString
 	_fieldsValidators["validateDurationSeconds"] = validateDurationSeconds
 	_fieldsValidators["validateStringList"] = validateStringList
+	_fieldsValidators["validateCompressionLevels"] = validateCompressionLevels
 	_fieldsValidators["validateLoggingLevel"] = validateLoggingLevel
 	_fieldsValidators["validateUserName"] = validateUserName
 	_fieldsValidators["validateServerType"] = validateServerType
@@ -1612,6 +1613,32 @@ func validateStringList(value reflect.Value, valueName string) (any, error) {
 			value, valueName, "string list")
 	}
 	return strings.Join(parseStringList(value.String()), ","), nil
+}
+
+// validateCompressionLevels normalizes a comma-separated Oracle Net compression
+// level list and accepts only low or high.
+//
+// Input:
+//   - value: comma-separated compression levels.
+//   - valueName: configuration field name used in validation errors.
+//
+// Output:
+//   - any: normalized comma-separated levels in lower case.
+//   - error: value is not a string or contains a level other than low or high.
+func validateCompressionLevels(value reflect.Value, valueName string) (any, error) {
+	if value.Kind() != reflect.String {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			value, valueName, []string{"low", "high"})
+	}
+	levels := parseStringList(value.String())
+	for index, level := range levels {
+		levels[index] = strings.ToLower(level)
+		if levels[index] != "low" && levels[index] != "high" {
+			return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+				level, valueName, []string{"low", "high"})
+		}
+	}
+	return strings.Join(levels, ","), nil
 }
 
 // parseStringList splits a comma-separated string and trims its non-empty items.

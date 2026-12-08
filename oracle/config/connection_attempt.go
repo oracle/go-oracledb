@@ -103,9 +103,10 @@ type TransportOptions struct {
 	AdditionalSettings map[string]string
 }
 
-// ConnectionAttempt is an immutable, resolved attempt to connect to one
-// database listener. It contains the selected address, effective transport
-// options, connect data, and effective driver configuration.
+// ConnectionAttempt is a resolved attempt to connect to one database listener.
+// It contains the selected address, effective transport options, connect data,
+// and effective driver configuration. Its SDU is updated after a successful
+// ACCEPT with the value negotiated with the server.
 type ConnectionAttempt struct {
 	// transportOptions contains the resolved transport and Oracle Net settings
 	// for this specific target. Its Host is the resolved IP when available, or
@@ -136,7 +137,7 @@ type ConnectionAttempt struct {
 	// addressGroup is the parent group (explicit ADDRESS_LIST or implicit group)
 	// containing the selected endpoint. It retains group policies and its full
 	// access-point list; accessPoint below identifies the one selected member.
-	addressGroup ConnectionAddressGroup
+	addressGroup ConnectionAddressList
 	// accessPoint is the selected ADDRESS within addressGroup. It retains the
 	// original DSN hostname and address-specific settings such as proxy and
 	// socket buffer overrides.
@@ -509,6 +510,20 @@ func (attempt *ConnectionAttempt) GetEffectiveConfig() *OracleDriverConfig {
 	return attempt.effectiveConfig.Clone()
 }
 
+// SetNegotiatedSDU updates this attempt with the SDU accepted by the server.
+// It changes the attempt-owned configuration snapshot, not the caller's base
+// configuration.
+//
+// Input:
+//   - attempt: the resolved connection attempt to update.
+//   - sdu: the negotiated SDU size in bytes.
+//
+// Output: none.
+func (attempt *ConnectionAttempt) SetNegotiatedSDU(sdu int) {
+	attempt.effectiveConfig.ConnectionProperties.Sdu = sdu
+	attempt.transportOptions.SDU = sdu
+}
+
 // GetDescription returns a deep copy of the selected description settings.
 //
 // Input:
@@ -526,9 +541,9 @@ func (attempt *ConnectionAttempt) GetDescription() ConnectionDescription {
 //   - attempt: the resolved connection attempt.
 //
 // Output:
-//   - ConnectionAddressGroup: the effective address group containing this target.
-func (attempt *ConnectionAttempt) GetAddressGroup() ConnectionAddressGroup {
-	return cloneConnectionAddressGroup(attempt.addressGroup)
+//   - ConnectionAddressList: the effective address group containing this target.
+func (attempt *ConnectionAttempt) GetAddressGroup() ConnectionAddressList {
+	return cloneConnectionAddressList(attempt.addressGroup)
 }
 
 // GetAccessPoint returns a deep copy of the selected remote access point.
@@ -1030,7 +1045,7 @@ type attemptPolicy struct {
 // attemptTarget identifies one access point and its address-group settings.
 type attemptTarget struct {
 	// group is the source address group.
-	group ConnectionAddressGroup
+	group ConnectionAddressList
 	// accessPoint is the selected endpoint.
 	accessPoint RemoteAccessPoint
 	// resolvedIP is the specific listener IP for this target; accessPoint.Host
@@ -1254,9 +1269,9 @@ func (iterator *ConnectionAttemptIterator) newDescriptionCursor(index int) (*des
 	}
 	// Step 2: flatten address groups into candidate targets while honoring each
 	// group's load-balance and failover settings.
-	groups := description.AddressGroups
-	if len(groups) == 0 && len(iterator.plans.Plan.AddressGroups) > 0 {
-		groups = iterator.plans.Plan.AddressGroups
+	groups := description.Addresses
+	if len(groups) == 0 && len(iterator.plans.Plan.Addresses) > 0 {
+		groups = iterator.plans.Plan.Addresses
 	}
 	targets := make([]attemptTarget, 0)
 	for _, group := range groups {
@@ -1343,7 +1358,7 @@ func (iterator *ConnectionAttemptIterator) resolveDescriptionConfig(cursor *desc
 //   - []attemptTarget: one target per resolved IP, or one hostname fallback.
 //   - error: invalid access-point configuration or context cancellation while
 //     preparing the attempt list.
-func (iterator *ConnectionAttemptIterator) resolveAccessPoint(group ConnectionAddressGroup, accessPoint RemoteAccessPoint, sourceRoute bool) ([]attemptTarget, error) {
+func (iterator *ConnectionAttemptIterator) resolveAccessPoint(group ConnectionAddressList, accessPoint RemoteAccessPoint, sourceRoute bool) ([]attemptTarget, error) {
 	// Validate and normalize each endpoint before DNS resolution so every
 	// generated target carries a complete protocol, host, and listener port.
 	if err := accessPoint.Validate(); err != nil {
@@ -1375,9 +1390,9 @@ func (iterator *ConnectionAttemptIterator) resolveAccessPoint(group ConnectionAd
 // newAttemptTarget copies the source settings into one independently resolved
 // target. The original hostname remains in accessPoint while resolvedIP
 // identifies the actual socket destination.
-func newAttemptTarget(group ConnectionAddressGroup, accessPoint RemoteAccessPoint, resolvedIP string, sourceRoute bool) attemptTarget {
+func newAttemptTarget(group ConnectionAddressList, accessPoint RemoteAccessPoint, resolvedIP string, sourceRoute bool) attemptTarget {
 	return attemptTarget{
-		group:       cloneConnectionAddressGroup(group),
+		group:       cloneConnectionAddressList(group),
 		accessPoint: cloneRemoteAccessPoint(accessPoint),
 		resolvedIP:  resolvedIP,
 		sourceRoute: sourceRoute,
@@ -1539,7 +1554,7 @@ func (iterator *ConnectionAttemptIterator) resolveSelectedTarget(cursor *descrip
 		connectData:        connectData,
 		connectDataSet:     connectDataSet,
 		description:        description,
-		addressGroup:       cloneConnectionAddressGroup(target.group),
+		addressGroup:       cloneConnectionAddressList(target.group),
 		accessPoint:        cloneRemoteAccessPoint(target.accessPoint),
 		policy:             cursor.policy,
 		additional:         additional,
@@ -2115,22 +2130,22 @@ func cloneConnectionDescription(description ConnectionDescription) ConnectionDes
 		connectData.StructuredSettings = cloneNestedStringMap(description.ConnectData.StructuredSettings)
 		clone.ConnectData = &connectData
 	}
-	clone.AddressGroups = make([]ConnectionAddressGroup, len(description.AddressGroups))
-	for i := range description.AddressGroups {
-		clone.AddressGroups[i] = cloneConnectionAddressGroup(description.AddressGroups[i])
+	clone.Addresses = make([]ConnectionAddressList, len(description.Addresses))
+	for i := range description.Addresses {
+		clone.Addresses[i] = cloneConnectionAddressList(description.Addresses[i])
 	}
 	clone.AdditionalSettings = cloneStringMap(description.AdditionalSettings)
 	return clone
 }
 
-// cloneConnectionAddressGroup returns an independent copy of an address group.
+// cloneConnectionAddressList returns an independent copy of an address group.
 //
 // Input:
 //   - group: address group, including access points and policy fields, to copy.
 //
 // Output:
-//   - ConnectionAddressGroup: a copy with independent pointers, slices, and maps.
-func cloneConnectionAddressGroup(group ConnectionAddressGroup) ConnectionAddressGroup {
+//   - ConnectionAddressList: a copy with independent pointers, slices, and maps.
+func cloneConnectionAddressList(group ConnectionAddressList) ConnectionAddressList {
 	clone := group
 	clone.Failover = cloneBoolPointer(group.Failover)
 	clone.LoadBalance = cloneBoolPointer(group.LoadBalance)

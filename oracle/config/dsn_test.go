@@ -44,10 +44,10 @@ func TestHandleDsnBuildsConnectionPlans(t *testing.T) {
 			t.Fatalf("description count = %d, want 1", len(plans.Plan.Descriptions))
 		}
 		description := plans.Plan.Descriptions[0]
-		if len(description.AddressGroups) != 1 || len(description.AddressGroups[0].AccessPoints) != 1 {
-			t.Fatalf("expected one normalized address group and access point, got %+v", description.AddressGroups)
+		if len(description.Addresses) != 1 || len(description.Addresses[0].AccessPoints) != 1 {
+			t.Fatalf("expected one normalized address group and access point, got %+v", description.Addresses)
 		}
-		accessPoint := description.AddressGroups[0].AccessPoints[0]
+		accessPoint := description.Addresses[0].AccessPoints[0]
 		if accessPoint.Protocol != driverCommon.ProtocolTCPS || accessPoint.Host != "db-ez.example.com" || accessPoint.Port != 2484 {
 			t.Fatalf("unexpected EZConnect access point: %+v", accessPoint)
 		}
@@ -245,11 +245,11 @@ func TestHandleDsnNormalizesEZConnectTargets(t *testing.T) {
 				t.Fatalf("description count = %d, want 1", len(plans.Plan.Descriptions))
 			}
 			description := plans.Plan.Descriptions[0]
-			if len(description.AddressGroups) != len(test.groups) {
-				t.Fatalf("address group count = %d, want %d", len(description.AddressGroups), len(test.groups))
+			if len(description.Addresses) != len(test.groups) {
+				t.Fatalf("address group count = %d, want %d", len(description.Addresses), len(test.groups))
 			}
 			for groupIndex, wantGroup := range test.groups {
-				gotGroup := description.AddressGroups[groupIndex]
+				gotGroup := description.Addresses[groupIndex]
 				if len(gotGroup.AccessPoints) != len(wantGroup) {
 					t.Fatalf("group %d access point count = %d, want %d", groupIndex, len(gotGroup.AccessPoints), len(wantGroup))
 				}
@@ -363,13 +363,13 @@ func TestHandleDsnParsesTNSDescriptionFields(t *testing.T) {
 	if description.AdditionalSettings["CUSTOM_DESCRIPTION"] != "description-value" {
 		t.Errorf("description additional settings = %v", description.AdditionalSettings)
 	}
-	if len(description.AddressGroups) != 3 {
-		t.Fatalf("address group count = %d, want 3", len(description.AddressGroups))
+	if len(description.Addresses) != 3 {
+		t.Fatalf("address group count = %d, want 3", len(description.Addresses))
 	}
-	if got := description.AddressGroups[0].AccessPoints[0]; got.Host != "192.0.2.51" || got.Port != 1521 || got.Protocol != driverCommon.ProtocolTCP || got.AdditionalSettings["CUSTOM_ADDRESS"] != "address-value" {
+	if got := description.Addresses[0].AccessPoints[0]; got.Host != "192.0.2.51" || got.Port != 1521 || got.Protocol != driverCommon.ProtocolTCP || got.AdditionalSettings["CUSTOM_ADDRESS"] != "address-value" {
 		t.Errorf("first direct ADDRESS = %+v", got)
 	}
-	group := description.AddressGroups[1]
+	group := description.Addresses[1]
 	assertBoolPointer("address-list load balance", group.LoadBalance, true)
 	assertBoolPointer("address-list failover", group.Failover, false)
 	assertBoolPointer("address-list source route", group.SourceRoute, true)
@@ -1569,11 +1569,11 @@ func TestHandleDsnParsesEZConnectAddressGroups(t *testing.T) {
 		t.Fatalf("descriptions = %d, want 1", len(plans.Plan.Descriptions))
 	}
 	description := plans.Plan.Descriptions[0]
-	if len(description.AddressGroups) != 2 {
-		t.Fatalf("address groups = %d, want 2", len(description.AddressGroups))
+	if len(description.Addresses) != 2 {
+		t.Fatalf("address groups = %d, want 2", len(description.Addresses))
 	}
 
-	firstGroup := description.AddressGroups[0].AccessPoints
+	firstGroup := description.Addresses[0].AccessPoints
 	if len(firstGroup) != 2 {
 		t.Fatalf("first group access points = %d, want 2", len(firstGroup))
 	}
@@ -1591,7 +1591,7 @@ func TestHandleDsnParsesEZConnectAddressGroups(t *testing.T) {
 		}
 	}
 
-	secondGroup := description.AddressGroups[1].AccessPoints
+	secondGroup := description.Addresses[1].AccessPoints
 	if len(secondGroup) != 1 {
 		t.Fatalf("second group access points = %d, want 1", len(secondGroup))
 	}

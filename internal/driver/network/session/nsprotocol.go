@@ -73,6 +73,9 @@ type networkSession struct {
 	// this session. Listener redirects inherit it before applying redirect
 	// DESCRIPTION and ADDRESS settings.
 	effectiveConfig *oracleconfig.OracleDriverConfig
+	// attempt lets a successful ACCEPT publish the negotiated SDU to the
+	// attempt config that the connector later passes to the driver.
+	attempt         *oracleconfig.ConnectionAttempt
 	sAtts           *sessionAtts
 	ntAdapter       transport.NTAdapter
 	cDataNVPair     interface{}
@@ -338,6 +341,9 @@ func (ns *networkSession) handleAccept(ctx context.Context, p *acceptPacket) err
 	if (p.flag0|p.flag1)&NSINAREQUIRED != 0 {
 		return common.NewOracleError(oracleErrors.UnsupportedFeature, nil,
 			"Native Network Encryption and Data Integrity")
+	}
+	if ns.attempt != nil {
+		ns.attempt.SetNegotiatedSDU(ns.sAtts.negotiatedSDU)
 	}
 	return nil
 }
@@ -622,6 +628,7 @@ func ConnectToAttempt(ctx context.Context, attempt *oracleconfig.ConnectionAttem
 	options := attempt.GetTransportOptions()
 	ns := newNetworkSession()
 	ns.effectiveConfig = attempt.GetEffectiveConfig()
+	ns.attempt = attempt
 	ns.sAtts = newSessionAtts()
 	ns.sAtts.setFrom(options)
 	attributes, err := ns.sAtts.prepare(options.Protocol)

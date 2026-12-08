@@ -77,7 +77,7 @@ func TestConnectionAttemptIteratorUsesResolvedIPForDownHostCache(t *testing.T) {
 		Host:     host,
 		Port:     1521,
 	}
-	group := ConnectionAddressGroup{}
+	group := ConnectionAddressList{}
 	targets := []attemptTarget{
 		newAttemptTarget(group, accessPoint, downIP, false),
 		newAttemptTarget(group, accessPoint, healthyIP, false),
@@ -195,7 +195,7 @@ func TestConnectionAttemptIteratorAppliesAddressGroupFailover(t *testing.T) {
 	t.Parallel()
 	groupFailover := false
 	plans := newAttemptTestPlans(ConnectionDescription{
-		AddressGroups: []ConnectionAddressGroup{
+		Addresses: []ConnectionAddressList{
 			{
 				Failover: &groupFailover,
 				AccessPoints: []RemoteAccessPoint{
@@ -507,7 +507,7 @@ func newAttemptTestPlans(descriptions ...ConnectionDescription) *ConnectionPlans
 			config.ConnectionProperties.LoadBalance = false
 			return config
 		}(),
-		Plan: ConnectionDescriptionPlan{
+		Plan: ConnectionDescriptionList{
 			Failover:     &failover,
 			LoadBalance:  &loadBalance,
 			Descriptions: descriptions,
@@ -525,8 +525,8 @@ func newAttemptTestDescription(hosts ...string) ConnectionDescription {
 		}
 	}
 	return ConnectionDescription{
-		AddressGroups: []ConnectionAddressGroup{{AccessPoints: accessPoints}},
-		ConnectData:   &ConnectData{ServiceName: "test-service"},
+		Addresses:   []ConnectionAddressList{{AccessPoints: accessPoints}},
+		ConnectData: &ConnectData{ServiceName: "test-service"},
 	}
 }
 

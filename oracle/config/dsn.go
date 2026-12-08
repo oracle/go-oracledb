@@ -365,21 +365,22 @@ type ConnectionPlans struct {
 	// explicitly empty values needed for precedence decisions.
 	queryConnectDataSet map[string]bool
 	// Plan contains the normalized DESCRIPTION_LIST or EZConnect alternatives.
-	Plan ConnectionDescriptionPlan
+	Plan ConnectionDescriptionList
 }
 
-// ConnectionDescriptionPlan contains the settings and alternatives found at
+// ConnectionDescriptionList contains the settings and alternatives found at
 // the DESCRIPTION_LIST level. A single DESCRIPTION or EZConnect DSN is
 // represented as a plan with one Description.
-type ConnectionDescriptionPlan struct {
-	// Failover controls whether connection attempts continue to later descriptions.
+type ConnectionDescriptionList struct {
+	// Failover controls whether connection attempts to continue to later descriptions.
 	Failover *bool `ns_name:"failover"`
 	// LoadBalance controls the initial order of descriptions.
 	LoadBalance *bool `ns_name:"load_balance"`
 	// SourceRoute indicates that the connection routes through multiple addresses.
 	SourceRoute *bool `ns_name:"source_route"`
-	// AddressGroups holds plan-level address groups when the descriptor provides them.
-	AddressGroups []ConnectionAddressGroup
+	// Addresses holds plan-level address groups when the descriptor provides them.
+	// TODO: check if we an have addr outside description.
+	Addresses []ConnectionAddressList
 	// Descriptions contains each DESCRIPTION or the normalized EZConnect target.
 	Descriptions []ConnectionDescription
 	// AdditionalSettings preserves unrecognized scalar settings at the plan level.
@@ -437,15 +438,16 @@ type ConnectionDescription struct {
 	ConnectData *ConnectData
 	// ConnectDataSet records which ConnectData members were explicitly specified.
 	ConnectDataSet map[string]bool
-	// AddressGroups contains this description's ordered ADDRESS_LIST or EZConnect groups.
-	AddressGroups []ConnectionAddressGroup
+	// Addresses contains this description's ordered ADDRESS_LIST or EZConnect groups.
+	// TODO : ConnectionAddressList -> ConnectionAddresses
+	Addresses []ConnectionAddressList
 	// AdditionalSettings preserves unrecognized scalar settings at description scope.
 	AdditionalSettings map[string]string
 }
 
-// ConnectionAddressGroup represents either an ADDRESS_LIST or the implicit
+// ConnectionAddressList represents either an ADDRESS_LIST or the implicit
 // group formed by direct ADDRESS children of a DESCRIPTION.
-type ConnectionAddressGroup struct {
+type ConnectionAddressList struct {
 	// Failover controls whether later access points in this group are tried.
 	Failover *bool `ns_name:"failover"`
 	// LoadBalance controls the initial order of access points in this group.
@@ -803,7 +805,7 @@ func HandleDsn(dsn string, drvConfig *OracleDriverConfig) (*ConnectionPlans, err
 	queryConnectDataSet := connectDataFieldsFromQuerySettings(baseConfig, querySettings)
 	// Step 4: parse the remaining target into one normalized plan, regardless
 	// of whether the input used EZConnect or a TNS descriptor.
-	var plan ConnectionDescriptionPlan
+	var plan ConnectionDescriptionList
 	var err error
 	if _isConnectDescriptorFormat(effectiveDSN) {
 		plan, err = handleConnectDescriptorFormatDsn(effectiveDSN)
@@ -872,50 +874,50 @@ func HandleRedirectDsn(dsn string, baseConfig *OracleDriverConfig) (*ConnectionP
 //   - dsn: TNS DESCRIPTION or DESCRIPTION_LIST text.
 //
 // Output:
-//   - ConnectionDescriptionPlan: plan policy, address groups, and normalized
+//   - ConnectionDescriptionList: plan policy, address groups, and normalized
 //     DESCRIPTION alternatives.
 //   - error: invalid descriptor structure, policy value, endpoint, or setting.
-func handleConnectDescriptorFormatDsn(dsn string) (ConnectionDescriptionPlan, error) {
+func handleConnectDescriptorFormatDsn(dsn string) (ConnectionDescriptionList, error) {
 	return handleConnectDescriptorFormatDsnWithConnectData(dsn, true)
 }
 
 // handleConnectDescriptorFormatDsnWithConnectData parses a TNS descriptor and
 // optionally requires each DESCRIPTION to provide CONNECT_DATA.
-func handleConnectDescriptorFormatDsnWithConnectData(dsn string, requireConnectData bool) (ConnectionDescriptionPlan, error) {
+func handleConnectDescriptorFormatDsnWithConnectData(dsn string, requireConnectData bool) (ConnectionDescriptionList, error) {
 	root, err := ParseConnectorDescriptor(dsn)
 	if err != nil {
-		return ConnectionDescriptionPlan{}, err
+		return ConnectionDescriptionList{}, err
 	}
 
-	plan := ConnectionDescriptionPlan{}
+	plan := ConnectionDescriptionList{}
 	switch root.Name {
 	case "ADDRESS":
 		accessPoint, parseErr := parseRemoteAccessPoint(root)
 		if parseErr != nil {
-			return ConnectionDescriptionPlan{}, parseErr
+			return ConnectionDescriptionList{}, parseErr
 		}
 		plan.Descriptions = append(plan.Descriptions, ConnectionDescription{
-			AddressGroups: []ConnectionAddressGroup{{AccessPoints: []RemoteAccessPoint{accessPoint}}},
+			Addresses: []ConnectionAddressList{{AccessPoints: []RemoteAccessPoint{accessPoint}}},
 		})
 	case "DESCRIPTION":
 		description, err := parseConnectionDescription(root)
 		if err != nil {
-			return ConnectionDescriptionPlan{}, err
+			return ConnectionDescriptionList{}, err
 		}
 		plan.Descriptions = append(plan.Descriptions, description)
 	case "DESCRIPTION_LIST":
 		_, remaining, assignErr := assignTaggedScalars(&plan, root)
 		if assignErr != nil {
-			return ConnectionDescriptionPlan{}, assignErr
+			return ConnectionDescriptionList{}, assignErr
 		}
 		for i := range remaining {
 			child := &remaining[i]
 			switch child.Name {
 			case "ADDRESS_LIST":
-				var group ConnectionAddressGroup
-				group, err = parseConnectionAddressGroup(child)
+				var group ConnectionAddressList
+				group, err = parseConnectionAddressList(child)
 				if err == nil {
-					plan.AddressGroups = append(plan.AddressGroups, group)
+					plan.Addresses = append(plan.Addresses, group)
 				}
 			case "DESCRIPTION":
 				var description ConnectionDescription
@@ -925,7 +927,7 @@ func handleConnectDescriptorFormatDsnWithConnectData(dsn string, requireConnectD
 				}
 			default:
 				if len(child.Children) != 0 {
-					return ConnectionDescriptionPlan{}, common.NewOracleError(oracleErrors.NamingContextError, nil, child.Name, "DESCRIPTION_LIST")
+					return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, child.Name, "DESCRIPTION_LIST")
 				}
 				if plan.AdditionalSettings == nil {
 					plan.AdditionalSettings = make(map[string]string)
@@ -933,22 +935,22 @@ func handleConnectDescriptorFormatDsnWithConnectData(dsn string, requireConnectD
 				plan.AdditionalSettings[child.Name] = child.Value
 			}
 			if err != nil {
-				return ConnectionDescriptionPlan{}, descriptorValueError(child, err)
+				return ConnectionDescriptionList{}, descriptorValueError(child, err)
 			}
 		}
 	default:
-		return ConnectionDescriptionPlan{}, common.NewOracleError(oracleErrors.NamingContextError, nil, root.Name, "DESCRIPTION or DESCRIPTION_LIST")
+		return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, root.Name, "DESCRIPTION or DESCRIPTION_LIST")
 	}
 
 	if len(plan.Descriptions) == 0 {
-		return ConnectionDescriptionPlan{}, common.NewOracleError(oracleErrors.NamingContextError, nil, root.Name, "DESCRIPTION")
+		return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, root.Name, "DESCRIPTION")
 	}
 	for _, description := range plan.Descriptions {
 		if requireConnectData && description.ConnectData == nil {
-			return ConnectionDescriptionPlan{}, common.NewOracleError(oracleErrors.NamingContextError, nil, "DESCRIPTION", "CONNECT_DATA")
+			return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, "DESCRIPTION", "CONNECT_DATA")
 		}
-		if len(description.AddressGroups) == 0 && len(plan.AddressGroups) == 0 {
-			return ConnectionDescriptionPlan{}, common.NewOracleError(oracleErrors.NamingContextError, nil, "DESCRIPTION", "ADDRESS or ADDRESS_LIST")
+		if len(description.Addresses) == 0 && len(plan.Addresses) == 0 {
+			return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, "DESCRIPTION", "ADDRESS or ADDRESS_LIST")
 		}
 	}
 	return plan, nil
@@ -974,7 +976,7 @@ func parseConnectionDescription(node *Node) (ConnectionDescription, error) {
 		if len(directAddresses) == 0 {
 			return
 		}
-		description.AddressGroups = append(description.AddressGroups, ConnectionAddressGroup{
+		description.Addresses = append(description.Addresses, ConnectionAddressList{
 			AccessPoints: directAddresses,
 		})
 		directAddresses = nil
@@ -987,12 +989,18 @@ func parseConnectionDescription(node *Node) (ConnectionDescription, error) {
 		var err error
 		switch child.Name {
 		case "COMPRESSION_LEVELS":
+			var levels []string
 			for _, level := range child.Children {
 				if level.Name != "LEVEL" {
 					return ConnectionDescription{}, common.NewOracleError(oracleErrors.NamingContextError, nil, level.Name, "COMPRESSION_LEVELS")
 				}
-				description.CompressionLevels = append(description.CompressionLevels, level.Value)
+				levels = append(levels, level.Value)
 			}
+			validated, validationErr := validateCompressionLevels(reflect.ValueOf(strings.Join(levels, ",")), "COMPRESSION_LEVELS")
+			if validationErr != nil {
+				return ConnectionDescription{}, descriptorValueError(child, validationErr)
+			}
+			description.CompressionLevels = parseStringList(validated.(string))
 		case "SECURITY":
 			description.Security, description.SecuritySet, err = parseSecurity(child)
 		case "CONNECT_DATA":
@@ -1005,10 +1013,10 @@ func parseConnectionDescription(node *Node) (ConnectionDescription, error) {
 			}
 		case "ADDRESS_LIST":
 			flushDirectAddresses()
-			var group ConnectionAddressGroup
-			group, err = parseConnectionAddressGroup(child)
+			var group ConnectionAddressList
+			group, err = parseConnectionAddressList(child)
 			if err == nil {
-				description.AddressGroups = append(description.AddressGroups, group)
+				description.Addresses = append(description.Addresses, group)
 			}
 		default:
 			if len(child.Children) != 0 {
@@ -1027,19 +1035,19 @@ func parseConnectionDescription(node *Node) (ConnectionDescription, error) {
 	return description, nil
 }
 
-// parseConnectionAddressGroup parses an ADDRESS_LIST and its scoped settings.
+// parseConnectionAddressList parses an ADDRESS_LIST and its scoped settings.
 //
 // Input:
 //   - node: ADDRESS_LIST node containing group policy and ADDRESS children.
 //
 // Output:
-//   - ConnectionAddressGroup: parsed policy, endpoints, and additional settings.
+//   - ConnectionAddressList: parsed policy, endpoints, and additional settings.
 //   - error: invalid group value, nested structure, or missing ADDRESS child.
-func parseConnectionAddressGroup(node *Node) (ConnectionAddressGroup, error) {
-	group := ConnectionAddressGroup{}
+func parseConnectionAddressList(node *Node) (ConnectionAddressList, error) {
+	group := ConnectionAddressList{}
 	_, remaining, err := assignTaggedScalars(&group, node)
 	if err != nil {
-		return ConnectionAddressGroup{}, err
+		return ConnectionAddressList{}, err
 	}
 	for i := range remaining {
 		child := &remaining[i]
@@ -1048,12 +1056,12 @@ func parseConnectionAddressGroup(node *Node) (ConnectionAddressGroup, error) {
 			var address RemoteAccessPoint
 			address, err = parseRemoteAccessPoint(child)
 			if err != nil {
-				return ConnectionAddressGroup{}, descriptorValueError(child, err)
+				return ConnectionAddressList{}, descriptorValueError(child, err)
 			}
 			group.AccessPoints = append(group.AccessPoints, address)
 		default:
 			if len(child.Children) != 0 {
-				return ConnectionAddressGroup{}, common.NewOracleError(oracleErrors.NamingContextError, nil, child.Name, "ADDRESS_LIST")
+				return ConnectionAddressList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, child.Name, "ADDRESS_LIST")
 			}
 			if group.AdditionalSettings == nil {
 				group.AdditionalSettings = make(map[string]string)
@@ -1062,7 +1070,7 @@ func parseConnectionAddressGroup(node *Node) (ConnectionAddressGroup, error) {
 		}
 	}
 	if len(group.AccessPoints) == 0 {
-		return ConnectionAddressGroup{}, common.NewOracleError(oracleErrors.NamingContextError, nil, node.Name, "ADDRESS")
+		return ConnectionAddressList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, node.Name, "ADDRESS")
 	}
 	return group, nil
 }
@@ -1495,23 +1503,23 @@ func descriptorValueError(node *Node, err error) error {
 //   - dsn: EZConnect target text with host groups and optional service settings.
 //
 // Output:
-//   - ConnectionDescriptionPlan: one normalized description containing the
+//   - ConnectionDescriptionList: one normalized description containing the
 //     EZConnect targets and connect data.
 //   - error: invalid EZConnect host, protocol, or port data.
-func handleEasyConnectDescriptorFormatDsn(dsn string) (ConnectionDescriptionPlan, error) {
+func handleEasyConnectDescriptorFormatDsn(dsn string) (ConnectionDescriptionList, error) {
 	accessPoints, serverType, err := parseEazyConnectDescriptor(dsn)
 	if err != nil {
-		return ConnectionDescriptionPlan{}, err
+		return ConnectionDescriptionList{}, err
 	}
 	description := ConnectionDescription{}
 	for _, group := range accessPoints.addressGroups {
-		addressGroup := ConnectionAddressGroup{}
+		addressGroup := ConnectionAddressList{}
 		for _, host := range group.hosts {
 			port := 0
 			if host.port != "" {
 				port, err = strconv.Atoi(host.port)
 				if err != nil {
-					return ConnectionDescriptionPlan{}, err
+					return ConnectionDescriptionList{}, err
 				}
 			}
 			accessPoint := RemoteAccessPoint{
@@ -1520,11 +1528,11 @@ func handleEasyConnectDescriptorFormatDsn(dsn string) (ConnectionDescriptionPlan
 				Port:     port,
 			}
 			if err := accessPoint.Validate(); err != nil {
-				return ConnectionDescriptionPlan{}, err
+				return ConnectionDescriptionList{}, err
 			}
 			addressGroup.AccessPoints = append(addressGroup.AccessPoints, accessPoint)
 		}
-		description.AddressGroups = append(description.AddressGroups, addressGroup)
+		description.Addresses = append(description.Addresses, addressGroup)
 	}
 	if len(accessPoints.addressGroups) == 1 && len(accessPoints.addressGroups[0].hosts) > 1 {
 		value := true
@@ -1553,7 +1561,7 @@ func handleEasyConnectDescriptorFormatDsn(dsn string) (ConnectionDescriptionPlan
 		description.ConnectData = connectData
 		description.ConnectDataSet = connectDataSet
 	}
-	return ConnectionDescriptionPlan{
+	return ConnectionDescriptionList{
 		Descriptions: []ConnectionDescription{description},
 	}, nil
 }
