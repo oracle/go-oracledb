@@ -220,8 +220,12 @@ func TestDriver_Vector_SpecialFloatValues(t *testing.T) {
 				t.Run(special.name, func(t *testing.T) {
 					_, err := db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (id, vec) VALUES (:1, :2)", tc.table), 1, tc.makeValue(special.value))
 					var oracleErr interface{ ErrorCode() string }
-					if !errors.As(err, &oracleErr) || oracleErr.ErrorCode() != "ORA-51805" {
-						t.Fatalf("insert %s: got error %v, want ORA-51805", special.name, err)
+					if !errors.As(err, &oracleErr) {
+						t.Fatalf("insert %s: got error %v, want Oracle VECTOR error", special.name, err)
+					}
+					// Depending on the server, infinity can fail during value or norm validation.
+					if code := oracleErr.ErrorCode(); code != "ORA-51805" && !(math.IsInf(special.value, 0) && code == "ORA-51807") {
+						t.Fatalf("insert %s: unexpected Oracle error %v", special.name, err)
 					}
 				})
 			}
