@@ -865,7 +865,7 @@ func init() {
 		common.Odl.Warn("Failed to register BINARY_FLOAT encoder", "error", err)
 	}
 	if err := EncoderRegistry.Register(encoderKey{dtyType: common.DtyIbFloat, goType: reflect.TypeOf(float64(0))}, MinTTCProtocolVersion, newCLRBindEncoder(func(v driver.Value) (driverCommon.B1Array, error) {
-		encoded, err := converters.EncodeBinaryFloat(v)
+		encoded, err := converters.EncodeBinaryFloat(float32(v.(float64)))
 		return driverCommon.B1Array(encoded), err
 	})); err != nil {
 		common.Odl.Warn("Failed to register BINARY_FLOAT encoder", "error", err)
@@ -884,6 +884,23 @@ func init() {
 	}
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.Cursor]()}, MinTTCProtocolVersion, newTypeEncoder(converters.EncodeNull, wrapRefCursorColumn)); err != nil {
 		common.Odl.Warn("Failed to register REF CURSOR encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorFloat64(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorFloat64)); err != nil {
+		common.Odl.Warn("Failed to register VectorFloat64 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorFloat32(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorFloat32)); err != nil {
+		common.Odl.Warn("Failed to register VectorFloat32 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorInt8(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorInt8)); err != nil {
+		common.Odl.Warn("Failed to register VectorInt8 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorBinary(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorBinary)); err != nil {
+		common.Odl.Warn("Failed to register VectorBinary encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[converters.BinaryDoubleBind]()}, MinTTCProtocolVersion, newCLRBindEncoder(func(v driver.Value) (driverCommon.B1Array, error) {
+		return converters.EncodeBinaryDouble(float64(v.(converters.BinaryDoubleBind)))
+	})); err != nil {
+		common.Odl.Warn("Failed to register binary double encoder", "error", err)
 	}
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(time.Time{})}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeTimestampWithTimeZone)); err != nil {
 		common.Odl.Warn("Failed to register time.Time encoder", "error", err)
@@ -926,9 +943,22 @@ func init() {
 	if err != nil {
 		common.Odl.Warn("Failed to register string bool (v>=18) encoder", "error", err)
 	}
+	// LONG and LONG RAW encoder entry
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.Long]()}, MinTTCProtocolVersion,
+		newCLRBindEncoder(func(value driver.Value) (driverCommon.B1Array, error) {
+			return converters.EncodeVarchar(string(value.(datatype.Long)))
+		})); err != nil {
+		common.Odl.Warn("Failed to register LONG encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.LongRaw]()}, MinTTCProtocolVersion,
+		newCLRBindEncoder(func(value driver.Value) (driverCommon.B1Array, error) {
+			return converters.EncodeBinary([]byte(value.(datatype.LongRaw)))
+		})); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW encoder", "error", err)
+	}
 
 	// Register default decoders with explicit wire readers. Scalar types use CLR;
-	// CLOB, JSON, and BLOB supply their specialized framing readers.
+	// CLOB, JSON, BLOB, and VECTOR supply their specialized framing readers.
 	if err := DecoderRegistry.Register(common.DtyNum, MinTTCProtocolVersion,
 		newTypeDecoder(
 			DecodeNumberColumn,
@@ -1035,6 +1065,20 @@ func init() {
 		decodeNamedTypeColumn, decodeNullNamedTypeColumn, GetScanTypeForBinaryColumn, unwrapNamedTypeColumn)); err != nil {
 		common.Odl.Warn("Failed to register internal named-type decoder", "error", err)
 	}
+	if err := DecoderRegistry.Register(common.DtyVec, MinTTCProtocolVersion, newTypeDecoder(
+		DecodeVectorColumn, GetScanTypeForVectorColumn, unwrapVectorColumn)); err != nil {
+		common.Odl.Warn("Failed to register VECTOR decoder", "error", err)
+	}
+
+	// LONG and LONG RAW decoder entry
+	if err := DecoderRegistry.Register(common.DtyLng, MinTTCProtocolVersion, newTypeDecoder(DecodeVarcharColumn,
+		GetScanTypeForVarcharColumn, unwrapLongColumn)); err != nil {
+		common.Odl.Warn("Failed to register LONG decoder", "error", err)
+	}
+	if err := DecoderRegistry.Register(common.DtyLbi, MinTTCProtocolVersion, newTypeDecoder(DecodeBinaryColumn,
+		GetScanTypeForBinaryColumn, unwrapLongColumn)); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW decoder", "error", err)
+	}
 
 	if err := DecoderRegistry.Register(common.DtyClob, MinTTCProtocolVersion,
 		newTypeDecoder(DecodeClob, GetScanTypeForCLOBColumn, unwrapClobColumn)); err != nil {
@@ -1119,8 +1163,36 @@ func init() {
 	if err := BindOacRegistry.Register(reflect.TypeOf(float64(0)), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacNumber, maxLength: converters.MaxNumberLength, scale: driverCommon.SB1(NumberScaleFloatSentinel)}); err != nil {
 		common.Odl.Warn("Failed to register float64 bind OAC", "error", err)
 	}
+	if err := BindOacRegistry.Register(reflect.TypeFor[converters.BinaryDoubleBind](), MinTTCProtocolVersion, bindOacType{
+		bindOacFunc: func(bindValueMetadata, driverCommon.UB4) (driverCommon.Marshallable, error) {
+			return newTTIoac(common.DtyIbDouble, converters.MaxBinaryDoubleLength), nil
+		},
+		maxLength: converters.MaxBinaryDoubleLength,
+	}); err != nil {
+		common.Odl.Warn("Failed to register binary double bind OAC", "error", err)
+	}
 	if err := BindOacRegistry.Register(reflect.TypeOf([]byte(nil)), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacBytes, maxLength: 32767}); err != nil {
 		common.Odl.Warn("Failed to register []byte bind OAC", "error", err)
+	}
+	for _, vectorType := range []reflect.Type{
+		reflect.TypeOf(datatype.VectorFloat64(nil)),
+		reflect.TypeOf(datatype.VectorFloat32(nil)),
+		reflect.TypeOf(datatype.VectorInt8(nil)),
+		reflect.TypeOf(datatype.VectorBinary(nil)),
+	} {
+		if err := BindOacRegistry.Register(vectorType, MinTTCProtocolVersion, bindOacType{
+			bindOacFunc: newTTIOacVectorBind,
+			maxLength:   converters.MaxVarcharLength,
+		}); err != nil {
+			common.Odl.Warn("Failed to register VECTOR bind OAC", "goType", vectorType, "error", err)
+		}
+	}
+	// LONG and LONG RAW bind OACs
+	if err := BindOacRegistry.Register(reflect.TypeFor[datatype.Long](), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacLong, maxLength: converters.MaxLongValueLength}); err != nil {
+		common.Odl.Warn("Failed to register LONG bind OAC", "error", err)
+	}
+	if err := BindOacRegistry.Register(reflect.TypeFor[datatype.LongRaw](), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacLongRaw, maxLength: converters.MaxLongValueLength}); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW bind OAC", "error", err)
 	}
 
 	if err := BindOacRegistry.Register(reflect.TypeOf(nil), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacNull, maxLength: converters.MaxNullLength}); err != nil {
@@ -1160,11 +1232,20 @@ func init() {
 	if err := DefineOacRegistry.Register(common.DtyBlob, MinTTCProtocolVersion, newTTIOacBlobDefine); err != nil {
 		common.Odl.Warn("Failed to register BLOB define OAC", "error", err)
 	}
+	if err := DefineOacRegistry.Register(common.DtyVec, MinTTCProtocolVersion, newTTIOacVectorDefine); err != nil {
+		common.Odl.Warn("Failed to register VECTOR define OAC", "error", err)
+	}
 
 	if err := DefineOacRegistry.Register(common.DtyVCS, MinTTCProtocolVersion, func(columnContext columnContext, _ driverCommon.UB4) driverCommon.Marshallable {
 		return newTTIOacVarcharDefine(columnContext)
 	}); err != nil {
 		common.Odl.Warn("Failed to register VARCHAR define OAC", "error", err)
+	}
+	if err := DefineOacRegistry.Register(common.DtyLng, MinTTCProtocolVersion, newTTIOacLongDefine); err != nil {
+		common.Odl.Warn("Failed to register LONG define OAC", "error", err)
+	}
+	if err := DefineOacRegistry.Register(common.DtyLbi, MinTTCProtocolVersion, newTTIOacLongRawDefine); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW define OAC", "error", err)
 	}
 
 	_sqlKindMap["select"] = select_

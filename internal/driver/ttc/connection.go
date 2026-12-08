@@ -42,11 +42,14 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"reflect"
 
@@ -108,10 +111,11 @@ func newConnection(
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
 	conn.shelf.registerCancelExecution(conn.cancelCurrentExecution)
-	if err := conn._registerServerTimezoneOffset(ctx); err != nil {
-		return nil, err
+	if !conn.shelf.hasServerTimeZoneDuration() {
+		if err := conn._registerServerTimezoneDuration(ctx); err != nil {
+			return nil, err
+		}
 	}
-
 	return conn, nil
 }
 
@@ -227,14 +231,61 @@ func fetchSessionCursor(ctx context.Context, shelf *ttiShelf[driverCommon.Messag
 // cancelCurrentExecution sends a request to the database to cancel the current
 // operation
 func (c *connection) cancelCurrentExecution(ctx context.Context) error {
-	if err := c.ns.CancelOperation(ctx); err != nil {
-		// If an error occurs during cancellation, mark the connection as invalid so that
-		// it will be dropped form the pool
-		c._isValid = false
-		e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
-		return c.shelf.LocalizeError(e)
+	properties := c.shelf.GetConnectionProperties()
+	// If a statement cancellation timeout has been set, try to cancel the
+	// current operation
+	if properties.GetStatementCancellationTimeout() > 0 {
+		common.Odl.Debug("context cancelled, start statement cancellation")
+
+		statementCancellationTimeout := time.Duration(properties.GetStatementCancellationTimeout()) * time.Second
+		cancelContext, cancel := context.WithTimeout(context.Background(), statementCancellationTimeout)
+		defer cancel()
+
+		if err := c.ns.CancelOperation(cancelContext); err != nil {
+			// If an error occurs during cancellation, mark the connection as
+			// invalid so that it will be dropped form the pool
+			common.Odl.Debug("Statement cancellation failed, invalidate conection")
+			c._isValid = false
+			e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
+			return c.shelf.LocalizeError(e)
+		}
+
+		msg, err := c.shelf.GetMessageStreamer().Pull(cancelContext, TTIOER)
+		if err != nil {
+			// If an error occurs while retrieving the response, mark the
+			// connection as invalid so that it will be dropped form the pool
+			c._isValid = false
+			if errors.Is(err, cancelContext.Err()) {
+				common.Odl.Debug("The cancellation timed out before the result was received, connection invalidated")
+				// if the context was cancelled, return the original context
+				// cancellation error
+				return ctx.Err()
+			} else {
+				// return the error
+				common.Odl.Debug("An error occurred while reading the results of statement cancellation, connection invalidated")
+				return c.shelf.LocalizeError(err)
+			}
+		}
+		// get the operation cancelled by user error and return it
+		err = msg.(tTIOerIface).getError()
+		if err == nil {
+			common.Odl.Debug("TTIOER message received after statement cancellation was not an error, connection invalidated")
+			// after a cancel execution the TTIOER message should be an errror
+			// if it is not, return a protocol violation and invalidate the
+			// connection
+			c._isValid = false
+			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, ctx.Err()))
+		}
+		// Return the error to the calling statement
+		common.Odl.Debug("TTIOER message received after statement cancellation, return the message to the statement so that it can be handled")
+		return c.shelf.LocalizeError(err)
 	}
-	return nil
+	// cancellation was not attempted, force disconnect
+	common.Odl.Debug("Statement cancellation timeout is 0, do not try to cancel just invalidate the connection")
+	c._isValid = false
+	// ungracefully close the connection
+	c.close(false)
+	return ctx.Err()
 }
 
 // connectionStatusProvider is implemented by messages that may receive
@@ -367,18 +418,22 @@ func (c *connection) notify(event eventType, e eventData) {
 	}
 }
 
-// CheckNamedValue allows sql.Out binds to pass through database/sql conversion.
-// For all other values, we delegate back to database/sql default conversion.
+// CheckNamedValue handles binds that need driver-specific conversion.
 func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
 	return c.shelf.LocalizeError(checkNamedValue(nv))
 }
 
-// checkNamedValue validates sql.Out destinations and returns shelf-localized
-// Oracle errors for binding problems.
+// checkNamedValue preserves driver-native bind values, validates sql.Out
+// destinations, and returns Oracle errors for invalid output binds.
 func checkNamedValue(nv *driver.NamedValue) error {
-	// Rows.GetRows passes an already-decoded driver.Rows to the internal
-	// refcursor statement executor. This is not a REF CURSOR OUT-bind destination.
-	if _, ok := nv.Value.(driver.Rows); ok {
+	if nv == nil {
+		return driver.ErrSkip
+	}
+	// Preserve named driver values that require a registered encoder. Add future
+	// native bind types here instead of giving each type its own checker.
+	switch nv.Value.(type) {
+	case datatype.VectorFloat64, datatype.VectorFloat32,
+		datatype.VectorInt8, datatype.VectorBinary, datatype.Long, datatype.LongRaw, driver.Rows:
 		return nil
 	}
 	// Named SQL types carry their own TOID/version metadata and must bypass
@@ -388,9 +443,6 @@ func checkNamedValue(nv *driver.NamedValue) error {
 	}
 	if out, ok := nv.Value.(sql.Out); ok {
 		if isADTBindDestination(out.Dest) || isRefCursorDestination(out.Dest) {
-			return nil
-		}
-		if isRefCursorDestination(out.Dest) {
 			return nil
 		}
 		// REF CURSOR OUT binds must use datatype.Cursor, not the driver.Rows
@@ -423,6 +475,22 @@ func checkNamedValue(nv *driver.NamedValue) error {
 		_, err := driver.DefaultParameterConverter.ConvertValue(out.Dest)
 		return err
 	}
+	// Keep unsigned values that database/sql cannot fit in int64.
+	for value := reflect.ValueOf(nv.Value); value.IsValid(); value = value.Elem() {
+		if _, ok := value.Interface().(driver.Valuer); ok {
+			return driver.ErrSkip
+		}
+		switch value.Kind() {
+		case reflect.Pointer:
+			continue
+		case reflect.Uint, reflect.Uint64:
+			if u := value.Uint(); u > math.MaxInt64 {
+				nv.Value = u
+				return nil
+			}
+		}
+		break
+	}
 	return driver.ErrSkip
 }
 
@@ -450,7 +518,7 @@ func isADTBindDestination(v any) bool {
 	}
 }
 
-func (c *connection) _registerServerTimezoneOffset(ctx context.Context) error {
+func (c *connection) _registerServerTimezoneDuration(ctx context.Context) error {
 	// DBTIMEZONE can return either a region name or an offset; TZ_OFFSET normalizes
 	// both forms to the +/-HH:MM format expected by parseTimeZone.
 	rows, err := c.QueryContext(ctx, "SELECT TZ_OFFSET(DBTIMEZONE) FROM SYS.DUAL", nil)
@@ -465,11 +533,11 @@ func (c *connection) _registerServerTimezoneOffset(ctx context.Context) error {
 		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "retrieve"))
 	}
 	serverTimeZoneValue := values[0].(string)
-	TZH, TZM, err := parseTimeZone(serverTimeZoneValue)
+	serverTimeZoneDuration, err := parseTimeZone(serverTimeZoneValue)
 	if err != nil {
 		return err
 	}
-	c.shelf.registerServerTimeZoneOffset(int16(TZH*3600 + TZM*60))
+	c.shelf.registerServerTimeZoneDuration(serverTimeZoneDuration)
 	return nil
 }
 
@@ -479,10 +547,9 @@ func (c *connection) _registerServerTimezoneOffset(ctx context.Context) error {
 //   - timezone: The timezone string to parse.
 //
 // Returns:
-//   - hours: The parsed hour offset.
-//   - minutes: The parsed minute offset.
+//   - duration: The parsed signed timezone offset.
 //   - err: An error describing why parsing failed, or nil on success.
-func parseTimeZone(timezone string) (int, int, error) {
+func parseTimeZone(timezone string) (time.Duration, error) {
 	var sign int = 1
 	trimmedTimezone := timezone
 	if strings.HasPrefix(trimmedTimezone, "-") {
@@ -494,19 +561,26 @@ func parseTimeZone(timezone string) (int, int, error) {
 
 	items := strings.Split(trimmedTimezone, ":")
 	if len(items) != 2 {
-		return 0, 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, nil, "parse")
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, nil, "parse")
 	}
 
 	TZH, err := strconv.Atoi(items[0])
 	if err != nil {
-		return 0, 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
 	}
 	TZM, err := strconv.Atoi(items[1])
 	if err != nil {
-		return 0, 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
 	}
 
-	return sign * TZH, sign * TZM, nil
+	duration, err := time.ParseDuration(strconv.Itoa(TZH) + "h" + strconv.Itoa(TZM) + "m")
+	if err != nil {
+		return 0, common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "parse")
+	}
+	if sign < 0 {
+		duration = -duration
+	}
+	return duration, nil
 }
 
 // handleSessionPropertyChange applies a sessionless transaction state change

@@ -8,19 +8,21 @@ Oracle Database Driver for Go is a native Go driver for Go's [database/sql](http
 ## Features
   - Native Go implementation of Go's [sql/driver](https://pkg.go.dev/database/sql/driver) package
   - Supports Oracle Database versions: 19c and higher
-  - Authentication: 
-    - username and password authentication
-    - token authentication
   - Data source: supports Connect Descriptor and EZConnect
   - Protocols: TCP and TCPS
-  - Transactions: standard and [sessionless](documentation/sessionless_transactions.md)
-  - Statements with in parameters and out parameters (using `sql.Out`)
   - PL/SQL In/Out parameters (using `sql.Out`)
-  - Inband notifications
-  - Native Oracle JSON support via `github.com/oracle/go-oracledb/v26/oracle/datatype/json`
+  - Statements with in parameters and out parameters (using `sql.Out`)
+  - Native dense VECTOR support using `github.com/oracle/go-oracledb/v26/oracle/datatype`
   - BLOB support using prefetch and returning `[]byte`
   - CLOB support using prefetch and returning `string`
-
+  - Native Oracle [JSON support](documentation/json.md) via `github.com/oracle/go-oracledb/v26/oracle/datatype/json`
+  - Return query results from PL/SQL [REF_CURSORS](documentation/refcursor.md)
+  - [Authentication](documentation/authentication.md): 
+    - username and password authentication
+    - token authentication
+  - Transactions: standard and [sessionless](documentation/sessionless_transactions.md)
+  - Inband notifications
+  - Oracle `LONG` and `LONG RAW` support with materialized Go values
 
 ## Installation
 Run:
@@ -29,7 +31,7 @@ go get github.com/oracle/go-oracledb/v26@latest
 ```
 
 ## Examples
-For end-to-end examples, go to the examples subdirectory.
+For end-to-end examples, go to the [examples subdirectory](examples/).
 
 ## Usage
 Oracle Database Driver for Go is an implementation of Go's database/sql/driver interface.
@@ -81,8 +83,6 @@ myuser/mypassword@(DESCRIPTION=(ADDRESS=(HOST=my_host)(PORT=1521))(CONNECT_DATA=
 #### Public API contract
 
 Application code should import and depend on `github.com/oracle/go-oracledb/v26/oracle`.
-Packages under `github.com/oracle/go-oracledb/v26/driver/...` are implementation details
-and may change without compatibility guarantees.
 
 The driver supports several sources of configuration. They apply in the following order of precedence:
 
@@ -169,8 +169,8 @@ Note that when this API is used, credentials must be provided using the Credenti
 ``` go
   connectorConfig := oracle.NewOracleDriverConfig()
   connectorConfig.ConnectDescriptor = "(description=(address=(protocol=tcps)(host=127.0.0.1)(port=1521))(connect_data=(service_name=freepdb1)))"
-  connectorConfig.Credentials.User = "scott"
-  connectorConfig.Credentials.Password = "tiger"
+  connectorConfig.Credentials.User = "myuser"
+  connectorConfig.Credentials.Password = "mypassword"
 
   // Optional validation operation. 
   err  := connectorConfig.Validate()
@@ -246,9 +246,10 @@ Errors are returned as `oracle.SQLError` which implements Go's `Error` interface
 | `NCHAR`      | `string`             |
 | `VARCHAR2`   | `string`             |
 | `NVARCHAR2`  | `string`             |
-| `CLOB`       | `string` or `[]byte` |
+| `CLOB`       | `string`             |
 | `NCLOB`      | `string`             |
-| `XMLTYPE`    | `string`             |
+
+---
 
 ### Numeric Types
 
@@ -263,7 +264,7 @@ Errors are returned as `oracle.SQLError` which implements Go's `Error` interface
 
 > **Important**  
 > Mapping `NUMBER` to `float64` by default is discouraged due to precision loss.  
-> Returning `string` allows users to choose the correct numeric representation.
+> Use `string` for `NUMBER` values that exceed the range or precision of Go's numeric types, such as integers outside the `int64` range. This preserves the value and lets users choose an appropriate representation.
 
 ---
 
@@ -286,34 +287,31 @@ Errors are returned as `oracle.SQLError` which implements Go's `Error` interface
 |-------------|----------------|
 | `RAW`       | `[]byte`       |
 | `BLOB`      | `[]byte`       |
-| `BFILE`     | `[]byte`       |
 
-### Unsupported Legacy Column Types
+### LONG and LONG RAW Types
 
-| Oracle type | Query result support | Recommended replacement |
-|-------------|----------------------|--------------------------|
-| `LONG`      | Not supported        | `CLOB`                   |
-| `LONG RAW`  | Not supported        | `BLOB`                   |
+| Oracle type | Query result | Bind value           | Recommended replacement |
+|-------------|--------------|----------------------|--------------------------|
+| `LONG`      | `string`     | `datatype.Long`      | `CLOB`                   |
+| `LONG RAW`  | `[]byte`     | `datatype.LongRaw`   | `BLOB`                   |
 
-Support for Oracle `LONG` and `LONG RAW` columns will be added in a later release.
+Use `datatype.Long` and `datatype.LongRaw` from `github.com/oracle/go-oracledb/v26/oracle/datatype` to bind these Oracle types. Ordinary Go `string` and `[]byte` binds use their regular Oracle types.
+
+`LONG` and `LONG RAW` are materialized as complete Go values; the driver does not stream them. The per-value limit is 2,147,483,647 bytes (2 GiB - 1) and applies to the value buffered by the driver. It does not guarantee that the process has that amount of memory available. The driver currently buffers fetched rows eagerly, so total memory use can grow with the number and size of returned rows.
+
+Oracle PL/SQL limits `LONG` and `LONG RAW` variables to 32,760 bytes. A value larger than this cannot be retrieved from a `LONG` or `LONG RAW` column into a corresponding PL/SQL variable. See [Oracle PL/SQL data types](https://docs.oracle.com/en/database/oracle/oracle-database/26/lnpls/sql-data-types.html).
+
+Multi-row `UPDATE` operations with `LONG` or `LONG RAW` bind values are not supported yet.
 
 ---
 
 ### Boolean Types
 
-| Oracle Type        | Driver returns |
-|--------------------|----------------|
-| `BOOLEAN` (PL/SQL) | `bool`         |
-
----
-
-### ROWID Types
-
-| Oracle Type | Driver returns |
-|-------------|----------------|
-| `ROWID`     | `string`       |
-| `UROWID`    | `string`       |
-
+| Oracle Type            | Driver returns | Supported values       |
+|------------------------|----------------|------------------------|
+| `SQL BOOLEAN` (23ai)   | `bool`         | true, false            |
+| `NUMBER(1)`            | `bool`         | 0 and 1                |
+| `VARCHAR2`             | `bool`         | 'TRUE' and 'FALSE'     |
 ---
 
 ### Advanced and Complex Types
@@ -333,6 +331,51 @@ conversion options, and null handling. For an example of JSON usage, see the
 | Oracle Type   | Driver returns       |
 |---------------|----------------------|
 | `JSON` (21c+) | `oracle/datatype/json.JSON`   |
+
+#### VECTOR
+
+Oracle Database `VECTOR` support requires Oracle Database 23c or higher. Bind
+vectors with the named types in `oracle/datatype`; fetched values scan into the
+corresponding ordinary Go slice type.
+
+```go
+import "github.com/oracle/go-oracledb/v26/oracle/datatype"
+
+value := datatype.VectorFloat32{1.5, -2.25, 3.75}
+_, err := db.ExecContext(ctx,
+    "INSERT INTO vectors (id, value) VALUES (:1, :2)", 1, value)
+
+var fetched []float32
+err = db.QueryRowContext(ctx,
+    "SELECT value FROM vectors WHERE id = :1", 1).Scan(&fetched)
+```
+
+| Oracle VECTOR type | Bind type | Scanned type |
+|--------------------|-----------|--------------|
+| `VECTOR(*, FLOAT64)` | `datatype.VectorFloat64` | `[]float64` |
+| `VECTOR(*, FLOAT32)` | `datatype.VectorFloat32` | `[]float32` |
+| `VECTOR(*, INT8)` | `datatype.VectorInt8` | `[]int8` |
+| `VECTOR(*, BINARY)` | `datatype.VectorBinary` | `[]byte` (packed bits) |
+
+For a runnable example, see [examples/vector](./examples/vector/main.go).
+
+---
+
+### Unsupported Column Types
+
+The driver does not yet support all Oracle Database data types. The types below are examples of unsupported types.
+
+- `LONG`
+- `LONG RAW`
+- `ROWID`
+- `UROWID`
+- `BFILE`
+- `XMLType`
+- Collections
+
+This list is not exhaustive. Support for additional data types will continue to be added in future releases.
+
+---
 
 ## Help
 Are you having trouble with Oracle Database Driver for Go? We want to help!

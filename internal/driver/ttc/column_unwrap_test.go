@@ -115,15 +115,21 @@ func TestColumnUnwrapSelection(t *testing.T) {
 }
 
 // TestColumnDecoderRegistrations checks every built-in decoder version has an
-// explicit wire reader and that specialized types use their expected framing.
+// explicit wire reader, including specialized framing for LONG, LOB, JSON,
+// VECTOR, and REF CURSOR values.
 func TestColumnDecoderRegistrations(t *testing.T) {
 	t.Parallel()
 	specialized := map[common.DtyType]map[int8]columnUnwrapFunc{
 		common.DtyNty:  {MinTTCProtocolVersion: unwrapNamedTypeColumn},
 		common.DtyINty: {MinTTCProtocolVersion: unwrapNamedTypeColumn},
+		// LONG and LONG RAW use CLR payloads with a size limit and two trailing
+		// SB2 row fields, so the generic CLR reader would leave the row misaligned.
+		common.DtyLng:  {MinTTCProtocolVersion: unwrapLongColumn},
+		common.DtyLbi:  {MinTTCProtocolVersion: unwrapLongColumn},
 		common.DtyClob: {MinTTCProtocolVersion: unwrapClobColumn},
 		common.DtyBlob: {MinTTCProtocolVersion: unwrapBlobColumn},
 		common.DtyJSON: {MinTTCProtocolVersion: unwrapJSONColumn},
+		common.DtyVec:  {MinTTCProtocolVersion: unwrapVectorColumn},
 		common.DtyCur: {
 			MinTTCProtocolVersion: unwrapRefCursorColumn12,
 			17:                    unwrapRefCursorColumn17,
@@ -221,12 +227,38 @@ func TestColumnUnwrapWire(t *testing.T) {
 	}
 }
 
-// TestColumnUnwrapDispatch verifies that the dispatcher publishes only a
-// successfully read payload, and that PL/SQL indicators remain outside handlers.
+// TestColumnUnwrapDispatch verifies that the selected handler decodes a payload
+// and consumes its applicable PL/SQL OUT-bind indicator.
 func TestColumnUnwrapDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	factory := NewCodecFactoryForProtocol(MinTTCProtocolVersion)
+	for _, plsql := range []bool{false, true} {
+		for _, image := range [][]byte{nil, {42}} {
+			// Three empty locators, zero VCN, image length, flags and optional CLR.
+			wire := []byte{0, 0, 0, 0}
+			if image == nil {
+				wire = append(wire, 0, 1, 1)
+			} else {
+				wire = append(wire, 1, 1, 1, 1, 1, image[0])
+			}
+			if plsql {
+				wire = append(wire, 0) // Generic PL/SQL OUT indicator.
+			}
+			reader := newTTIrxd().(*tTIrxd)
+			reader.setCodecFactory(factory)
+			reader.setColumnContexts([]columnContext{{DataType: common.DtyNty, isOutBind: plsql}})
+			reader.setNumberOfColumns(1)
+			reader.isPlSql = plsql
+			mar := createMarshaller(append(wire, 0x55), 0, 0)
+			if err := reader.UnmarshalFrom(ctx, mar); err != nil {
+				t.Fatalf("named type (PL/SQL=%v, image=%x): %v", plsql, image, err)
+			}
+			if next, err := mar.UnmarshalUB1(ctx); err != nil || next != 0x55 {
+				t.Fatalf("misaligned named type (PL/SQL=%v, image=%x): %x, %v", plsql, image, next, err)
+			}
+		}
+	}
 	rxd := newTTIrxd().(*tTIrxd)
 	rxd.setCodecFactory(factory)
 	rxd.row = make([]columnPayload, 1)
@@ -250,7 +282,9 @@ func TestColumnUnwrapDispatch(t *testing.T) {
 	}
 	rxd.setCodecFactory(factory)
 	rxd.setNumberofReturningArgs(1)
-	rxd.setColumnContexts([]columnContext{{DataType: common.DtyJSON}})
+	rxd.isPlSql = true
+	rxd.setColumnContexts([]columnContext{{DataType: common.DtyJSON, isOutBind: true}})
+	// Native JSON has no inner indicators; only the outer PL/SQL indicator follows.
 	mar := createMarshaller([]byte{0, 0, 0x55}, 0, 0)
 	if err := rxd.UnmarshalFrom(ctx, mar); err != nil {
 		t.Fatal(err)
@@ -326,6 +360,11 @@ func TestColumnPayloadConstructedValues(t *testing.T) {
 	}
 	if (columnPayload{}).clone().data != nil {
 		t.Fatal("NULL clone changed")
+	}
+	emptyClone := (columnPayload{data: driverCommon.B1Array{}}).clone()
+	emptyBytes, ok := emptyClone.data.(driverCommon.B1Array)
+	if !ok || emptyBytes == nil || len(emptyBytes) != 0 {
+		t.Fatalf("empty clone = %#v; want non-nil empty byte array", emptyClone.data)
 	}
 }
 
@@ -457,8 +496,7 @@ func TestColumnUnwrapExecutors(t *testing.T) {
 	}
 }
 
-// TestColumnUnwrapPLSQLFailures checks the row-level indicator boundary for
-// fresh and BVC rows; indicator bytes must not be consumed by scalar handlers.
+// TestColumnUnwrapPLSQLFailures checks indicator reads for fresh and BVC-present rows.
 func TestColumnUnwrapPLSQLFailures(t *testing.T) {
 	t.Parallel()
 	for _, bvc := range []bool{false, true} {
@@ -466,7 +504,8 @@ func TestColumnUnwrapPLSQLFailures(t *testing.T) {
 			rxd := newTTIrxd().(*tTIrxd)
 			rxd.setCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
 			rxd.setNumberofReturningArgs(1)
-			rxd.setColumnContexts([]columnContext{{DataType: common.DtyVCS}})
+			rxd.isPlSql = true
+			rxd.setColumnContexts([]columnContext{{DataType: common.DtyVCS, isOutBind: true}})
 			rxd.setPrevRow([]columnPayload{{}})
 			bits := driverCommon.NewBitSet(1)
 			bits.SetBytes(0, []byte{1})

@@ -41,6 +41,7 @@ package ttc
 import (
 	"bytes"
 	"database/sql/driver"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -208,6 +209,39 @@ func TestTTCRowsImplementsColumnTypeInterfaces(t *testing.T) {
 	}
 }
 
+// TestTTCRowsColumnTypeLength checks the byte limit and availability reported
+// for bounded, unbounded, and fixed-width columns. The NUMBER(20) case guards
+// against exposing the TTC buffer size as a SQL column length.
+func TestTTCRowsColumnTypeLength(t *testing.T) {
+	cases := []struct {
+		name   string
+		column columnContext
+		want   int64
+		ok     bool
+	}{
+		{"VARCHAR2", columnContext{DataType: typeCommon.DtyChr, Length: 100}, 100, true},
+		{"NVARCHAR2", columnContext{DataType: typeCommon.DtyChr, CharsetForm: 2, Length: 80}, 80, true},
+		{"RAW", columnContext{DataType: typeCommon.DtyBin, Length: 16}, 16, true},
+		{"UROWID", columnContext{DataType: typeCommon.DtyBuri, Length: 4000}, 4000, true},
+		{"missing length", columnContext{DataType: typeCommon.DtyChr}, 0, false},
+		{"NUMBER(20)", columnContext{DataType: typeCommon.DtyNum, Length: 22, Precision: 20}, 0, false},
+		{"CHAR", columnContext{DataType: typeCommon.DtyAfc, Length: 10}, 0, false},
+		{"DATE", columnContext{DataType: typeCommon.DtyDat, Length: 7}, 0, false},
+		{"ROWID", columnContext{DataType: typeCommon.DtyRdd, Length: 10}, 0, false},
+		{"LONG RAW", columnContext{DataType: typeCommon.DtyLbi}, math.MaxInt64, true},
+		{"CLOB", columnContext{DataType: typeCommon.DtyClob, Length: 112}, math.MaxInt64, true},
+		{"JSON", columnContext{DataType: typeCommon.DtyJSON}, math.MaxInt64, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := ttcRows{columnContexts: []columnContext{tc.column}}
+			if got, ok := rows.ColumnTypeLength(0); got != tc.want || ok != tc.ok {
+				t.Errorf("ColumnTypeLength() = (%d, %t), want (%d, %t)", got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
 // buildTestTTCRows constructs a minimal ttcRows populated with the supplied metadata.
 func buildTestTTCRows(nullable bool, dtype typeCommon.DtyType, scale int8, strictNull *bool) *ttcRows {
 	shelf := newShelf[common.MessageType]()
@@ -294,6 +328,7 @@ func TestTTCRowsColumnTypeScanType(t *testing.T) {
 		{name: "extended TIMESTAMP WITH LOCAL TIME ZONE", dtype: typeCommon.DtyEsitz, want: reflect.TypeFor[time.Time]()},
 
 		{name: "RAW", dtype: typeCommon.DtyBin, want: reflect.TypeFor[[]byte]()},
+		{name: "VECTOR", dtype: typeCommon.DtyVec, want: reflect.TypeFor[any]()},
 
 		{name: "CLOB", dtype: typeCommon.DtyClob, want: reflect.TypeFor[string]()},
 		{name: "BLOB", dtype: typeCommon.DtyBlob, want: reflect.TypeFor[[]byte]()},

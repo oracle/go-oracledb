@@ -355,7 +355,11 @@ func (typ *adtDescriptor) encodeCollectionImage(collection datatype.ObjectCollec
 			data = append(data, image...)
 			continue
 		}
-		metadata := extractBindValueMetadata(value)
+		metadata, value := unwrapBindValue(value)
+		if metadata.isNull {
+			data = append(data, 255)
+			continue
+		}
 		encoder, err := typ.codecs.getEncoderForDtyType(typ.ElementType, metadata)
 		if err != nil {
 			return nil, err
@@ -508,7 +512,11 @@ func (typ *adtDescriptor) encodeObjectRecord(data []byte, object *datatype.Objec
 			common.Odl.Error("ADT metadata error")
 			return nil, common.NewOracleError(oracleErrors.ADTMetadataError, nil)
 		}
-		metadata := extractBindValueMetadata(value)
+		metadata, value := unwrapBindValue(value)
+		if metadata.isNull {
+			data = append(data, 255)
+			continue
+		}
 		encoder, err := typ.codecs.getEncoderForDtyType(attributeType.ElementType, metadata)
 		if err != nil {
 			return nil, err

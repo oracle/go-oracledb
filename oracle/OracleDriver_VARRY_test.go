@@ -41,6 +41,7 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -346,8 +347,8 @@ func TestDriver_VARRAY_OtherScalarTypes(t *testing.T) {
 		{name: "raw", element: "RAW(16)", values: []any{[]byte{1, 2, 3}, []byte{0xFE, 0xED}, nil}},
 		{name: "date", element: "DATE", values: []any{dateValue, dateValue.AddDate(0, 0, 1)}, check: assertVARRAYTimestamp},
 		{name: "timestamp", element: "TIMESTAMP(6)", values: []any{timestampValue, timestampValue.Add(time.Hour)}, check: assertVARRAYTimestamp},
-		{name: "binary_float", element: "BINARY_FLOAT", values: []any{float32(1.25), float32(-2.5)}, want: []any{float64(1.25), float64(-2.5)}},
-		{name: "binary_double", element: "BINARY_DOUBLE", values: []any{float64(1.25), float64(-2.5)}},
+		{name: "binary_float", element: "BINARY_FLOAT", values: []any{float32(1.25), float32(-2.5), math.Inf(1)}, want: []any{float64(1.25), float64(-2.5), math.Inf(1)}},
+		{name: "binary_double", element: "BINARY_DOUBLE", values: []any{float64(1.25), float64(-2.5), math.MaxFloat64, math.Inf(-1)}},
 	}
 
 	for _, tc := range cases {
