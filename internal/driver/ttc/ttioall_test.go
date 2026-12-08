@@ -69,7 +69,7 @@ func TestOall8_New_Success(t *testing.T) {
 	t.Parallel()
 	msg := newOall18()
 	if msg == nil {
-		t.Fatal("NewOall18 returned nil")
+		t.Fatal("newOall18 returned nil")
 	}
 
 	msg = newOall()

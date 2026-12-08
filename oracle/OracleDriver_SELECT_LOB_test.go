@@ -230,6 +230,216 @@ func TestDriver_Table_Select_BLOB(t *testing.T) {
 	}
 }
 
+// TestDriver_EmptyLOBValuesAreNotNull verifies that non-NULL empty Oracle LOBs
+// scan as empty values for BLOB, CLOB, and NCLOB columns.
+//
+// Cases and expected scan format:
+//   - Row 1 (EMPTY_*): BLOB scans as non-nil []byte{}; CLOB and NCLOB scan as
+//     strings equal to "". Each DBMS_LOB.GETLENGTH result is valid and equals 0.
+//   - Row 2 (non-empty control): BLOB scans as []byte("A"), CLOB as "x", and
+//     NCLOB as "y"; each LOB length is valid and equals 1.
+//
+// This test exercises the public database/sql query and Scan path. Returning nil
+// for row 1 therefore fails explicitly instead of appearing equivalent to NULL.
+func TestDriver_EmptyLOBValuesAreNotNull(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	config := TestingConfig.Clone()
+	// Verify that non-NULL empty LOBs remain empty with legacy NULL handling enabled.
+	config.ConnectionProperties.StrictNullValueHandling = "false"
+	db, err := openTestDBWithConfig(config)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	ctx := context.Background()
+	table := createObjectName("t_empty_lob_null")
+	_ = dropTable(ctx, db, table)
+	if err := createTable(ctx, db, table, map[string]string{
+		"id": "NUMBER PRIMARY KEY",
+		"b":  "BLOB",
+		"c":  "CLOB",
+		"nc": "NCLOB",
+	}); err != nil {
+		t.Fatalf("create table failed: %v", err)
+	}
+	t.Cleanup(func() { _ = dropTable(ctx, db, table) })
+
+	insertCases := []struct {
+		name string
+		sql  string
+	}{
+		{name: "empty LOBs", sql: "EMPTY_BLOB(), EMPTY_CLOB(), EMPTY_CLOB()"},
+		{name: "non-empty LOBs", sql: "HEXTORAW('41'), 'x', 'y'"},
+	}
+	for i, tc := range insertCases {
+		insertSQL := fmt.Sprintf("INSERT INTO %s (id, b, c, nc) VALUES (%d, %s)", table, i+1, tc.sql)
+		if _, err := db.ExecContext(ctx, insertSQL); err != nil {
+			t.Fatalf("insert %s case failed: %v", tc.name, err)
+		}
+	}
+
+	query := fmt.Sprintf(`
+		SELECT id, b, c, nc,
+		       DBMS_LOB.GETLENGTH(b), DBMS_LOB.GETLENGTH(c), DBMS_LOB.GETLENGTH(nc)
+		FROM %s
+		ORDER BY id`, table)
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		t.Fatalf("query LOB cases failed: %v", err)
+	}
+	defer rows.Close()
+
+	for _, tc := range []struct {
+		id         int64
+		name       string
+		wantBlob   []byte
+		wantClob   string
+		wantNClob  string
+		wantLength int64
+	}{
+		{id: 1, name: "empty LOBs", wantBlob: []byte{}, wantClob: "", wantNClob: "", wantLength: 0},
+		{id: 2, name: "non-empty LOBs", wantBlob: []byte("A"), wantClob: "x", wantNClob: "y", wantLength: 1},
+	} {
+		if !rows.Next() {
+			t.Fatalf("missing row %d (%s): %v", tc.id, tc.name, rows.Err())
+		}
+		var (
+			id                      int64
+			blob, clob, nclob       any
+			blobLen, clobLen, ncLen sql.NullInt64
+		)
+		if err := rows.Scan(&id, &blob, &clob, &nclob, &blobLen, &clobLen, &ncLen); err != nil {
+			t.Fatalf("scan row %d (%s) failed: %v", tc.id, tc.name, err)
+		}
+		if id != tc.id {
+			t.Fatalf("row order: got id %d, want %d (%s)", id, tc.id, tc.name)
+		}
+
+		t.Run(tc.name, func(t *testing.T) {
+			gotBlob, ok := blob.([]byte)
+			if !ok || gotBlob == nil || !bytes.Equal(gotBlob, tc.wantBlob) {
+				t.Fatalf("BLOB scan = %#v (%T); want non-nil []byte(%#v)", blob, blob, tc.wantBlob)
+			}
+			gotClob, ok := clob.(string)
+			if !ok || gotClob != tc.wantClob {
+				t.Fatalf("CLOB scan = %#v (%T); want string(%q)", clob, clob, tc.wantClob)
+			}
+			gotNClob, ok := nclob.(string)
+			if !ok || gotNClob != tc.wantNClob {
+				t.Fatalf("NCLOB scan = %#v (%T); want string(%q)", nclob, nclob, tc.wantNClob)
+			}
+			for column, length := range map[string]sql.NullInt64{"BLOB": blobLen, "CLOB": clobLen, "NCLOB": ncLen} {
+				if !length.Valid || length.Int64 != tc.wantLength {
+					t.Errorf("%s DBMS_LOB.GETLENGTH = %+v; want valid length %d", column, length, tc.wantLength)
+				}
+			}
+		})
+	}
+	if rows.Next() {
+		t.Fatal("query returned more than the two documented LOB cases")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate LOB cases failed: %v", err)
+	}
+}
+
+// TestDriver_NullLOBValuesWithStrictNullHandling verifies how SQL NULL LOBs
+// scan with both settings of StrictNullValueHandling.
+//
+// Cases and expected scan format:
+//   - StrictNullValueHandling=true: BLOB, CLOB, and NCLOB scan as nil.
+//   - StrictNullValueHandling=false: BLOB scans as an empty byte slice due to
+//     its configured type default; CLOB and NCLOB scan as nil because no string
+//     default is configured for the CLOB TTC type.
+//   - DBMS_LOB.GETLENGTH(NULL) scans as invalid sql.NullInt64 with strict
+//     handling enabled, and as valid zero values with legacy defaults enabled.
+func TestDriver_NullLOBValuesWithStrictNullHandling(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	ctx := context.Background()
+	table := createObjectName("t_null_lob_strict")
+	setupConfig := TestingConfig.Clone()
+	setupConfig.ConnectionProperties.StrictNullValueHandling = "true"
+	setupDB, err := openTestDBWithConfig(setupConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB for setup: %v", err)
+	}
+	t.Cleanup(func() { _ = setupDB.Close() })
+
+	_ = dropTable(ctx, setupDB, table)
+	if err := createTable(ctx, setupDB, table, map[string]string{
+		"id": "NUMBER PRIMARY KEY",
+		"b":  "BLOB",
+		"c":  "CLOB",
+		"nc": "NCLOB",
+	}); err != nil {
+		t.Fatalf("create table failed: %v", err)
+	}
+	t.Cleanup(func() { _ = dropTable(ctx, setupDB, table) })
+	if _, err := setupDB.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (id, b, c, nc) VALUES (1, NULL, NULL, NULL)", table)); err != nil {
+		t.Fatalf("insert NULL LOB row failed: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name                 string
+		strictNull           string
+		wantEmptyBlob        bool
+		wantDefaultedLengths bool
+	}{
+		{name: "strict NULL handling", strictNull: "true"},
+		{name: "legacy NULL defaults", strictNull: "false", wantEmptyBlob: true, wantDefaultedLengths: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := TestingConfig.Clone()
+			config.ConnectionProperties.StrictNullValueHandling = tc.strictNull
+			db, err := openTestDBWithConfig(config)
+			if err != nil {
+				t.Fatalf("failed to open test DB: %v", err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+
+			query := fmt.Sprintf(`
+				SELECT b, c, nc,
+				       DBMS_LOB.GETLENGTH(b), DBMS_LOB.GETLENGTH(c), DBMS_LOB.GETLENGTH(nc)
+				FROM %s WHERE id = 1`, table)
+			var (
+				blob                    []byte
+				clob, nclob             any
+				blobLen, clobLen, ncLen sql.NullInt64
+			)
+			if err := db.QueryRowContext(ctx, query).Scan(&blob, &clob, &nclob, &blobLen, &clobLen, &ncLen); err != nil {
+				t.Fatalf("query/scan NULL LOB row failed: %v", err)
+			}
+
+			if tc.wantEmptyBlob {
+				if blob == nil || len(blob) != 0 {
+					t.Errorf("NULL BLOB with strict handling disabled = %#v; want non-nil empty []byte", blob)
+				}
+			} else if blob != nil {
+				t.Errorf("NULL BLOB with strict handling enabled = %#v; want nil", blob)
+			}
+			if clob != nil || nclob != nil {
+				t.Errorf("NULL CLOB/NCLOB = (%#v, %#v); want (nil, nil)", clob, nclob)
+			}
+			if tc.wantDefaultedLengths {
+				if !blobLen.Valid || blobLen.Int64 != 0 || !clobLen.Valid || clobLen.Int64 != 0 || !ncLen.Valid || ncLen.Int64 != 0 {
+					t.Errorf("NULL LOB lengths with strict handling disabled = (%+v, %+v, %+v); want valid zero values", blobLen, clobLen, ncLen)
+				}
+			} else if blobLen.Valid || clobLen.Valid || ncLen.Valid {
+				t.Errorf("NULL LOB lengths with strict handling enabled = (%+v, %+v, %+v); want all invalid", blobLen, clobLen, ncLen)
+			}
+		})
+	}
+}
+
 // TestDriver_Table_Insert_Select_CLOB_BLOB_MultiRows
 // What it does: Inserts 15 rows containing both CLOB and BLOB data, then reads them back using SELECT *.
 // Expectation: Every row selected from the table matches exactly what was inserted.

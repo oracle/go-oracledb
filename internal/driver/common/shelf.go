@@ -41,6 +41,12 @@ package common
 import "github.com/oracle/go-oracledb/v26/internal/common"
 import oracleConfig "github.com/oracle/go-oracledb/v26/oracle/config"
 
+type DriverProperties interface {
+	IsStrictNullValueHandling() bool
+	GetDefaultLobPrefetchSize() int
+	GetStatementCancellationTimeout() int
+}
+
 // Capability client/server capabilities
 // used to maintain a map of capabilities enabled after negotiation
 type Capability struct {
