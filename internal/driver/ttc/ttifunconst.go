@@ -68,6 +68,11 @@ const (
 	// occa is the function code for close cursor/cancel,
 	occa common.FunctionType = 105
 
+	// Session get
+	ocsessget common.FunctionType = 162
+	// Session release
+	ocsessrls common.FunctionType = 163
+
 	// Oracle Client side Function Codes
 	ocqcinv      common.FunctionType = 1  // Query Cache Invalidations
 	ocospid      common.FunctionType = 2  // OS PID for MTS connection
@@ -80,8 +85,6 @@ const (
 	ocxsss2      common.FunctionType = 9  // eXtensible security Session State Sync 2
 	osesssign    common.FunctionType = 10 // session signature sync
 	ocshrdkey    common.FunctionType = 11 // sharding key to client
-	maxOcfn      common.FunctionType = 11 // last item al
+	maxOcfn      byte = byte(ocshrdkey)   // last item al
 
-	ocsessget common.FunctionType = 162
-	ocsessrls common.FunctionType = 163
 )
