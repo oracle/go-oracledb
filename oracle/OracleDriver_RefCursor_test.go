@@ -73,6 +73,7 @@ func TestDriver_RefCursorOut_leak(t *testing.T) {
 		t.Fatalf("open test DB: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
 	err = doTestDriver_RefCursorOut(10000, db, t)
 	if err != nil {
 		t.Fatalf("cursor loop test failed: %v", err)
@@ -83,66 +84,69 @@ func TestDriver_RefCursorOut_leak(t *testing.T) {
 // bind as standard database/sql rows.
 func doTestDriver_RefCursorOut(loopCount int, db *sql.DB, t *testing.T) error {
 	ctx := context.Background()
+	query := `
+BEGIN
+  OPEN :1 FOR SELECT 42 AS n, 'cursor' AS label FROM dual;
+END;`
+	var conn *sql.Conn = nil
+	var rows *sql.Rows = nil
+	var err error
+
+	cleanup := func() {
+		if conn != nil {
+			conn.Close()
+			conn = nil
+		}
+		if rows != nil {
+			rows.Close()
+			rows = nil
+		}
+	}
+
+	defer cleanup()
+
 	for range loopCount {
-		conn, err := db.Conn(ctx)
+		conn, err = db.Conn(ctx)
 		if err != nil {
 			t.Fatalf("acquire dedicated connection: %v", err)
 		}
 
 		wrapper, err := NewConnectionWrapper(conn)
 		if err != nil {
-			conn.Close()
 			return fmt.Errorf("wrap dedicated connection: %v", err)
 		}
 
 		var raw datatype.Cursor
-		_, err = conn.ExecContext(ctx, `
-BEGIN
-  OPEN :1 FOR SELECT 42 AS n, 'cursor' AS label FROM dual;
-END;`, sql.Out{Dest: &raw})
+		_, err = conn.ExecContext(ctx, query, sql.Out{Dest: &raw})
 		if err != nil {
-			conn.Close()
 			return fmt.Errorf("open cursor: %v", err)
 		}
-		rows, err := wrapper.Fetch(ctx, &raw)
+		rows, err = wrapper.Fetch(ctx, &raw)
 		if err != nil {
-			conn.Close()
 			return fmt.Errorf("get REF CURSOR rows: %v", err)
 		}
 		if rows == nil {
-			conn.Close()
 			return fmt.Errorf("REF CURSOR returned nil rows")
 		}
 
 		if !rows.Next() {
-			rows.Close()
-			conn.Close()
 			return fmt.Errorf("fetch REF CURSOR row: %v", rows.Err())
 		}
 		var number int64
 		var label string
 		if err = rows.Scan(&number, &label); err != nil {
-			rows.Close()
-			conn.Close()
 			return fmt.Errorf("scan REF CURSOR row: %v", err)
 		}
 		if number != 42 || label != "cursor" {
-			rows.Close()
-			conn.Close()
 			return fmt.Errorf("REF CURSOR row = (%d, %q), want (42, cursor)", number, label)
 		}
 		if rows.Next() {
-			rows.Close()
-			conn.Close()
 			return fmt.Errorf("REF CURSOR returned an unexpected second row")
 		}
 		if err = rows.Err(); err != nil {
-			rows.Close()
-			conn.Close()
 			return fmt.Errorf("REF CURSOR rows: %v", err)
 		}
-		rows.Close()
-		conn.Close()
+		cleanup()
 	}
 	return nil
 }
@@ -295,8 +299,35 @@ func TestDriver_ImplicitResults(t *testing.T) {
 		t.Fatalf("open test DB: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	err = doTestDriver_ImplicitResults(1, db, t)
+	if err != nil {
+		t.Fatalf("implicit ref cursor failed: %v", err)
+	}
+}
 
-	rows, err := db.QueryContext(context.Background(), `
+// TestDriver_ImplicitResults_leak peroforms the same as TestDriver_ImplicitResults
+// but within a loop for leaks detection.
+func TestDriver_ImplicitResults_leak(t *testing.T) {
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("open test DB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	err = doTestDriver_ImplicitResults(10000, db, t)
+	if err != nil {
+		t.Fatalf("implicit ref cursor failed: %v", err)
+	}
+}
+
+// TestDriver_ImplicitResults verifies that DBMS_SQL.RETURN_RESULT is surfaced as
+// standard database/sql result sets, including the prefetched first result set.
+func doTestDriver_ImplicitResults(loopCount int, db *sql.DB, t *testing.T) error {
+	ctx := context.Background()
+	query := `
 DECLARE
   c1 SYS_REFCURSOR;
   c2 SYS_REFCURSOR;
@@ -305,36 +336,51 @@ BEGIN
   DBMS_SQL.RETURN_RESULT(c1);
   OPEN c2 FOR SELECT 22 AS n FROM dual;
   DBMS_SQL.RETURN_RESULT(c2);
-END;`)
-	if err != nil {
-		t.Fatalf("query implicit results: %v", err)
-	}
-	t.Cleanup(func() { _ = rows.Close() })
+END;`
+	var rows *sql.Rows = nil
+	var err error
 
-	for _, want := range []int64{11, 22} {
-		if !rows.Next() {
-			t.Fatalf("implicit result %d has no row: %v", want, rows.Err())
-		}
-		var got int64
-		if err := rows.Scan(&got); err != nil {
-			t.Fatalf("scan implicit result %d: %v", want, err)
-		}
-		if got != want {
-			t.Fatalf("implicit result value = %d, want %d", got, want)
-		}
-		if rows.Next() {
-			t.Fatalf("implicit result %d returned an unexpected second row", want)
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatalf("implicit result %d iteration: %v", want, err)
-		}
-		if want == 11 && !rows.NextResultSet() {
-			t.Fatalf("missing second implicit result: %v", rows.Err())
+	cleanup := func() {
+		if rows != nil {
+			rows.Close()
+			rows = nil
 		}
 	}
-	if rows.NextResultSet() {
-		t.Fatal("unexpected third implicit result")
+	defer cleanup()
+
+	for range loopCount {
+		rows, err = db.QueryContext(ctx, query)
+		if err != nil {
+			return fmt.Errorf("query implicit results: %v", err)
+		}
+
+		for _, want := range []int64{11, 22} {
+			if !rows.Next() {
+				return fmt.Errorf("implicit result %d has no row: %v", want, rows.Err())
+			}
+			var got int64
+			if err := rows.Scan(&got); err != nil {
+				t.Fatalf("scan implicit result %d: %v", want, err)
+			}
+			if got != want {
+				return fmt.Errorf("implicit result value = %d, want %d", got, want)
+			}
+			if rows.Next() {
+				return fmt.Errorf("implicit result %d returned an unexpected second row", want)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatalf("implicit result %d iteration: %v", want, err)
+			}
+			if want == 11 && !rows.NextResultSet() {
+				return fmt.Errorf("missing second implicit result: %v", rows.Err())
+			}
+		}
+		if rows.NextResultSet() {
+			return fmt.Errorf("unexpected third implicit result")
+		}
+		cleanup()
 	}
+	return nil
 }
 
 // TestDriver_ImplicitResultsPrefetchesAllRows verifies that TTIIMPLRES carries

@@ -102,6 +102,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestConnectionWrapperGetRowsFetchError", Categories: "unitary", Exclusive: false, Fn: TestConnectionWrapperGetRowsFetchError},
 	{Name: "TestDriver_RefCursorMultipleOut", Categories: "functional", Exclusive: false, Fn: TestDriver_RefCursorMultipleOut},
 	{Name: "TestDriver_ImplicitResults", Categories: "functional", Exclusive: false, Fn: TestDriver_ImplicitResults},
+	{Name: "TestDriver_ImplicitResults_leak", Categories: "robustness", Exclusive: true, Fn: TestDriver_ImplicitResults_leak},
 	{Name: "TestDriver_ImplicitResultsPrefetchesAllRows", Categories: "functional", Exclusive: false, Fn: TestDriver_ImplicitResultsPrefetchesAllRows},
 	{Name: "TestDriver_RefCursorOutWithScalar", Categories: "functional", Exclusive: false, Fn: TestDriver_RefCursorOutWithScalar},
 	{Name: "TestDriver_PLSQL_BreakCausedByTimeout", Categories: "functional", Exclusive: false, Fn: TestDriver_PLSQL_BreakCausedByTimeout},
