@@ -183,7 +183,7 @@ func TestDateDecode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("DATE decode error: %v", err)
 			}
-			assertLocalDateTime(t, got, tt.want.In(time.Local))
+			assertDateTimeWithOffset(t, got, tt.want, int(serverOffset/time.Second))
 		})
 	}
 }
