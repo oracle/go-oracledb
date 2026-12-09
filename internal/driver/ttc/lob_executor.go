@@ -92,15 +92,14 @@ func (e *lobExecutor) SetShelf(shelf *driverCommon.Shelf[driverCommon.MessageTyp
 //   - driverCommon.UB8: server-reported lobAmt from TTIRPA.
 //
 // Errors:
-//   - LobExecError("read") wrapping TTC, protocol, or network failures raised while exchanging
-//     TTIRPA/TTILOBD messages to satisfy the read.
+//   - Oracle rejection from TTIOER, or LobExecError if the TTC exchange fails.
 func (e *lobExecutor) read(ctx context.Context, lobLocator *locator, numBytes driverCommon.UB8, outBuffer driverCommon.B1Array) (driverCommon.UB8, driverCommon.UB8, error) {
 	common.Odl.Fine("lobExecutor.read: begin", "offset", lobLocator.offset, "numBytes", numBytes)
 	def := newLobDefinitionForReadOperation(lobLocator, numBytes)
 
 	if err := e.executeRead(ctx, def, outBuffer); err != nil {
 		common.Odl.Error("lobExecutor.read: executeRead failed", "error", err)
-		return 0, 0, common.NewOracleError(oracleErrors.LobExecError, err, "read")
+		return 0, 0, err
 	}
 
 	common.Odl.Fine("lobExecutor.read: completed", "bytesRead", def.bytesTransferred, "lobAmt", def.lobAmt)
@@ -120,9 +119,8 @@ func (e *lobExecutor) read(ctx context.Context, lobLocator *locator, numBytes dr
 //   - driverCommon.UB8: number of bytes written into the destination LOB.
 //
 // Errors:
-//   - Returns buffer validation failures or any TTC/protocol/network errors encountered while
-//     exchanging TTIRPA and TTILOBD messages required to complete the write.
-//   - LobExecError("write") wraps TTC/protocol/network failures raised while executing OLOBOPS.
+//   - Locator validation error, Oracle rejection from TTIOER, or LobExecError
+//     if the TTC exchange fails.
 func (e *lobExecutor) write(ctx context.Context, lobLocator *locator, inBuffer driverCommon.B1Array,
 	numBytes driverCommon.UB8) (driverCommon.UB8, error) {
 	common.Odl.Fine("lobExecutor.write: begin", "offset", lobLocator.offset, "numBytes", numBytes)
@@ -136,7 +134,7 @@ func (e *lobExecutor) write(ctx context.Context, lobLocator *locator, inBuffer d
 
 	if err := e.executeWrite(ctx, def, inBuffer); err != nil {
 		common.Odl.Error("lobExecutor.write: executeWrite failed", "error", err)
-		return 0, common.NewOracleError(oracleErrors.LobExecError, err, "write")
+		return 0, err
 	}
 
 	common.Odl.Fine("lobExecutor.write: completed", "bytesWritten", def.lobAmt)
@@ -153,15 +151,14 @@ func (e *lobExecutor) write(ctx context.Context, lobLocator *locator, inBuffer d
 //   - driverCommon.UB8: length of the specified LOB as reported by the server.
 //
 // Errors:
-//   - LobExecError("get-length") wraps TTC/protocol/network failures raised while exchanging
-//     TTIRPA messages required to obtain the length.
+//   - Oracle rejection from TTIOER, or LobExecError if the TTC exchange fails.
 func (e *lobExecutor) getLength(ctx context.Context, lobLocator *locator) (driverCommon.UB8, error) {
 	common.Odl.Fine("lobExecutor.getLength: begin")
 	def := newLobDefinitionForGetLengthOperation(lobLocator)
 
 	if err := e.execute(ctx, def); err != nil {
 		common.Odl.Error("lobExecutor.getLength: execute failed", "error", err)
-		return 0, common.NewOracleError(oracleErrors.LobExecError, err, "get-length")
+		return 0, err
 	}
 
 	common.Odl.Fine("lobExecutor.getLength: completed", "length", def.lobAmt)
@@ -178,15 +175,14 @@ func (e *lobExecutor) getLength(ctx context.Context, lobLocator *locator) (drive
 //   - driverCommon.UB8: page size reported by the server for the specified LOB.
 //
 // Errors:
-//   - LobExecError("get-chunk-size") wraps TTC/protocol/network failures raised while exchanging
-//     TTIRPA messages required to obtain the chunk size.
+//   - Oracle rejection from TTIOER, or LobExecError if the TTC exchange fails.
 func (e *lobExecutor) getChunkSize(ctx context.Context, lobLocator *locator) (driverCommon.UB8, error) {
 	common.Odl.Fine("lobExecutor.getChunkSize: begin")
 	def := newLobDefinitionForGetChunkSizeOperation(lobLocator)
 
 	if err := e.execute(ctx, def); err != nil {
 		common.Odl.Error("lobExecutor.getChunkSize: execute failed", "error", err)
-		return 0, common.NewOracleError(oracleErrors.LobExecError, err, "get-chunk-size")
+		return 0, err
 	}
 
 	common.Odl.Fine("lobExecutor.getChunkSize: completed", "chunkSize", def.lobAmt)
@@ -197,15 +193,15 @@ func (e *lobExecutor) getChunkSize(ctx context.Context, lobLocator *locator) (dr
 // that reports the resulting size.
 //
 // Parameters:
-//   - lobLocator: locator identifying the LOB to be truncated or extended.
+//   - lobLocator: locator identifying the LOB to trim.
 //   - newLength: length the server should apply to the target LOB.
 //
 // Returns:
 //   - driverCommon.UB8: resulting LOB length returned by the server.
 //
 // Errors:
-//   - LobExecError("trim") wraps TTC/protocol/network failures raised while exchanging TTIRPA
-//     messages required to perform the Trim.
+//   - Locator validation error, Oracle rejection from TTIOER, or LobExecError
+//     if the TTC exchange fails.
 func (e *lobExecutor) trim(ctx context.Context, lobLocator *locator, newLength driverCommon.UB8) (driverCommon.UB8, error) {
 	common.Odl.Fine("lobExecutor.trim: begin", "newLength", newLength)
 	if err := validateLobOperation(lobLocator, kplobTrim); err != nil {
@@ -216,7 +212,7 @@ func (e *lobExecutor) trim(ctx context.Context, lobLocator *locator, newLength d
 
 	if err := e.execute(ctx, def); err != nil {
 		common.Odl.Error("lobExecutor.trim: execute failed", "error", err)
-		return 0, common.NewOracleError(oracleErrors.LobExecError, err, "trim")
+		return 0, err
 	}
 
 	common.Odl.Fine("lobExecutor.trim: completed", "resultLength", def.lobAmt)
@@ -244,8 +240,8 @@ func (e *lobExecutor) trim(ctx context.Context, lobLocator *locator, newLength d
 //   - Quasi locators (value-based) are treated as no-ops because they cannot be opened server-side.
 //
 // Errors:
-//   - InvalidLOBBuffer when the locator is empty or already open in a context that disallows it.
-//   - LobExecError("open") wrapping TTC/protocol/network failures raised while executing OLOBOPS.
+//   - LobOpen if the temporary or abstract locator is already open.
+//   - Oracle rejection from TTIOER, or LobExecError if the TTC exchange fails.
 
 func (e *lobExecutor) open(ctx context.Context, lobLocator *locator, mode lobOpenMode) (bool, error) {
 	didOpen := false
@@ -279,7 +275,7 @@ func (e *lobExecutor) open(ctx context.Context, lobLocator *locator, mode lobOpe
 
 	if err := e.execute(ctx, def); err != nil {
 		common.Odl.Error("lobExecutor.open: execute failed", "error", err)
-		return didOpen, common.NewOracleError(oracleErrors.LobExecError, err, "open")
+		return didOpen, err
 	}
 
 	// retrieve open status
@@ -299,8 +295,8 @@ func (e *lobExecutor) open(ctx context.Context, lobLocator *locator, mode lobOpe
 //   - locator: locator that identifies the LOB or BFILE whose open state should be cleared.
 //
 // Errors:
-//   - InvalidLOBBuffer when the locator is already closed for local-only operations.
-//   - LobExecError("close") wrapping TTC/protocol/network failures raised while executing OLOBOPS.
+//   - LobClosed if the temporary or abstract locator is already closed.
+//   - Oracle rejection from TTIOER, or LobExecError if the TTC exchange fails.
 func (e *lobExecutor) close(ctx context.Context, lobLocator *locator) error {
 	common.Odl.Fine("lobExecutor.close: begin", "operation", e.closeOperation)
 	if lobLocator.isQuasiLocator() {
@@ -328,7 +324,7 @@ func (e *lobExecutor) close(ctx context.Context, lobLocator *locator) error {
 
 	if err := e.execute(ctx, def); err != nil {
 		common.Odl.Error("lobExecutor.close: execute failed", "error", err)
-		return common.NewOracleError(oracleErrors.LobExecError, err, "close")
+		return err
 	}
 
 	common.Odl.Fine("lobExecutor.close: completed")
@@ -344,7 +340,7 @@ func (e *lobExecutor) close(ctx context.Context, lobLocator *locator) error {
 //   - locator: locator referencing the LOB whose open state should be queried.
 //
 // Errors:
-//   - LobExecError("is-open") wrapping TTC/protocol/network failures raised while executing OLOBOPS.
+//   - Oracle rejection from TTIOER, or LobExecError if the TTC exchange fails.
 func (e *lobExecutor) isOpen(ctx context.Context, lobLocator *locator) (bool, error) {
 	common.Odl.Fine("lobExecutor.isOpen: begin", "operation", e.isOpenOperation)
 	if lobLocator.isQuasiLocator() {
@@ -364,7 +360,7 @@ func (e *lobExecutor) isOpen(ctx context.Context, lobLocator *locator) (bool, er
 
 	if err := e.execute(ctx, def); err != nil {
 		common.Odl.Error("lobExecutor.isOpen: execute failed", "error", err)
-		return false, common.NewOracleError(oracleErrors.LobExecError, err, "is-open")
+		return false, err
 	}
 
 	common.Odl.Fine("lobExecutor.isOpen: completed", "isOpen", def.lobNull)
@@ -579,11 +575,7 @@ func (e *lobExecutor) _pushLobRequest(ctx context.Context, def *lobDefinition) e
 	stmr, _ := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
 	msg := newTTIlob().(*tTIlob)
 	msg.SetDefinition(def)
-	if err := stmr.Push(ctx, msg); err != nil {
-		common.Odl.Error("lobExecutor.pushLobRequest: Push failed", "error", err)
-		return common.NewOracleError(oracleErrors.LobExecError, err, "push")
-	}
-	return nil
+	return stmr.Push(ctx, msg)
 }
 
 // _pushWritePayload sends the TTILOBD payload.
@@ -593,16 +585,13 @@ func (e *lobExecutor) _pushWritePayload(ctx context.Context, buffer driverCommon
 	lobd, _ := lobMessage.(*tTIlobd)
 
 	lobd.setBuffer(buffer)
-	if err := stmr.Push(ctx, lobMessage); err != nil {
-		common.Odl.Error("lobExecutor.pushWritePayload: TTILOBD push failed", "error", err)
-		return common.NewOracleError(oracleErrors.LobExecError, err, "push")
-	}
-	return nil
+	return stmr.Push(ctx, lobMessage)
 }
 
 // _consumeLobResponses drains the message stream through the terminal status for an OLOBOPS call.
 // TTIRPA carries returned LOB values but is not terminal; TTIOER and TTISTA are terminal status
 // messages and must be fully consumed before the operation completes.
+// Oracle errors from TTIOER are returned directly, while Pull failures are wrapped as LobExecError.
 func (e *lobExecutor) _consumeLobResponses(ctx context.Context) error {
 	stmr, _ := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
 	for {
