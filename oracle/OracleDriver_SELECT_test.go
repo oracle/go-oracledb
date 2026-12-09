@@ -524,7 +524,6 @@ func TestDriver_Select_Query_cursor_leak(t *testing.T) {
 	}
 }
 
-
 // TestDriver_PreparedStatement_Query_cursor_leak
 // What it does: run in loop a simple prepare statement
 // Expectation: execution must not fail due to cursor starvation
