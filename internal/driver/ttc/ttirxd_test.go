@@ -48,6 +48,7 @@ import (
 	"strings"
 	"testing"
 
+	typeCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
@@ -58,14 +59,14 @@ type bindCodecFactoryStub struct{ encoder *typeEncoder }
 func (s bindCodecFactoryStub) getEncoderForGoType(bindValueMetadata) (*typeEncoder, error) {
 	return s.encoder, nil
 }
-func (s bindCodecFactoryStub) getEncoderForDtyType(DtyType, bindValueMetadata) (*typeEncoder, error) {
+func (s bindCodecFactoryStub) getEncoderForDtyType(typeCommon.DtyType, bindValueMetadata) (*typeEncoder, error) {
 	return s.encoder, nil
 }
-func (bindCodecFactoryStub) getDecoder(DtyType) (*typeDecoder, error) { return nil, nil }
+func (bindCodecFactoryStub) getDecoder(typeCommon.DtyType) (*typeDecoder, error) { return nil, nil }
 func (bindCodecFactoryStub) getBindOac(bindValueMetadata, common.UB4) (common.Marshallable, error) {
 	return nil, nil
 }
-func (bindCodecFactoryStub) getDefineOac(DtyType, columnContext, common.DriverProperties) common.Marshallable {
+func (bindCodecFactoryStub) getDefineOac(typeCommon.DtyType, columnContext, common.DriverProperties) common.Marshallable {
 	return nil
 }
 
@@ -274,7 +275,7 @@ func TestTTIrxd_BvcOnFirstRow_ReturnsError(t *testing.T) {
 	rxd := newTTIrxd().(*tTIrxd)
 	rxd.setNumberOfColumns(2)
 	rxd.setRowCount(0)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, Length: 1}, {DataType: DtyVCS, Length: 1}})
+	rxd.setColumnContexts([]columnContext{{DataType: typeCommon.DtyVCS, Length: 1}, {DataType: typeCommon.DtyVCS, Length: 1}})
 	bitset := common.NewBitSet(2)
 	bitset.SetBytes(0, []byte{0x03})
 	rxd.setBvcState(bitset, true)
@@ -413,7 +414,7 @@ func TestTTIrxd_UnmarshalFrom_ErrorCases(t *testing.T) {
 			tc.setup(rxd)
 			columnContexts := make([]columnContext, int(rxd.numberOfColumns))
 			for i := range columnContexts {
-				columnContexts[i] = columnContext{DataType: DtyVCS, Length: 1}
+				columnContexts[i] = columnContext{DataType: typeCommon.DtyVCS, Length: 1}
 			}
 			rxd.setColumnContexts(columnContexts)
 			// Create the test marshaller with provided payload
@@ -449,7 +450,7 @@ func TestTTIrxd_UnmarshalFrom(t *testing.T) {
 	rxd.setRowCount(rowCount)
 	rxd.setPrevRow(nil)
 	rxd.setBvcState(nil, false)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, Length: 1}, {DataType: DtyVCS, Length: 1}})
+	rxd.setColumnContexts([]columnContext{{DataType: typeCommon.DtyVCS, Length: 1}, {DataType: typeCommon.DtyVCS, Length: 1}})
 
 	// Attempt to unmarshal: should succeed with valid data
 	err := rxd.UnmarshalFrom(context.Background(), mar)
@@ -494,24 +495,24 @@ func TestTTIrxdZeroLengthResultColumnsDoNotConsumeFollowingColumns(t *testing.T)
 		{
 			name: "zero column first",
 			columns: []columnContext{
-				{DataType: DtyVCS, Length: 0},
-				{DataType: DtyVCS, Length: 1},
+				{DataType: typeCommon.DtyVCS, Length: 0},
+				{DataType: typeCommon.DtyVCS, Length: 1},
 			},
 			payload: []byte{1, 0x42},
 		},
 		{
 			name: "zero column second",
 			columns: []columnContext{
-				{DataType: DtyVCS, Length: 1},
-				{DataType: DtyVCS, Length: 0},
+				{DataType: typeCommon.DtyVCS, Length: 1},
+				{DataType: typeCommon.DtyVCS, Length: 0},
 			},
 			payload: []byte{1, 0x42},
 		},
 		{
 			name: "all columns zero",
 			columns: []columnContext{
-				{DataType: DtyVCS, Length: 0},
-				{DataType: DtyNum, Length: 0},
+				{DataType: typeCommon.DtyVCS, Length: 0},
+				{DataType: typeCommon.DtyNum, Length: 0},
 			},
 			payload: nil,
 		},
@@ -558,8 +559,8 @@ func TestTTIrxdBvcZeroLengthPresentColumnDoesNotConsumeFollowingColumn(t *testin
 	rxd.setRowCount(1)
 	rxd.setPrevRow([]columnPayload{{}, {}})
 	rxd.setColumnContexts([]columnContext{
-		{DataType: DtyVCS, Length: 0},
-		{DataType: DtyVCS, Length: 1},
+		{DataType: typeCommon.DtyVCS, Length: 0},
+		{DataType: typeCommon.DtyVCS, Length: 1},
 	})
 	present := common.NewBitSet(2)
 	present.SetBytes(0, []byte{0x03})
@@ -659,7 +660,7 @@ func runBvcIntegration(t *testing.T, dump []string, expRows [][][]byte, noCols c
 			rxd.setPrevRow(prevRow)
 			columnContexts := make([]columnContext, int(noCols))
 			for i := range columnContexts {
-				columnContexts[i] = columnContext{DataType: DtyVCS, Length: 1}
+				columnContexts[i] = columnContext{DataType: typeCommon.DtyVCS, Length: 1}
 			}
 			rxd.setColumnContexts(columnContexts)
 			// Step: Attempt to unmarshal row data
@@ -712,7 +713,7 @@ func TestTTIrxd_BvcPresentColumn_UnmarshalError(t *testing.T) {
 	bitset := common.NewBitSet(numCols)
 	bitset.SetBytes(0, []byte{0x01}) // Only column 0 marked present
 	rxd.setBvcState(bitset, true)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, Length: 1}, {DataType: DtyVCS, Length: 1}})
+	rxd.setColumnContexts([]columnContext{{DataType: typeCommon.DtyVCS, Length: 1}, {DataType: typeCommon.DtyVCS, Length: 1}})
 
 	// Payload with only length byte, not enough data (forces error in _unmarshalScalarColumn)
 	payload := []byte{5}
@@ -741,8 +742,8 @@ func TestTTIrxd_BvcCarriedNullKeepsLobContextAligned(t *testing.T) {
 	rxd.setRowCount(2)
 	rxd.setPrevRow(testColumnRow([]common.B1Array{{0x11}, nil}))
 	rxd.setColumnContexts([]columnContext{
-		{DataType: DtyVCS, Length: 1},
-		{DataType: DtyClob},
+		{DataType: typeCommon.DtyVCS, Length: 1},
+		{DataType: typeCommon.DtyClob},
 	})
 
 	// Only column 0 is present in this row. Column 1 is SQL NULL and must be
@@ -781,8 +782,8 @@ func TestTTIrxd_BvcCarriedClobPreservesLobContext(t *testing.T) {
 			sessCtx: common.NewSessionContext(),
 		},
 		resultMetadata: selectResultMetadata{columns: []columnContext{
-			{DataType: DtyVCS, Length: 1},
-			{DataType: DtyClob},
+			{DataType: typeCommon.DtyVCS, Length: 1},
+			{DataType: typeCommon.DtyClob},
 		}},
 	}
 
@@ -969,23 +970,23 @@ func TestShouldDeferBind(t *testing.T) {
 		limit         common.UB4
 		want          bool
 	}{
-		{name: "binary_below_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, standardLimit-1), limit: standardLimit},
-		{name: "binary_at_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, standardLimit), limit: standardLimit},
-		{name: "binary_above_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, standardLimit+1), limit: standardLimit, want: true},
-		{name: "character_below_standard", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, standardLimit-1), limit: standardLimit},
-		{name: "character_at_standard", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, standardLimit), limit: standardLimit},
-		{name: "character_above_standard", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, standardLimit+1), limit: standardLimit, want: true},
-		{name: "character_below_extended", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, extendedLimit-1), limit: extendedLimit},
-		{name: "character_at_extended", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, extendedLimit), limit: extendedLimit},
-		{name: "character_above_extended", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, extendedLimit+1), limit: extendedLimit, want: true},
-		{name: "binary_below_extended", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, extendedLimit-1), limit: extendedLimit},
-		{name: "binary_at_extended", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, extendedLimit), limit: extendedLimit},
-		{name: "binary_above_extended", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyBin, extendedLimit+1), limit: extendedLimit, want: true},
-		{name: "vector_above_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(DtyVec, standardLimit+1), limit: standardLimit},
-		{name: "long_raw_above_standard", metadata: extractBindValueMetadata(datatype.LongRaw{1}), oac: newTTIoac(DtyLbi, standardLimit+1), limit: standardLimit, want: true},
-		{name: "out_only_character", metadata: extractBindValueMetadata(sql.Out{Dest: new(string), In: false}), oac: newTTIoac(DtyVCS, standardLimit+1), limit: standardLimit},
-		{name: "plsql_character", metadata: extractBindValueMetadata("text"), oac: newTTIoac(DtyVCS, standardLimit+1), statementKind: plsql, limit: standardLimit},
-		{name: "multibyte_string_uses_oac_bytes", metadata: extractBindValueMetadata(multibyte), oac: newTTIoac(DtyVCS, multibyteLength), limit: standardLimit, want: true},
+		{name: "binary_below_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(typeCommon.DtyBin, standardLimit-1), limit: standardLimit},
+		{name: "binary_at_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(typeCommon.DtyBin, standardLimit), limit: standardLimit},
+		{name: "binary_above_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(typeCommon.DtyBin, standardLimit+1), limit: standardLimit, want: true},
+		{name: "character_below_standard", metadata: extractBindValueMetadata("text"), oac: newTTIoac(typeCommon.DtyVCS, standardLimit-1), limit: standardLimit},
+		{name: "character_at_standard", metadata: extractBindValueMetadata("text"), oac: newTTIoac(typeCommon.DtyVCS, standardLimit), limit: standardLimit},
+		{name: "character_above_standard", metadata: extractBindValueMetadata("text"), oac: newTTIoac(typeCommon.DtyVCS, standardLimit+1), limit: standardLimit, want: true},
+		{name: "character_below_extended", metadata: extractBindValueMetadata("text"), oac: newTTIoac(typeCommon.DtyVCS, extendedLimit-1), limit: extendedLimit},
+		{name: "character_at_extended", metadata: extractBindValueMetadata("text"), oac: newTTIoac(typeCommon.DtyVCS, extendedLimit), limit: extendedLimit},
+		{name: "character_above_extended", metadata: extractBindValueMetadata("text"), oac: newTTIoac(typeCommon.DtyVCS, extendedLimit+1), limit: extendedLimit, want: true},
+		{name: "binary_below_extended", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(typeCommon.DtyBin, extendedLimit-1), limit: extendedLimit},
+		{name: "binary_at_extended", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(typeCommon.DtyBin, extendedLimit), limit: extendedLimit},
+		{name: "binary_above_extended", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(typeCommon.DtyBin, extendedLimit+1), limit: extendedLimit, want: true},
+		{name: "vector_above_standard", metadata: extractBindValueMetadata([]byte{1}), oac: newTTIoac(typeCommon.DtyVec, standardLimit+1), limit: standardLimit},
+		{name: "long_raw_above_standard", metadata: extractBindValueMetadata(datatype.LongRaw{1}), oac: newTTIoac(typeCommon.DtyLbi, standardLimit+1), limit: standardLimit, want: true},
+		{name: "out_only_character", metadata: extractBindValueMetadata(sql.Out{Dest: new(string), In: false}), oac: newTTIoac(typeCommon.DtyVCS, standardLimit+1), limit: standardLimit},
+		{name: "plsql_character", metadata: extractBindValueMetadata("text"), oac: newTTIoac(typeCommon.DtyVCS, standardLimit+1), statementKind: plsql, limit: standardLimit},
+		{name: "multibyte_string_uses_oac_bytes", metadata: extractBindValueMetadata(multibyte), oac: newTTIoac(typeCommon.DtyVCS, multibyteLength), limit: standardLimit, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

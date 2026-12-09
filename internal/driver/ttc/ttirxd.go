@@ -148,7 +148,7 @@ func shouldDeferBind(
 	}
 
 	// VECTOR binds are not deferred based on size.
-	return DtyType(descriptor.dataType) != DtyVec
+	return common.DtyType(descriptor.dataType) != common.DtyVec
 }
 
 // bindPayloadOrder returns stable RXD wire order with deferred binds after
@@ -356,7 +356,7 @@ func (rxd *tTIrxd) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshalle
 	return nil
 }
 
-func (rxd *tTIrxd) getColumnDataType(col int) DtyType {
+func (rxd *tTIrxd) getColumnDataType(col int) common.DtyType {
 	return rxd.columnContexts[col].DataType
 }
 
@@ -379,15 +379,15 @@ func (rxd *tTIrxd) _unmarshalResultColumn(ctx context.Context, mar driverCommon.
 // zeroLengthColumnHasNoWireData reports whether a result column with a
 // metadata length of zero has no per-row bytes to consume. Ordinary scalar
 // CLR columns use this representation for untyped NULL/empty expressions.
-// LONG, LOB, JSON, REF CURSOR, and vector types are excluded because their
+// LONG, LOB, JSON, REF CURSOR, vector, and named types are excluded because their
 // NULL values still use datatype-specific framing on the TTC wire.
-func zeroLengthColumnHasNoWireData(dtyType DtyType) bool {
+func zeroLengthColumnHasNoWireData(dtyType common.DtyType) bool {
 	switch dtyType {
-	case DtyLng, DtyLbi,
-		DtyClob, DtyDclob,
-		DtyBlob, DtyDblob, DtyBFil,
-		DtyJSON, DtyDjson,
-		DtyCur, DtyRSet, DtyVec:
+	case common.DtyLng, common.DtyLbi,
+		common.DtyClob, common.DtyDclob,
+		common.DtyBlob, common.DtyDblob, common.DtyBFil,
+		common.DtyJSON, common.DtyDjson,
+		common.DtyCur, common.DtyRSet, common.DtyVec, common.DtyNty, common.DtyINty:
 		return false
 	default:
 		return true
@@ -416,7 +416,7 @@ Returns:
 Errors:
   - Propagates errors returned by the delegated column unmarshalling helper.
 */
-func (rxd *tTIrxd) _unmarshalColumn(ctx context.Context, dtyType DtyType, mar driverCommon.Marshaller, col int) error {
+func (rxd *tTIrxd) _unmarshalColumn(ctx context.Context, dtyType common.DtyType, mar driverCommon.Marshaller, col int) error {
 	// Preserve CLR framing when the existing decoder lookup has no usable entry.
 	handler := unwrapCLRColumn
 	if decoder, err := rxd.codecFactory.getDecoder(dtyType); err == nil && decoder != nil && decoder.unwrapColumn != nil {

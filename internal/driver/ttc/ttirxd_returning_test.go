@@ -45,6 +45,7 @@ import (
 	"reflect"
 	"testing"
 
+	typeCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
@@ -128,6 +129,11 @@ func newDMLReturningRXD(numberOfReturningPositions int) *tTIrxd {
 	rxd := newTTIrxd().(*tTIrxd)
 	rxd.setNumberofReturningArgs(numberOfReturningPositions)
 	rxd.setDmlReturning()
+	columnContexts := make([]columnContext, numberOfReturningPositions)
+	for i := range columnContexts {
+		columnContexts[i].DataType = typeCommon.DtyVCS
+	}
+	rxd.setColumnContexts(columnContexts)
 	return rxd
 }
 
@@ -423,13 +429,13 @@ func TestTTIrxd_UnmarshalColumn_OUTBindIndicatorReadError(t *testing.T) {
 	rxd := newTTIrxd().(*tTIrxd)
 	rxd.setCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
 	rxd.isPlSql = true
-	rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, isOutBind: true}})
+	rxd.setColumnContexts([]columnContext{{DataType: typeCommon.DtyVCS, isOutBind: true}})
 	rxd.row = make([]columnPayload, 1)
 
 	// The CLR value is complete, but its trailing PL/SQL indicator is absent.
 	mar := createMarshaller([]byte{1, 42}, 0, 0)
 
-	err := rxd._unmarshalColumn(context.Background(), DtyVCS, mar, 0)
+	err := rxd._unmarshalColumn(context.Background(), typeCommon.DtyVCS, mar, 0)
 	if err == nil {
 		t.Fatal("expected error when PL/SQL OUT-bind indicator is missing")
 	}

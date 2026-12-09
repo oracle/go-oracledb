@@ -51,6 +51,7 @@ import (
 	"testing"
 	"time"
 
+	typeCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
@@ -66,7 +67,7 @@ import (
 func registerTestCodecs(shelf *ttiShelf[common.MessageType], ttcProtocolVersion int8) {
 	encoderRegistry := newCodecRegistry[encoderKey, *typeEncoder]()
 	maps.Copy(encoderRegistry.entries, EncoderRegistry.entries)
-	var decoderRegistry = newCodecRegistry[DtyType, *typeDecoder]()
+	var decoderRegistry = newCodecRegistry[typeCommon.DtyType, *typeDecoder]()
 	maps.Copy(decoderRegistry.entries, DecoderRegistry.entries)
 	var bindOacRegistry = newCodecRegistry[reflect.Type, bindOacType]()
 	maps.Copy(bindOacRegistry.entries, BindOacRegistry.entries)
@@ -93,43 +94,43 @@ func registerTestCodecs(shelf *ttiShelf[common.MessageType], ttcProtocolVersion 
 
 	// Register bind OAC makers used by bind preparation tests.
 	_ = bindOacRegistry.Register(reflect.TypeOf(int64(0)), 2, bindOacType{
-		bindOacFunc: func(maxLength common.UB4) common.Marshallable {
-			return newTTIoac(DtyNum, maxLength)
+		bindOacFunc: func(_ bindValueMetadata, maxLength common.UB4) (common.Marshallable, error) {
+			return newTTIoac(typeCommon.DtyNum, maxLength), nil
 		},
 		maxLength: converters.MaxNumberLength,
 	})
 	_ = bindOacRegistry.Register(reflect.TypeOf(""), 2, bindOacType{
-		bindOacFunc: func(maxLength common.UB4) common.Marshallable {
-			return newTTIoac(DtyVCS, maxLength)
+		bindOacFunc: func(_ bindValueMetadata, maxLength common.UB4) (common.Marshallable, error) {
+			return newTTIoac(typeCommon.DtyVCS, maxLength), nil
 		},
 		maxLength: 32768,
 	})
 	_ = bindOacRegistry.Register(reflect.TypeOf([]byte(nil)), 2, bindOacType{
-		bindOacFunc: func(maxLength common.UB4) common.Marshallable {
-			return newTTIoac(DtyVbi, maxLength)
+		bindOacFunc: func(_ bindValueMetadata, maxLength common.UB4) (common.Marshallable, error) {
+			return newTTIoac(typeCommon.DtyVbi, maxLength), nil
 		},
 		maxLength: 32767,
 	})
 	_ = bindOacRegistry.Register(reflect.TypeOf(true), 2, bindOacType{
-		bindOacFunc: func(maxLength common.UB4) common.Marshallable {
-			return newTTIoac(DtyBol, maxLength)
+		bindOacFunc: func(_ bindValueMetadata, maxLength common.UB4) (common.Marshallable, error) {
+			return newTTIoac(typeCommon.DtyBol, maxLength), nil
 		},
 		maxLength: converters.MaxBoolLength,
 	})
 	_ = bindOacRegistry.Register(reflect.TypeOf(time.Time{}), 2, bindOacType{
-		bindOacFunc: func(maxLength common.UB4) common.Marshallable {
-			return newTTIoac(DtyStz, maxLength)
+		bindOacFunc: func(_ bindValueMetadata, maxLength common.UB4) (common.Marshallable, error) {
+			return newTTIoac(typeCommon.DtyStz, maxLength), nil
 		},
 		maxLength: converters.MaxTimeStampLength,
 	})
 
 	// Decoders are not exercised by statement_executors_2_test directly today, but the task
 	// explicitly requests registering them. Add minimal decoders to keep registry complete.
-	_ = decoderRegistry.Register(DtyVCS, 2, newTypeDecoder(func(_ columnContext, value any) (sqldriver.Value, error) {
+	_ = decoderRegistry.Register(typeCommon.DtyVCS, 2, newTypeDecoder(func(_ columnContext, value any) (sqldriver.Value, error) {
 		data := value.(common.B1Array)
 		return string(data), nil
 	}, nil, unwrapCLRColumn))
-	_ = decoderRegistry.Register(DtyBin, 2, newTypeDecoder(func(_ columnContext, value any) (sqldriver.Value, error) {
+	_ = decoderRegistry.Register(typeCommon.DtyBin, 2, newTypeDecoder(func(_ columnContext, value any) (sqldriver.Value, error) {
 		data := value.(common.B1Array)
 		return []byte(data), nil
 	}, nil, unwrapCLRColumn))
@@ -145,7 +146,10 @@ func registerTestCodecs(shelf *ttiShelf[common.MessageType], ttcProtocolVersion 
 }
 
 func prepareBindDataForTest(sp *statementProcessor, args []sqldriver.Value) ([][]common.B1Array, []bindValueMetadata, []common.Marshallable, error) {
-	metadata := extractBindMetadata(args)
+	metadata, err := sp.bindMetadata(args)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	rows, err := sp.encodeBindValues(args, metadata)
 	if err != nil {
 		return nil, nil, nil, err
@@ -173,24 +177,24 @@ func TestPrepareBindsAndOAC_Float64Range(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		arg  sqldriver.Value
-		dty  DtyType
+		dty  typeCommon.DtyType
 		want float64
 	}{
-		{"positive infinity", math.Inf(1), DtyIbDouble, math.Inf(1)},
-		{"negative infinity", math.Inf(-1), DtyIbDouble, math.Inf(-1)},
-		{"NaN", math.NaN(), DtyIbDouble, math.NaN()},
-		{"max pointer", &max, DtyIbDouble, max},
-		{"negative max", -max, DtyIbDouble, -max},
-		{"nullable subnormal", sql.NullFloat64{Float64: math.SmallestNonzeroFloat64, Valid: true}, DtyIbDouble, math.SmallestNonzeroFloat64},
-		{"below NUMBER minimum", math.Nextafter(1e-130, 0), DtyIbDouble, math.Nextafter(1e-130, 0)},
-		{"NUMBER upper limit", 1e126, DtyIbDouble, 1e126},
-		{"NUMBER minimum", 1e-130, DtyNum, 0},
-		{"below NUMBER upper limit", math.Nextafter(1e126, 0), DtyNum, 0},
-		{"ordinary decimal", 0.1, DtyNum, 0},
-		{"zero", 0.0, DtyNum, 0},
-		{"negative zero", math.Copysign(0, -1), DtyNum, 0},
-		{"OUT ignores destination value", sql.Out{Dest: &max}, DtyNum, 0},
-		{"IN OUT uses input value", sql.Out{Dest: &max, In: true}, DtyIbDouble, max},
+		{"positive infinity", math.Inf(1), typeCommon.DtyIbDouble, math.Inf(1)},
+		{"negative infinity", math.Inf(-1), typeCommon.DtyIbDouble, math.Inf(-1)},
+		{"NaN", math.NaN(), typeCommon.DtyIbDouble, math.NaN()},
+		{"max pointer", &max, typeCommon.DtyIbDouble, max},
+		{"negative max", -max, typeCommon.DtyIbDouble, -max},
+		{"nullable subnormal", sql.NullFloat64{Float64: math.SmallestNonzeroFloat64, Valid: true}, typeCommon.DtyIbDouble, math.SmallestNonzeroFloat64},
+		{"below NUMBER minimum", math.Nextafter(1e-130, 0), typeCommon.DtyIbDouble, math.Nextafter(1e-130, 0)},
+		{"NUMBER upper limit", 1e126, typeCommon.DtyIbDouble, 1e126},
+		{"NUMBER minimum", 1e-130, typeCommon.DtyNum, 0},
+		{"below NUMBER upper limit", math.Nextafter(1e126, 0), typeCommon.DtyNum, 0},
+		{"ordinary decimal", 0.1, typeCommon.DtyNum, 0},
+		{"zero", 0.0, typeCommon.DtyNum, 0},
+		{"negative zero", math.Copysign(0, -1), typeCommon.DtyNum, 0},
+		{"OUT ignores destination value", sql.Out{Dest: &max}, typeCommon.DtyNum, 0},
+		{"IN OUT uses input value", sql.Out{Dest: &max, In: true}, typeCommon.DtyIbDouble, max},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows, _, oacs, err := prepareBindDataForTest(sp, []sqldriver.Value{tc.arg})
@@ -198,10 +202,10 @@ func TestPrepareBindsAndOAC_Float64Range(t *testing.T) {
 				t.Fatal(err)
 			}
 			oac := oacs[0].(*tTIoac)
-			if DtyType(oac.dataType) != tc.dty {
+			if typeCommon.DtyType(oac.dataType) != tc.dty {
 				t.Fatalf("bind type = %d, want %d", oac.dataType, tc.dty)
 			}
-			if tc.dty == DtyIbDouble {
+			if tc.dty == typeCommon.DtyIbDouble {
 				if oac.maxLength != converters.MaxBinaryDoubleLength {
 					t.Fatalf("bind length = %d, want %d", oac.maxLength, converters.MaxBinaryDoubleLength)
 				}
@@ -466,12 +470,12 @@ func TestPrepareBindsAndOAC_OAC_Supported(t *testing.T) {
 	ts := time.Date(2025, 1, 2, 3, 4, 5, 0, tz)
 
 	args := []sqldriver.Value{
-		int64(5),     // -> DtyNum, len 22
-		"abc",        // -> DtyVCS (wire dataType DtyChr), len 3
-		[]byte{0xAA}, // -> DtyVbi (wire dataType DtyBin), len 1
-		true,         // -> DtyBol, len 2
-		nil,          // -> DtyVCS (wire dataType DtyChr), len 0
-		ts,           // -> DtyStz, len 11/13 per current implementation
+		int64(5),     // -> typeCommon.DtyNum, len 22
+		"abc",        // -> typeCommon.DtyVCS (wire dataType typeCommon.DtyChr), len 3
+		[]byte{0xAA}, // -> typeCommon.DtyVbi (wire dataType typeCommon.DtyBin), len 1
+		true,         // -> typeCommon.DtyBol, len 2
+		nil,          // -> typeCommon.DtyVCS (wire dataType typeCommon.DtyChr), len 0
+		ts,           // -> typeCommon.DtyStz, len 11/13 per current implementation
 	}
 
 	shelf := newShelf[common.MessageType]()
@@ -487,12 +491,12 @@ func TestPrepareBindsAndOAC_OAC_Supported(t *testing.T) {
 	}
 
 	// int64 -> NUMBER
-	if got := oacs[0].(*tTIoac); got == nil || got.dataType != common.UB1(DtyNum) || got.maxLength != 22 {
+	if got := oacs[0].(*tTIoac); got == nil || got.dataType != common.UB1(typeCommon.DtyNum) || got.maxLength != 22 {
 		t.Fatalf("oac[0] mismatch: dataType=%d maxLength=%d", got.dataType, got.maxLength)
 	}
 
-	// string -> VARCHAR (wire dataType DtyChr) with len=3
-	if got := oacs[1].(*tTIoac); got == nil || got.dataType != common.UB1(DtyChr) || got.maxLength != 3 {
+	// string -> VARCHAR (wire dataType typeCommon.DtyChr) with len=3
+	if got := oacs[1].(*tTIoac); got == nil || got.dataType != common.UB1(typeCommon.DtyChr) || got.maxLength != 3 {
 		t.Fatalf("oac[1] mismatch: dataType=%d maxLength=%d", got.dataType, got.maxLength)
 	}
 	if oacs[1].(*tTIoac).flags&_uacFlagIndicator == 0 || oacs[1].(*tTIoac).flags&_uacFlagLengthVector == 0 {
@@ -502,22 +506,22 @@ func TestPrepareBindsAndOAC_OAC_Supported(t *testing.T) {
 		t.Fatalf("oac[1] flagsContinuation missing noadj bit: flagsContinuation=%d", oacs[1].(*tTIoac).flagsContinuation)
 	}
 
-	// raw -> VBI (wire dataType DtyBin) with len=1
-	if got := oacs[2]; got == nil || got.(*tTIoac).dataType != common.UB1(DtyBin) || got.(*tTIoac).maxLength != 1 {
+	// raw -> VBI (wire dataType typeCommon.DtyBin) with len=1
+	if got := oacs[2]; got == nil || got.(*tTIoac).dataType != common.UB1(typeCommon.DtyBin) || got.(*tTIoac).maxLength != 1 {
 		t.Fatalf("oac[2] mismatch: dataType=%d maxLength=%d", got.(*tTIoac).dataType, got.(*tTIoac).maxLength)
 	}
 	// bool -> BOL with len=2
-	if got := oacs[3]; got == nil || got.(*tTIoac).dataType != common.UB1(DtyBol) || got.(*tTIoac).maxLength != converters.MaxBoolLength {
+	if got := oacs[3]; got == nil || got.(*tTIoac).dataType != common.UB1(typeCommon.DtyBol) || got.(*tTIoac).maxLength != converters.MaxBoolLength {
 		t.Fatalf("oac[3] mismatch: dataType=%d maxLength=%d", got.(*tTIoac).dataType, got.(*tTIoac).maxLength)
 	}
 
 	// nil -> VARCHAR with len=4
-	if got := oacs[4]; got == nil || got.(*tTIoac).dataType != common.UB1(DtyChr) || got.(*tTIoac).maxLength != 4 {
+	if got := oacs[4]; got == nil || got.(*tTIoac).dataType != common.UB1(typeCommon.DtyChr) || got.(*tTIoac).maxLength != 4 {
 		t.Fatalf("oac[4] mismatch: dataType=%d maxLength=%d", got.(*tTIoac).dataType, got.(*tTIoac).maxLength)
 	}
 
 	// time.Time -> STZ with len=13 (per current code)
-	if got := oacs[5]; got == nil || got.(*tTIoac).dataType != common.UB1(DtyStz) || got.(*tTIoac).maxLength != 13 {
+	if got := oacs[5]; got == nil || got.(*tTIoac).dataType != common.UB1(typeCommon.DtyStz) || got.(*tTIoac).maxLength != 13 {
 		t.Fatalf("oac[5] mismatch: dataType=%d maxLength=%d", got.(*tTIoac).dataType, got.(*tTIoac).maxLength)
 	}
 }
@@ -544,12 +548,12 @@ func TestPrepareBindsAndOAC_LongBindOACLengths(t *testing.T) {
 	sp := &statementProcessor{
 		shelf: shelf,
 		previousOacs: []common.Marshallable{
-			newTTIoac(DtyLng, 7),
-			newTTIoac(DtyLbi, 8),
-			newTTIoac(DtyLng, 9),
-			newTTIoac(DtyLbi, 10),
-			newTTIoac(DtyVCS, 20),
-			newTTIoac(DtyVbi, 21),
+			newTTIoac(typeCommon.DtyLng, 7),
+			newTTIoac(typeCommon.DtyLbi, 8),
+			newTTIoac(typeCommon.DtyLng, 9),
+			newTTIoac(typeCommon.DtyLbi, 10),
+			newTTIoac(typeCommon.DtyVCS, 20),
+			newTTIoac(typeCommon.DtyVbi, 21),
 		},
 	}
 
@@ -565,14 +569,14 @@ func TestPrepareBindsAndOAC_LongBindOACLengths(t *testing.T) {
 		t.Fatalf("bind preparation returned error: %v", err)
 	}
 
-	gotTypes := make([]DtyType, len(oacs))
+	gotTypes := make([]typeCommon.DtyType, len(oacs))
 	gotLengths := make([]common.UB4, len(oacs))
 	for i, descriptor := range oacs {
 		oac := descriptor.(*tTIoac)
-		gotTypes[i] = DtyType(oac.dataType)
+		gotTypes[i] = typeCommon.DtyType(oac.dataType)
 		gotLengths[i] = oac.maxLength
 	}
-	wantTypes := []DtyType{DtyLng, DtyLbi, DtyLng, DtyLbi, DtyChr, DtyBin}
+	wantTypes := []typeCommon.DtyType{typeCommon.DtyLng, typeCommon.DtyLbi, typeCommon.DtyLng, typeCommon.DtyLbi, typeCommon.DtyChr, typeCommon.DtyBin}
 	if !reflect.DeepEqual(gotTypes, wantTypes) {
 		t.Fatalf("OAC types = %v, want %v", gotTypes, wantTypes)
 	}
@@ -666,14 +670,14 @@ func TestPrepareBindsAndOAC_LargeBindOrderPreservesOACPositions(t *testing.T) {
 			}
 
 			oall := messages[0].(*tTIOall)
-			wantTypes := []DtyType{DtyChr, DtyChr, DtyBin}
+			wantTypes := []typeCommon.DtyType{typeCommon.DtyChr, typeCommon.DtyChr, typeCommon.DtyBin}
 			wantLengths := []common.UB4{common.UB4(tc.length), 6, common.UB4(tc.length)}
 			if len(oall.bindOACs) != len(wantTypes) {
 				t.Fatalf("OAC count = %d, want %d", len(oall.bindOACs), len(wantTypes))
 			}
 			for i, descriptor := range oall.bindOACs {
 				oac := descriptor.(*tTIoac)
-				if got := DtyType(oac.dataType); got != wantTypes[i] {
+				if got := typeCommon.DtyType(oac.dataType); got != wantTypes[i] {
 					t.Errorf("OAC %d wire type = %v, want %v", i, got, wantTypes[i])
 				}
 				if oac.maxLength != wantLengths[i] {

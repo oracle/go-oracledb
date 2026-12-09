@@ -45,6 +45,7 @@ import (
 	"reflect"
 	"testing"
 
+	typeCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
@@ -72,8 +73,8 @@ func TestPrepareVectorBinds(t *testing.T) {
 		if len(payload) == 0 {
 			t.Fatalf("VECTOR payload %d is empty", i)
 		}
-		if got := oacs[i].(*tTIoac).dataType; got != driverCommon.UB1(DtyVec) {
-			t.Fatalf("VECTOR OAC %d datatype=%d, want %d", i, got, DtyVec)
+		if got := oacs[i].(*tTIoac).dataType; got != driverCommon.UB1(typeCommon.DtyVec) {
+			t.Fatalf("VECTOR OAC %d datatype=%d, want %d", i, got, typeCommon.DtyVec)
 		}
 	}
 }
@@ -93,7 +94,7 @@ func TestPrepareNullVectorBinds(t *testing.T) {
 			t.Fatalf("bind %d: expected NULL payload, got %v", i, payload)
 		}
 		oac := oacs[i].(*tTIoac)
-		if oac.dataType != driverCommon.UB1(DtyVec) || oac.maxLength != 17 {
+		if oac.dataType != driverCommon.UB1(typeCommon.DtyVec) || oac.maxLength != 17 {
 			t.Fatalf("bind %d: type=%d length=%d, want VECTOR and length 17", i, oac.dataType, oac.maxLength)
 		}
 	}
@@ -197,7 +198,7 @@ func TestVectorDecoderAndDefine(t *testing.T) {
 		t.Fatalf("decoded vector=%v", got)
 	}
 	oac := newTTIOacVectorDefine(columnContext{}, 1).(*tTIoac)
-	if oac.dataType != driverCommon.UB1(DtyVec) || oac.codepointLengthLimit != converters.MaxVectorLength {
+	if oac.dataType != driverCommon.UB1(typeCommon.DtyVec) || oac.codepointLengthLimit != converters.MaxVectorLength {
 		t.Fatalf("VECTOR define OAC=%+v", oac)
 	}
 }

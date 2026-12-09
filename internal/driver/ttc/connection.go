@@ -42,8 +42,8 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/hex"
 	"errors"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"slices"
@@ -107,6 +107,7 @@ func newConnection(
 		_isClosed: false,
 		_isValid:  true,
 	}
+	shelf.adt.loader = sessionShapeLoader{shelf: shelf, sessCtx: sessCtx}
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
 	conn.shelf.registerCancelExecution(conn.cancelCurrentExecution)
@@ -162,7 +163,7 @@ Returns:
 - error: Non-nil if the connection is closed/invalid.
 */
 func (c *connection) PrepareContext(_ context.Context, query string) (driver.Stmt, error) {
-	common.Odl.Fine("Connection.PrepareContext: creating statement...")
+	common.Odl.Debug("Connection.PrepareContext: creating statement...")
 	stmt, err := newStatement(c.shelf, c.sessCtx, query)
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
@@ -173,14 +174,19 @@ func (c *connection) PrepareContext(_ context.Context, query string) (driver.Stm
 // ExecContext implements driver.ExecerContext.
 // It creates a TTC Statement and delegates the execution.
 func (c *connection) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	common.Odl.Fine("Connection.ExecContext: creating statement...")
-	stmt, err := newStatement(c.shelf, c.sessCtx, query)
+	common.Odl.Debug("Connection.ExecContext: creating statement...")
+	return execSessionStatement(ctx, c.shelf, c.sessCtx, query, args)
+}
+
+// execSessionStatement executes and closes a single statement on the supplied TTC session.
+func execSessionStatement(ctx context.Context, shelf *ttiShelf[driverCommon.MessageType], sessCtx *driverCommon.SessionContext, query string, args []driver.NamedValue) (driver.Result, error) {
+	stmt, err := newStatement(shelf, sessCtx, query)
 	if err != nil {
-		return nil, c.shelf.LocalizeError(err)
+		return nil, shelf.LocalizeError(err)
 	}
 	defer stmt.Close()
 	result, execErr := stmt.ExecContext(ctx, args)
-	return result, c.shelf.LocalizeError(execErr)
+	return result, shelf.LocalizeError(execErr)
 }
 
 // QueryContext implements driver.QueryerContext.
@@ -195,23 +201,25 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 		_ = stmt.Close()
 		return nil, c.shelf.LocalizeError(err)
 	}
-	return result, nil
+	return result, c.shelf.LocalizeError(err)
 }
 
 // GetRows fetches an already-decoded REF CURSOR on its owning connection.
 // It is called by oracle.connectionWrapper before the cursor is exposed as
 // standard database/sql rows.
 func (c *connection) GetRows(ctx context.Context, rows driver.Rows) error {
+	return fetchSessionCursor(ctx, c.shelf, c.sessCtx, rows)
+}
+
+// fetchSessionCursor validates ownership before fetching a cursor on this session.
+func fetchSessionCursor(ctx context.Context, shelf *ttiShelf[driverCommon.MessageType], sessCtx *driverCommon.SessionContext, rows driver.Rows) error {
 	cursor, _ := rows.(*ttcRowsRefCursor)
-	// Check ownership before setting any fetch dependencies. Doing this after
-	// injection would let a cursor returned by another physical connection be claimed.
-	if !c.shelf.hasRefCursor(cursor) {
-		common.Odl.Error("REF CURSOR fetch rejected because cursor belongs to another connection", "cursorID", cursor.cursorID)
+	if cursor == nil || !shelf.hasRefCursor(cursor) {
+		common.Odl.Error("REF CURSOR fetch rejected because cursor belongs to another connection")
 		return common.NewOracleError(oracleErrors.RefCursorConnectionMismatch, nil)
 	}
-	// Configure the rows with their owning connection's dependencies.
-	cursor.attachShelf(c.shelf)
-	cursor.attachSessionContext(c.sessCtx)
+	cursor.attachShelf(shelf)
+	cursor.attachSessionContext(sessCtx)
 	err := cursor.Fetch(ctx)
 	if err != nil {
 		common.Odl.Error("REF CURSOR fetch failed", "error", err)
@@ -400,7 +408,7 @@ func (c *connection) notify(event eventType, e eventData) {
 		common.Odl.Fine("Connection.notify: streamer overflow received")
 		c._isValid = false
 	case sessionPropertiesUpdateEvent:
-		common.Odl.Debug("Connection.notify: session properties changed")
+		common.Odl.Fine("Connection.notify: session properties changed")
 		c.handleSessionPropertyChange(e)
 	default:
 		common.Odl.Fine("Connection.notify: received", "evt", event)
@@ -428,35 +436,40 @@ func checkNamedValue(nv *driver.NamedValue) error {
 		datatype.VectorInt8, datatype.VectorBinary, datatype.Long, datatype.LongRaw, driver.Rows:
 		return nil
 	}
+	// Named SQL types carry their own TOID/version metadata and must bypass
+	// database/sql's scalar parameter conversion.
+	if isADTBindValue(nv.Value) {
+		return nil
+	}
 	if out, ok := nv.Value.(sql.Out); ok {
-		if isRefCursorDestination(out.Dest) {
+		if isADTBindDestination(out.Dest) || isRefCursorDestination(out.Dest) {
 			return nil
 		}
-		// REF CURSOR OUT binds must use *datatype.Cursor, not the driver.Rows
+		// REF CURSOR OUT binds must use datatype.Cursor, not the driver.Rows
 		// protocol interface.
 		if _, ok := out.Dest.(*driver.Rows); ok {
 			return common.NewOracleError(oracleErrors.InvalidRefCursorOutParameter, nil)
 		}
 		// Destination must be provided for output binding.
 		if out.Dest == nil {
-			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, errors.New("nil destination"))
+			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil, "nil destination")
 		}
 
 		destInfo := reflect.ValueOf(out.Dest)
 		// Destination must be a pointer so the driver can write back the value.
 		if destInfo.Kind() != reflect.Ptr {
-			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, errors.New("non pointer"))
+			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil, "non pointer")
 		}
 
 		// Destination pointer must not be nil.
 		if destInfo.IsNil() {
-			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, errors.New("nil pointer"))
+			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil, "nil pointer")
 		}
 
 		pointedValue := reflect.Indirect(destInfo)
 		// Pointer-to-pointer is not supported; only pointer-to-value is allowed.
 		if pointedValue.Kind() == reflect.Ptr {
-			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, errors.New("double pointer"))
+			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil, "double pointer")
 		}
 
 		_, err := driver.DefaultParameterConverter.ConvertValue(out.Dest)
@@ -485,6 +498,24 @@ func checkNamedValue(nv *driver.NamedValue) error {
 func isRefCursorDestination(v any) bool {
 	_, ok := v.(*datatype.Cursor)
 	return ok
+}
+
+func isADTBindValue(v any) bool {
+	switch v.(type) {
+	case datatype.ObjectCollection, *datatype.ObjectCollection, *datatype.Object:
+		return true
+	default:
+		return false
+	}
+}
+
+func isADTBindDestination(v any) bool {
+	switch v.(type) {
+	case *datatype.ObjectCollection, *datatype.Object:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *connection) _registerServerTimezoneDuration(ctx context.Context) error {
