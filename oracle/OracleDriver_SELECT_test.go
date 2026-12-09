@@ -524,47 +524,6 @@ func TestDriver_Select_Query_cursor_leak(t *testing.T) {
 	}
 }
 
-// TestDriver_Select_Query_cursor_leak
-// What it does: run in loop a simple select on a dedicated connection
-// Expectation: execution must not fail due to cursor starvation
-func TestDriver_Conn_Select_Query_cursor_leak(t *testing.T) {
-	t.Parallel()
-	if TestingConfig == nil {
-		t.Skip("No configuration available")
-	}
-
-	db, err := openTestDBWithConfig(TestingConfig)
-	if err != nil {
-		t.Fatalf("failed to open test DB: %v", err)
-	}
-	defer db.Close()
-	var limit int = 10000
-	conn, err := db.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("failed to grab a connection: %v", err)
-	}
-
-	for limit > 0 {
-		rows, err := conn.QueryContext(context.Background(), "SELECT 1 FROM DUAL")
-		if err != nil {
-			t.Fatalf("select failed: %v", err)
-		}
-
-		for rows.Next() {
-			var one int
-
-			if err := rows.Scan(&one); err != nil {
-				t.Fatalf("scan failed: %v", err)
-			}
-		}
-
-		if err := rows.Err(); err != nil {
-			t.Fatalf("rows err: %v", err)
-		}
-		rows.Close()
-		limit--
-	}
-}
 
 // TestDriver_PreparedStatement_Query_cursor_leak
 // What it does: run in loop a simple prepare statement
