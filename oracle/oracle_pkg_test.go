@@ -169,7 +169,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_Prepared_Statement_Re_exec_With_Different_Arg_Counts_Negative", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Statement_Re_exec_With_Different_Arg_Counts_Negative},
 	{Name: "TestDriver_Exec_Query_cursor_leak", Categories: "robustness", Exclusive: false, Fn: TestDriver_Exec_Query_cursor_leak},
 	{Name: "TestDriver_Select_Query_cursor_leak", Categories: "robustness", Exclusive: false, Fn: TestDriver_Select_Query_cursor_leak},
-	{Name: "TestDriver_Conn_Select_Query_cursor_leak", Categories: "robustness", Exclusive: false, Fn: TestDriver_Select_Query_cursor_leak},
 	{Name: "TestDriver_PreparedStatement_Query_cursor_leak", Categories: "robustness", Exclusive: false, Fn: TestDriver_PreparedStatement_Query_cursor_leak},
 	{Name: "TestDriver_Select_5000Rows_NumberColumn", Categories: "robustness", Exclusive: false, Fn: TestDriver_Select_5000Rows_NumberColumn},
 	{Name: "TestDriver_Insert_5000Rows_NumberColumn", Categories: "robustness", Exclusive: false, Fn: TestDriver_Insert_5000Rows_NumberColumn},
