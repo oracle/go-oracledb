@@ -49,7 +49,9 @@ import (
 
 // Statement represents a SQL statement bound to a connection and query text.
 type Statement struct {
-	shelf                  *ttiShelf[driverCommon.MessageType]
+	shelf *ttiShelf[driverCommon.MessageType]
+	// _connectionState is the latest connection state received from the shelf.
+	_connectionState       connectionState
 	qualifiedQuery         *qualifiedSQLStatement
 	queryStatementExecutor QueryWithContext
 	execStatementExecutor  ExecWithContext
@@ -102,12 +104,33 @@ func newStatement(
 	}
 	stmt := &Statement{
 		shelf:                  shelf,
+		_connectionState:       free,
 		qualifiedQuery:         classifiedQ,
 		queryStatementExecutor: queryExecutor,
 		execStatementExecutor:  execExecutor,
 		_rows:                  nil,
 	}
+	shelf.getEventService().register(stmt, connectionStateChangedEvent)
 	return stmt, nil
+}
+
+// notify updates the statement's cached connection state.
+func (s *Statement) notify(event eventType, data eventData) {
+	if event != connectionStateChangedEvent {
+		return
+	}
+	if state, ok := data.(connectionState); ok {
+		s._connectionState = state
+	}
+}
+
+// checkConnectionState returns an error when the statement's connection is not
+// available for use.
+func (s *Statement) checkConnectionState() error {
+	if s._connectionState == free {
+		return nil
+	}
+	return s.shelf.LocalizeError(common.NewOracleError(oracleErrors.ConnectionUnavailable, nil))
 }
 
 /*
@@ -126,6 +149,9 @@ Implementation details:
 Callers must fully consume and Close the returned Rows.
 */
 func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	if err := s.checkConnectionState(); err != nil {
+		return nil, err
+	}
 	subContext, cancelSubContext := context.WithCancel(ctx)
 	defer cancelSubContext()
 
@@ -177,6 +203,9 @@ func (s *Statement) _closeCursor() error {
 
 // Close implements driver.Stmt.Close.
 func (s *Statement) Close() error {
+	if err := s.checkConnectionState(); err != nil {
+		return err
+	}
 	var finalErr oracleErrors.SQLError
 
 	//  close the associated rows if any
@@ -205,6 +234,9 @@ func (s *Statement) NumInput() int {
 
 // CheckNamedValue handles binds that need driver-specific conversion.
 func (s *Statement) CheckNamedValue(nv *driver.NamedValue) error {
+	if err := s.checkConnectionState(); err != nil {
+		return err
+	}
 	return s.shelf.LocalizeError(checkNamedValue(nv))
 }
 
@@ -224,6 +256,9 @@ Implementation details:
 The returned Result may expose rows-affected metadata when the server provides it.
 */
 func (s *Statement) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	if err := s.checkConnectionState(); err != nil {
+		return nil, err
+	}
 	subContext, cancelSubContext := context.WithCancel(ctx)
 	defer cancelSubContext()
 

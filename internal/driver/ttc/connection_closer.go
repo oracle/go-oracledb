@@ -57,6 +57,11 @@ const (
 // Close closes the TTC connection. A timeout context is used to prevent this
 // method from blocking indefinitely
 func (c *connection) Close() error {
+	if c.cancellationInProgress() {
+		// if cancellation is in progress, force close
+		c.close(false)
+	}
+
 	// gracefully close the connection
 	return c.close(true)
 }
@@ -100,8 +105,7 @@ func (c *connection) close(graceful bool) error {
 	}
 
 	// Mark the connection as closed. This is done even if an error occurs.
-	c._isClosed = true
-	c.shelf.getEventService().post(connectionClosedEvent, nil)
+	c.setState(closed)
 
 	// Check if closing connection returned error and return error to caller
 	if ttcCloseErr != nil {

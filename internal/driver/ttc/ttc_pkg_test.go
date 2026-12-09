@@ -1261,11 +1261,10 @@ func newTestConnection(
 	ns common.NetworkSession,
 ) *connection {
 	conn := &connection{
-		shelf:     shelf,
-		sessCtx:   sessCtx,
-		ns:        ns,
-		_isValid:  true,
-		_isClosed: false,
+		shelf:   shelf,
+		sessCtx: sessCtx,
+		ns:      ns,
+		_state:  free,
 	}
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()

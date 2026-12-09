@@ -134,12 +134,13 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 			wantInvalid:     true,
 		},
 		{
-			name:                "zero timeout returns caller context error",
-			timeout:             0,
-			callerCancelled:     true,
-			wantErr:             context.Canceled,
-			wantDisconnectCalls: 1,
-			wantInvalid:         true,
+			name:            "zero timeout returns caller context error after background cancellation",
+			timeout:         0,
+			callerCancelled: true,
+			wantErr:         context.Canceled,
+			wantCancelCalls: 1,
+			wantPullCalled:  true,
+			wantInvalid:     true,
 		},
 	}
 
@@ -171,6 +172,10 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 				cancel()
 			}
 			err := conn.cancelCurrentExecution(ctx)
+			// A cancellation that reaches the configured timeout returns to the
+			// caller while its cleanup continues in the background. Wait for that
+			// cleanup before inspecting mock calls and connection validity.
+			conn.waitForCancellation()
 
 			if got := ns.cancelCalls.Load(); got != tt.wantCancelCalls {
 				t.Errorf("CancelOperation calls = %d, want %d", got, tt.wantCancelCalls)
@@ -209,8 +214,8 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 					t.Error("Expected cause to be cancelErr")
 				}
 			}
-			if conn._isValid != !tt.wantInvalid {
-				t.Errorf("_isValid = %v, want %v", conn._isValid, !tt.wantInvalid)
+			if got := conn.currentState() == free; got != !tt.wantInvalid {
+				t.Errorf("connection state = %v, want valid = %v", conn.currentState(), !tt.wantInvalid)
 			}
 		})
 	}

@@ -314,8 +314,9 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 			if !ok {
 				t.Fatal("Message should implement connectionStatusReceiver")
 			}
-			if connection._isValid != !connectionStatus.isBeingDrained() {
-				t.Fatalf("isValid should be %t, but was %t", !connectionStatus.isBeingDrained(), connection._isValid)
+			isValid := connection.currentState() == free
+			if isValid != !connectionStatus.isBeingDrained() {
+				t.Fatalf("isValid should be %t, but was %t", !connectionStatus.isBeingDrained(), isValid)
 			}
 		})
 	}
@@ -326,7 +327,7 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 func TestConnection_EndOfCallStatusUpdatesTransactionState(t *testing.T) {
 	t.Parallel()
 
-	connection := &connection{_isValid: true, shelf: newShelf[driverCommon.MessageType]()}
+	connection := &connection{_state: free, shelf: newShelf[driverCommon.MessageType]()}
 	inactiveMessage := &tTIoer{
 		_supportsEndOfCallStatus: true,
 		eocStatus:                &endOfCallStatus{},

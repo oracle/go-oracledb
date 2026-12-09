@@ -40,7 +40,6 @@ package ttc
 
 import (
 	"context"
-	"database/sql/driver"
 	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
@@ -54,15 +53,24 @@ import (
 // the connection is invalid before or after the request, the ping error if the
 // request fails, or nil if it succeeds.
 func (c *connection) Ping(ctx context.Context) error {
-	if !c.isValid() {
-		return driver.ErrBadConn
-	}
-	err := c.runFunctionWithFunHeader(ctx, ping)
-	if !c.isValid() {
-		return driver.ErrBadConn
-	}
-	if err != nil {
+	// check for inband notification before ping
+	c.checkForInbandNotification()
+	// check connection state
+	if err := c.stateError(); err != nil {
 		return err
+	}
+
+	pingErr := c.runFunctionWithFunHeader(ctx, ping)
+
+	// check for inband notification after ping
+	c.checkForInbandNotification()
+	// check connection state
+	if err := c.stateError(); err != nil {
+		return err
+	}
+
+	if pingErr != nil {
+		return pingErr
 	}
 	return nil
 }
@@ -83,8 +91,20 @@ const (
 // It returns false if the connection is invalid or a callback returns
 // driver.ErrBadConn.
 func (c *connection) IsValid() bool {
+	// if the connection is already not valid return
+	if state := c.currentState(); state == closed || state == invalid {
+		return false
+	}
 
-	if !c.isValid() {
+	// if a statement cancellation is running, wait for it to complete
+	c.waitForCancellation()
+	if c.currentState() != free {
+		return false
+	}
+
+	// check for inband notification
+	c.checkForInbandNotification()
+	if c.currentState() != free {
 		return false
 	}
 
@@ -94,16 +114,17 @@ func (c *connection) IsValid() bool {
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
 	common.Odl.Finest("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
-		c._isValid = false
+		c.setState(invalid)
 		return false
 	}
 
-	return c._isValid
+	return c.currentState() == free
 }
 
 // isValid checks connection status without ending active transactions
-func (c *connection) isValid() bool {
+func (c *connection) checkForInbandNotification() {
 	// Check if inband notification has been received.
-	c._isValid = c._isValid && !c.ns.CheckInbandNotification()
-	return c._isValid
+	if c.ns.CheckInbandNotification() {
+		c.setState(invalid)
+	}
 }
