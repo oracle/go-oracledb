@@ -494,11 +494,11 @@ func (ns *networkSession) handleRedirect(ctx context.Context, p *redirectPacket,
 // first resolved attempt. The redirect packet's CONNECT_DATA is handled by
 // handleRedirect separately because it may be carried outside the descriptor.
 func (ns *networkSession) resolveRedirectAttempt(ctx context.Context, descriptor, connectionID string) (*oracleconfig.ConnectionAttempt, error) {
-	plans, err := oracleconfig.HandleRedirectDsn(descriptor, ns.effectiveConfig)
+	strategy, err := oracleconfig.HandleRedirectDsn(descriptor, ns.effectiveConfig)
 	if err != nil {
 		return nil, err
 	}
-	iterator, err := plans.NewConnectionAttemptIterator(ctx, connectionID)
+	iterator, err := strategy.NewConnectionAttemptIterator(ctx, connectionID)
 	if err != nil {
 		return nil, err
 	}

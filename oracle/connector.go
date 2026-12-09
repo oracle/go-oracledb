@@ -84,7 +84,7 @@ type ConnCreator func(ctx context.Context, attempt *oracleconfig.ConnectionAttem
 // allowing connections to Oracle via Go's standard database/sql package.
 type connector struct {
 	driver                  driver.Driver
-	connectionPlans         *oracleconfig.ConnectionPlans
+	connectionStrategy      *oracleconfig.ConnectionStrategy
 	connCreator             ConnCreator
 	connInstantiatorFactory ConnInstantiatorFactory
 	providerRegistry        common.Registry[oracleProviders.Provider]
@@ -93,21 +93,21 @@ type connector struct {
 // used in tests
 type oracleConnector = connector
 
-// buildOracleConnector returns a connector configured from the normalized DSN plans.
+// buildOracleConnector returns a connector configured from the normalized DSN strategy.
 //
 // Input:
 //   - driver: database/sql driver associated with the connector.
-//   - plans: parsed connection plans containing configuration, query settings,
+//   - strategy: parsed connection strategy containing configuration, query settings,
 //     and remote targets.
 //
 // Output:
-//   - driver.Connector: connector that iterates the normalized connection plans.
-//   - error: error creating the connector when plans or connection functions are invalid.
-func buildOracleConnector(driver driver.Driver, plans *oracleconfig.ConnectionPlans) (driver.Connector, error) {
+//   - driver.Connector: connector that iterates the normalized connection strategy.
+//   - error: error creating the connector when strategy or connection functions are invalid.
+func buildOracleConnector(driver driver.Driver, strategy *oracleconfig.ConnectionStrategy) (driver.Connector, error) {
 	// Wire the plan-based network opener and the existing instantiator factory
 	// into one connector. Propagate constructor validation errors to openConnector.
 	conn, err := newOracleConnector(
-		plans,
+		strategy,
 		session.ConnectToAttempt,
 		drv.GetConnectionInstantiator,
 	)
@@ -118,10 +118,10 @@ func buildOracleConnector(driver driver.Driver, plans *oracleconfig.ConnectionPl
 	return conn, nil
 }
 
-// newOracleConnector creates a connector from its normalized plans and connection functions.
+// newOracleConnector creates a connector from its normalized strategy and connection functions.
 //
 // Input:
-//   - plans: parsed configuration and target alternatives used during Connect.
+//   - strategy: parsed configuration and target alternatives used during Connect.
 //   - connCreator: function that opens a network session for a resolved attempt.
 //   - connInstantiatorFactory: function that creates the database connection
 //     instantiator after the network session is open.
@@ -129,9 +129,9 @@ func buildOracleConnector(driver driver.Driver, plans *oracleconfig.ConnectionPl
 // Output:
 //   - driver.Connector: connector holding the supplied plan and functions.
 //   - error: internal configuration error if a required input is nil.
-func newOracleConnector(plans *oracleconfig.ConnectionPlans, connCreator ConnCreator, connInstantiatorFactory ConnInstantiatorFactory) (driver.Connector, error) {
+func newOracleConnector(strategy *oracleconfig.ConnectionStrategy, connCreator ConnCreator, connInstantiatorFactory ConnInstantiatorFactory) (driver.Connector, error) {
 	return &connector{
-		connectionPlans:         plans,
+		connectionStrategy:      strategy,
 		connCreator:             connCreator,
 		connInstantiatorFactory: connInstantiatorFactory,
 		providerRegistry:        common.NewSafeRegistry[oracleProviders.Provider](),
@@ -149,7 +149,7 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	isNsConnected := false
 	isConnectionEstablished := false
 
-	localizationService := common.NewLocalizationService(c.connectionPlans.BaseConfig.Locale.ClientLanguage)
+	localizationService := common.NewLocalizationService(c.connectionStrategy.BaseConfig.Locale.ClientLanguage)
 	sessionUid, err := driverCommon.GenUUID()
 	if err != nil {
 		return nil, localizationService.LocalizeError(common.NewOracleError(oracleErrors.ConnectFailed, err))
@@ -157,7 +157,7 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 
 	common.OdlT(sessionUid).Log(common.BackgroundContext, common.OlFine, "Connecting to Oracle")
 
-	iterator, err := c.connectionPlans.NewConnectionAttemptIterator(ctx, sessionUid)
+	iterator, err := c.connectionStrategy.NewConnectionAttemptIterator(ctx, sessionUid)
 	if err != nil {
 		return nil, localizationService.LocalizeError(common.NewOracleError(oracleErrors.ConnectFailed, err))
 	}

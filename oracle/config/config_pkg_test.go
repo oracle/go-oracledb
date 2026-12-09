@@ -74,7 +74,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestConnectionAttemptIteratorReordersDownHostsOnRetry", Categories: "unitary", Fn: TestConnectionAttemptIteratorReordersDownHostsOnRetry},
 	{Name: "TestConnectionAttemptIteratorHandlesManyTargets", Categories: "unitary", Fn: TestConnectionAttemptIteratorHandlesManyTargets},
 	{Name: "TestConnectionAttemptIteratorNormalizesNegativeRetryCount", Categories: "unitary", Fn: TestConnectionAttemptIteratorNormalizesNegativeRetryCount},
-	{Name: "TestHandleDsnBuildsConnectionPlans", Categories: "unitary", Fn: TestHandleDsnBuildsConnectionPlans},
+	{Name: "TestHandleDsnBuildsConnectionStrategy", Categories: "unitary", Fn: TestHandleDsnBuildsConnectionStrategy},
 	{Name: "TestHandleDsnNormalizesEZConnectTargets", Categories: "unitary", Fn: TestHandleDsnNormalizesEZConnectTargets},
 	{Name: "TestHandleDsnParsesTNSDescriptionFields", Categories: "unitary", Fn: TestHandleDsnParsesTNSDescriptionFields},
 	{Name: "TestHandleDsnUsesDefaultSecurityValues", Categories: "unitary", Fn: TestHandleDsnUsesDefaultSecurityValues},

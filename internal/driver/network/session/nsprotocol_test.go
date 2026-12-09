@@ -394,11 +394,11 @@ func TestIsDownHostError(t *testing.T) {
 func TestConnectToAttempt(t *testing.T) {
 	t.Parallel()
 	dsn := "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=127.0.0.1)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=orcl)))"
-	plans, err := oracleconfig.HandleDsn(dsn, oracleconfig.NewOracleDriverConfig())
+	strategy, err := oracleconfig.HandleDsn(dsn, oracleconfig.NewOracleDriverConfig())
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "test-connect-id")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "test-connect-id")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}

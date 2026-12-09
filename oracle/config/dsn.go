@@ -354,9 +354,9 @@ type remoteAccessPoints struct {
 	instanceName  string
 }
 
-// ConnectionPlans contains the resolved base configuration and normalized
-// description-list plan produced from a DSN.
-type ConnectionPlans struct {
+// ConnectionStrategy contains the resolved base configuration and normalized
+// description-list  produced from a DSN.
+type ConnectionStrategy struct {
 	// BaseConfig is the owned working configuration with connector defaults, driver
 	// flags, environment values, DSN credentials, and DSN-wide query settings
 	// already applied. DESCRIPTION and ADDRESS settings are overlaid per attempt.
@@ -364,13 +364,13 @@ type ConnectionPlans struct {
 	// queryConnectDataSet records query-supplied CONNECT_DATA fields, including
 	// explicitly empty values needed for precedence decisions.
 	queryConnectDataSet map[string]bool
-	// Plan contains the normalized DESCRIPTION_LIST or EZConnect alternatives.
-	Plan ConnectionDescriptionList
+	// DescriptionList contains the normalized DESCRIPTION_LIST or EZConnect alternatives.
+	DescriptionList ConnectionDescriptionList
 }
 
 // ConnectionDescriptionList contains the settings and alternatives found at
 // the DESCRIPTION_LIST level. A single DESCRIPTION or EZConnect DSN is
-// represented as a plan with one Description.
+// represented as a ConnectionDescription.
 type ConnectionDescriptionList struct {
 	// Failover controls whether connection attempts to continue to later descriptions.
 	Failover *bool `ns_name:"failover"`
@@ -378,12 +378,11 @@ type ConnectionDescriptionList struct {
 	LoadBalance *bool `ns_name:"load_balance"`
 	// SourceRoute indicates that the connection routes through multiple addresses.
 	SourceRoute *bool `ns_name:"source_route"`
-	// Addresses holds plan-level address groups when the descriptor provides them.
-	// TODO: check if we an have addr outside description.
+	// Addresses holds descriptionList-level address groups when the descriptor provides them.
 	Addresses []ConnectionAddressList
 	// Descriptions contains each DESCRIPTION or the normalized EZConnect target.
 	Descriptions []ConnectionDescription
-	// AdditionalSettings preserves unrecognized scalar settings at the plan level.
+	// AdditionalSettings preserves unrecognized scalar settings at the description level.
 	AdditionalSettings map[string]string
 }
 
@@ -732,7 +731,7 @@ func _isConnectDescriptorFormat(dsn string) bool {
 }
 
 // HandleDsn parses an EZConnect or TNS descriptor DSN into normalized
-// connection plans. It clones the caller's configuration and applies all
+// connection strategy. It clones the caller's configuration and applies all
 // DSN-wide query settings to that owned base. DESCRIPTION and ADDRESS settings
 // are resolved only when the iterator selects an attempt.
 //
@@ -743,11 +742,11 @@ func _isConnectDescriptorFormat(dsn string) bool {
 //     query settings, and the normalized descriptor are applied to it in place.
 //
 // Output:
-//   - *ConnectionPlans: normalized target alternatives, base configuration, and
+//   - *ConnectionStrategy: normalized target alternatives, base configuration, and
 //     query settings retained for inspection.
 //   - error: invalid DSN, conflicting credentials, query parsing, or descriptor
 //     validation error.
-func HandleDsn(dsn string, drvConfig *OracleDriverConfig) (*ConnectionPlans, error) {
+func HandleDsn(dsn string, drvConfig *OracleDriverConfig) (*ConnectionStrategy, error) {
 	// The caller supplies an owned working copy. The public driver clones its
 	// user-provided configuration before calling HandleDsn.
 	baseConfig := drvConfig
@@ -803,39 +802,37 @@ func HandleDsn(dsn string, drvConfig *OracleDriverConfig) (*ConnectionPlans, err
 		return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, err, dsn)
 	}
 	queryConnectDataSet := connectDataFieldsFromQuerySettings(baseConfig, querySettings)
-	// Step 4: parse the remaining target into one normalized plan, regardless
+	// Step 4: parse the remaining target into one normalized descriptionList, regardless
 	// of whether the input used EZConnect or a TNS descriptor.
-	var plan ConnectionDescriptionList
+	var descList ConnectionDescriptionList
 	var err error
 	if _isConnectDescriptorFormat(effectiveDSN) {
-		plan, err = handleConnectDescriptorFormatDsn(effectiveDSN)
+		descList, err = handleConnectDescriptorFormatDsn(effectiveDSN)
 	} else {
-		plan, err = handleEasyConnectDescriptorFormatDsn(effectiveDSN)
+		descList, err = handleEasyConnectDescriptorFormatDsn(effectiveDSN)
 	}
 	if err != nil {
 		return nil, err
 	}
-	// Step 5: validate the merged DSN-wide configuration. Keep descriptor
-	// policies on the plan so DESCRIPTION_LIST settings do not become defaults
-	// for the distinct DESCRIPTION or ADDRESS_LIST scopes.
+	// Step 5: validate the merged DSN-wide configuration.
 	if err := baseConfig.Validate(); err != nil {
 		return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, err, dsn)
 	}
 
 	// Retain the normalized DSN on the owned configuration for callers that
-	// inspect the resolved plans.
+	// inspect the resolved strategy.
 	baseConfig.ConnectDescriptor = effectiveDSN
 
 	// Step 6: return the merged global configuration and unresolved alternatives.
-	return &ConnectionPlans{
+	return &ConnectionStrategy{
 		BaseConfig:          baseConfig,
 		queryConnectDataSet: queryConnectDataSet,
-		Plan:                plan,
+		DescriptionList:     descList,
 	}, nil
 }
 
 // HandleRedirectDsn parses a listener redirect descriptor into connection
-// plans. Redirect packets can carry CONNECT_DATA separately from the address
+// strategy. Redirect packets can carry CONNECT_DATA separately from the address
 // descriptor, so this entry point permits DESCRIPTION nodes without
 // CONNECT_DATA. The supplied configuration is cloned because redirect-specific
 // settings must not mutate the active connection's configuration.
@@ -846,17 +843,17 @@ func HandleDsn(dsn string, drvConfig *OracleDriverConfig) (*ConnectionPlans, err
 //     the default Oracle driver configuration.
 //
 // Output:
-//   - *ConnectionPlans: normalized redirect targets using the cloned base
+//   - *ConnectionStrategy: normalized redirect targets using the cloned base
 //     configuration.
 //   - error: malformed redirect descriptor or invalid inherited configuration.
-func HandleRedirectDsn(dsn string, baseConfig *OracleDriverConfig) (*ConnectionPlans, error) {
+func HandleRedirectDsn(dsn string, baseConfig *OracleDriverConfig) (*ConnectionStrategy, error) {
 	config := NewOracleDriverConfig()
 	if baseConfig != nil {
 		config = baseConfig.Clone()
 	}
 
 	cleanDSN := driverCommon.StripSpacesOutsideQuotes(dsn)
-	plan, err := handleConnectDescriptorFormatDsnWithConnectData(cleanDSN, false)
+	descList, err := handleConnectDescriptorFormatDsnWithConnectData(cleanDSN, false)
 	if err != nil {
 		return nil, err
 	}
@@ -864,17 +861,17 @@ func HandleRedirectDsn(dsn string, baseConfig *OracleDriverConfig) (*ConnectionP
 		return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, err, dsn)
 	}
 	config.ConnectDescriptor = cleanDSN
-	return &ConnectionPlans{BaseConfig: config, Plan: plan}, nil
+	return &ConnectionStrategy{BaseConfig: config, DescriptionList: descList}, nil
 }
 
 // handleConnectDescriptorFormatDsn parses a TNS descriptor into the normalized
-// connection-description plan.
+// connection-description list.
 //
 // Input:
 //   - dsn: TNS DESCRIPTION or DESCRIPTION_LIST text.
 //
 // Output:
-//   - ConnectionDescriptionList: plan policy, address groups, and normalized
+//   - ConnectionDescriptionList: description policy, address groups, and normalized
 //     DESCRIPTION alternatives.
 //   - error: invalid descriptor structure, policy value, endpoint, or setting.
 func handleConnectDescriptorFormatDsn(dsn string) (ConnectionDescriptionList, error) {
@@ -889,14 +886,14 @@ func handleConnectDescriptorFormatDsnWithConnectData(dsn string, requireConnectD
 		return ConnectionDescriptionList{}, err
 	}
 
-	plan := ConnectionDescriptionList{}
+	list := ConnectionDescriptionList{}
 	switch root.Name {
 	case "ADDRESS":
 		accessPoint, parseErr := parseRemoteAccessPoint(root)
 		if parseErr != nil {
 			return ConnectionDescriptionList{}, parseErr
 		}
-		plan.Descriptions = append(plan.Descriptions, ConnectionDescription{
+		list.Descriptions = append(list.Descriptions, ConnectionDescription{
 			Addresses: []ConnectionAddressList{{AccessPoints: []RemoteAccessPoint{accessPoint}}},
 		})
 	case "DESCRIPTION":
@@ -904,9 +901,9 @@ func handleConnectDescriptorFormatDsnWithConnectData(dsn string, requireConnectD
 		if err != nil {
 			return ConnectionDescriptionList{}, err
 		}
-		plan.Descriptions = append(plan.Descriptions, description)
+		list.Descriptions = append(list.Descriptions, description)
 	case "DESCRIPTION_LIST":
-		_, remaining, assignErr := assignTaggedScalars(&plan, root)
+		_, remaining, assignErr := assignTaggedScalars(&list, root)
 		if assignErr != nil {
 			return ConnectionDescriptionList{}, assignErr
 		}
@@ -917,22 +914,22 @@ func handleConnectDescriptorFormatDsnWithConnectData(dsn string, requireConnectD
 				var group ConnectionAddressList
 				group, err = parseConnectionAddressList(child)
 				if err == nil {
-					plan.Addresses = append(plan.Addresses, group)
+					list.Addresses = append(list.Addresses, group)
 				}
 			case "DESCRIPTION":
 				var description ConnectionDescription
 				description, err = parseConnectionDescription(child)
 				if err == nil {
-					plan.Descriptions = append(plan.Descriptions, description)
+					list.Descriptions = append(list.Descriptions, description)
 				}
 			default:
 				if len(child.Children) != 0 {
 					return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, child.Name, "DESCRIPTION_LIST")
 				}
-				if plan.AdditionalSettings == nil {
-					plan.AdditionalSettings = make(map[string]string)
+				if list.AdditionalSettings == nil {
+					list.AdditionalSettings = make(map[string]string)
 				}
-				plan.AdditionalSettings[child.Name] = child.Value
+				list.AdditionalSettings[child.Name] = child.Value
 			}
 			if err != nil {
 				return ConnectionDescriptionList{}, descriptorValueError(child, err)
@@ -942,18 +939,18 @@ func handleConnectDescriptorFormatDsnWithConnectData(dsn string, requireConnectD
 		return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, root.Name, "DESCRIPTION or DESCRIPTION_LIST")
 	}
 
-	if len(plan.Descriptions) == 0 {
+	if len(list.Descriptions) == 0 {
 		return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, root.Name, "DESCRIPTION")
 	}
-	for _, description := range plan.Descriptions {
+	for _, description := range list.Descriptions {
 		if requireConnectData && description.ConnectData == nil {
 			return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, "DESCRIPTION", "CONNECT_DATA")
 		}
-		if len(description.Addresses) == 0 && len(plan.Addresses) == 0 {
+		if len(description.Addresses) == 0 && len(list.Addresses) == 0 {
 			return ConnectionDescriptionList{}, common.NewOracleError(oracleErrors.NamingContextError, nil, "DESCRIPTION", "ADDRESS or ADDRESS_LIST")
 		}
 	}
-	return plan, nil
+	return list, nil
 }
 
 // parseConnectionDescription converts a DESCRIPTION subtree into typed fields.
@@ -1497,7 +1494,7 @@ func descriptorValueError(node *Node, err error) error {
 }
 
 // handleEasyConnectDescriptorFormatDsn converts EZConnect into the normalized
-// description-plan representation.
+// description-list representation.
 //
 // Input:
 //   - dsn: EZConnect target text with host groups and optional service settings.

@@ -181,21 +181,21 @@ func (drv *Driver) OpenConnector(dsn string) (driver.Connector, error) {
 		return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, err, dsn)
 	}
 
-	connectionPlans, err := oracleconfig.HandleDsn(dsn, confToUse)
+	connectionStrategy, err := oracleconfig.HandleDsn(dsn, confToUse)
 	if err != nil {
 		common.Odl.Debug("Failed to parse DSN", "err", err)
 		return nil, err
 	}
 
 	if common.Odl.Enabled(common.BackgroundContext, slog.LevelDebug) {
-		common.Odl.Debug("new connector created", "configuration", connectionPlans.BaseConfig)
+		common.Odl.Debug("new connector created", "configuration", connectionStrategy.BaseConfig)
 	}
 
-	if validateErr := connectionPlans.BaseConfig.Validate(); validateErr != nil {
+	if validateErr := connectionStrategy.BaseConfig.Validate(); validateErr != nil {
 		return nil, common.NewOracleError(oracleErrors.NamingDSNInvalid, validateErr, dsn)
 	}
 
-	common.Odl.Fine("connection descriptions", "count", len(connectionPlans.Plan.Descriptions))
+	common.Odl.Fine("connection descriptions", "count", len(connectionStrategy.DescriptionList.Descriptions))
 
-	return buildOracleConnector(drv, connectionPlans)
+	return buildOracleConnector(drv, connectionStrategy)
 }

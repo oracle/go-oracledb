@@ -372,13 +372,13 @@ func TestDriver_OpenConnectorUsesFallbackConnectDescriptor(t *testing.T) {
 		t.Fatalf("openConnector failed: %v", err)
 	}
 	oracleConnector := connector.(*oracleConnector)
-	if oracleConnector.connectionPlans.BaseConfig.ConnectDescriptor != "localhost:1521/freepdb1" {
-		t.Fatalf("expected effective connect descriptor, got %q", oracleConnector.connectionPlans.BaseConfig.ConnectDescriptor)
+	if oracleConnector.connectionStrategy.BaseConfig.ConnectDescriptor != "localhost:1521/freepdb1" {
+		t.Fatalf("expected effective connect descriptor, got %q", oracleConnector.connectionStrategy.BaseConfig.ConnectDescriptor)
 	}
-	if got := oracleConnector.connectionPlans.BaseConfig.ConnectionProperties.ConnectTimeout; got != 12 {
+	if got := oracleConnector.connectionStrategy.BaseConfig.ConnectionProperties.ConnectTimeout; got != 12 {
 		t.Fatalf("expected resolved connect timeout 12, got %d", got)
 	}
-	if len(oracleConnector.connectionPlans.Plan.Descriptions) == 0 {
+	if len(oracleConnector.connectionStrategy.DescriptionList.Descriptions) == 0 {
 		t.Fatal("expected a parsed connection description")
 	}
 }
@@ -392,19 +392,19 @@ func TestDriver_OpenConnectorStoresConnectDescriptorFromDSN(t *testing.T) {
 	}
 
 	oracleConnector := connector.(*oracleConnector)
-	if oracleConnector.connectionPlans.BaseConfig.ConnectDescriptor != "localhost:1521/freepdb1" {
-		t.Fatalf("expected DSN connect descriptor, got %q", oracleConnector.connectionPlans.BaseConfig.ConnectDescriptor)
+	if oracleConnector.connectionStrategy.BaseConfig.ConnectDescriptor != "localhost:1521/freepdb1" {
+		t.Fatalf("expected DSN connect descriptor, got %q", oracleConnector.connectionStrategy.BaseConfig.ConnectDescriptor)
 	}
-	if oracleConnector.connectionPlans.BaseConfig.Credentials.User != "user" {
-		t.Fatalf("expected DSN user, got %q", oracleConnector.connectionPlans.BaseConfig.Credentials.User)
+	if oracleConnector.connectionStrategy.BaseConfig.Credentials.User != "user" {
+		t.Fatalf("expected DSN user, got %q", oracleConnector.connectionStrategy.BaseConfig.Credentials.User)
 	}
-	if oracleConnector.connectionPlans.BaseConfig.Credentials.Password != "pass" {
-		t.Fatalf("expected DSN password, got %q", oracleConnector.connectionPlans.BaseConfig.Credentials.Password)
+	if oracleConnector.connectionStrategy.BaseConfig.Credentials.Password != "pass" {
+		t.Fatalf("expected DSN password, got %q", oracleConnector.connectionStrategy.BaseConfig.Credentials.Password)
 	}
 }
 
 // TestDriver_OpenConnectorUsesNSProperty verifies that Oracle Net properties
-// from the configuration object are retained in the connection plans' base config.
+// from the configuration object are retained in the connection strategy' base config.
 func TestDriver_OpenConnectorUsesNSProperty(t *testing.T) {
 	t.Parallel()
 	const walletLocation = "/tmp/wallet location"
@@ -419,7 +419,7 @@ func TestDriver_OpenConnectorUsesNSProperty(t *testing.T) {
 	}
 
 	oracleConnector := connector.(*oracleConnector)
-	if got := oracleConnector.connectionPlans.BaseConfig.ConnectionProperties.WalletLocation; got != walletLocation {
+	if got := oracleConnector.connectionStrategy.BaseConfig.ConnectionProperties.WalletLocation; got != walletLocation {
 		t.Fatalf("expected wallet location %q in base configuration, got %q", walletLocation, got)
 	}
 }
@@ -441,8 +441,8 @@ func TestDriver_OpenConnectorUsesNSParamOverConfig(t *testing.T) {
 	}
 
 	oracleConnector := connector.(*oracleConnector)
-	if oracleConnector.connectionPlans.BaseConfig.ConnectionProperties.TransportConnectTimeout != dsnTransportConnectTimeout {
-		t.Fatalf("expected merged base transport connect timeout %d, got %d", dsnTransportConnectTimeout, oracleConnector.connectionPlans.BaseConfig.ConnectionProperties.TransportConnectTimeout)
+	if oracleConnector.connectionStrategy.BaseConfig.ConnectionProperties.TransportConnectTimeout != dsnTransportConnectTimeout {
+		t.Fatalf("expected merged base transport connect timeout %d, got %d", dsnTransportConnectTimeout, oracleConnector.connectionStrategy.BaseConfig.ConnectionProperties.TransportConnectTimeout)
 	}
 	if config.ConnectionProperties.TransportConnectTimeout != configTransportConnectTimeout {
 		t.Fatalf("openConnector changed the caller's transport connect timeout to %d", config.ConnectionProperties.TransportConnectTimeout)
@@ -450,7 +450,7 @@ func TestDriver_OpenConnectorUsesNSParamOverConfig(t *testing.T) {
 }
 
 // TestDriver_OpenConnectorUsesParam verifies that fully-qualified DSN query
-// parameters are resolved into the connection plans' base configuration.
+// parameters are resolved into the connection strategy' base configuration.
 func TestDriver_OpenConnectorUsesParam(t *testing.T) {
 	t.Parallel()
 	const walletLocation = "/tmp/foo"
@@ -461,13 +461,13 @@ func TestDriver_OpenConnectorUsesParam(t *testing.T) {
 	}
 
 	oracleConnector := connector.(*oracleConnector)
-	if got := oracleConnector.connectionPlans.BaseConfig.ConnectionProperties.WalletLocation; got != walletLocation {
+	if got := oracleConnector.connectionStrategy.BaseConfig.ConnectionProperties.WalletLocation; got != walletLocation {
 		t.Fatalf("expected resolved wallet location %q, got %q", walletLocation, got)
 	}
 }
 
 // TestDriver_OpenConnectorUsesNSParam verifies that Oracle Net DSN query
-// parameters are resolved into the connection plans' base configuration.
+// parameters are resolved into the connection strategy' base configuration.
 func TestDriver_OpenConnectorUsesNSParam(t *testing.T) {
 	t.Parallel()
 	const walletLocation = "/tmp/foo"
@@ -480,11 +480,11 @@ func TestDriver_OpenConnectorUsesNSParam(t *testing.T) {
 
 	oracleConnector := connector.(*oracleConnector)
 
-	if got := oracleConnector.connectionPlans.BaseConfig.ConnectionProperties.WalletLocation; got != walletLocation {
+	if got := oracleConnector.connectionStrategy.BaseConfig.ConnectionProperties.WalletLocation; got != walletLocation {
 		t.Fatalf("expected resolved wallet location %q, got %q", walletLocation, got)
 	}
 
-	if got := oracleConnector.connectionPlans.BaseConfig.Credentials.LogonMode; got != logonMode {
+	if got := oracleConnector.connectionStrategy.BaseConfig.Credentials.LogonMode; got != logonMode {
 		t.Fatalf("expected resolved logon mode %q, got %q", logonMode, got)
 	}
 }
@@ -503,7 +503,7 @@ func TestDriver_OpenConnectorPreservesQuotedInParameters(t *testing.T) {
 	}
 
 	oracleConnector := connector.(*oracleConnector)
-	if got := oracleConnector.connectionPlans.BaseConfig.ConnectionProperties.SSLServerCertDN; got != expected {
+	if got := oracleConnector.connectionStrategy.BaseConfig.ConnectionProperties.SSLServerCertDN; got != expected {
 		t.Fatalf("expected resolved SSL server certificate DN %q, got %q", expected, got)
 	}
 }
@@ -537,10 +537,10 @@ func TestDriver_OpenConnectorCommonParamsFromConf(t *testing.T) {
 	}
 
 	oracleConnector := connector.(*oracleConnector)
-	if !strings.EqualFold(oracleConnector.connectionPlans.BaseConfig.ConnectionProperties.ServerType, "DEDICATEd") {
+	if !strings.EqualFold(oracleConnector.connectionStrategy.BaseConfig.ConnectionProperties.ServerType, "DEDICATEd") {
 		t.Fatalf("serverType discard from base configuration")
 	}
-	iterator, err := oracleConnector.connectionPlans.NewConnectionAttemptIterator(context.Background(), "server-type-test")
+	iterator, err := oracleConnector.connectionStrategy.NewConnectionAttemptIterator(context.Background(), "server-type-test")
 	if err != nil {
 		t.Fatalf("creating connection attempt iterator: %v", err)
 	}
@@ -596,7 +596,7 @@ func TestDriver_OpenConnectorCommonParamsFromTSNDSN(t *testing.T) {
 
 	oracleConnector := connector.(*oracleConnector)
 
-	iterator, err := oracleConnector.connectionPlans.NewConnectionAttemptIterator(context.Background(), "server-type-test")
+	iterator, err := oracleConnector.connectionStrategy.NewConnectionAttemptIterator(context.Background(), "server-type-test")
 	if err != nil {
 		t.Fatalf("creating connection attempt iterator: %v", err)
 	}
@@ -655,7 +655,7 @@ func TestDriver_OpenConnectorCommonParamsFromEZCDSN(t *testing.T) {
 
 	oracleConnector := connector.(*oracleConnector)
 
-	iterator, err := oracleConnector.connectionPlans.NewConnectionAttemptIterator(context.Background(), "server-type-test")
+	iterator, err := oracleConnector.connectionStrategy.NewConnectionAttemptIterator(context.Background(), "server-type-test")
 	if err != nil {
 		t.Fatalf("creating connection attempt iterator: %v", err)
 	}
@@ -783,7 +783,7 @@ func TestDriver_OpenConnectorTransportConnectTimeoutFromEZCDSN(t *testing.T) {
 // settings, then executes one statement and queries one row through the connector.
 func checkTransportConnectTimeoutAndUseConnection(t *testing.T, connector *oracleConnector, timeoutSeconds int) {
 	t.Helper()
-	iterator, err := connector.connectionPlans.NewConnectionAttemptIterator(context.Background(), "transport-timeout-test")
+	iterator, err := connector.connectionStrategy.NewConnectionAttemptIterator(context.Background(), "transport-timeout-test")
 	if err != nil {
 		t.Fatalf("creating connection attempt iterator: %v", err)
 	}

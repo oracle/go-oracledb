@@ -107,20 +107,20 @@ func (m *mockConnectorNetworkSession) GetRemotePort() int {
 	return 0
 }
 
-func newConnectorTestPlans(t *testing.T) *oracleconfig.ConnectionPlans {
+func newConnectorTestStrategy(t *testing.T) *oracleconfig.ConnectionStrategy {
 	t.Helper()
 
-	return newConnectorTestPlansWithConnectString(t, "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=127.0.0.1)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=test)))")
+	return newConnectorTestStrategyWithConnectString(t, "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=127.0.0.1)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=test)))")
 }
 
-func newConnectorTestPlansWithConnectString(t *testing.T, connectString string) *oracleconfig.ConnectionPlans {
+func newConnectorTestStrategyWithConnectString(t *testing.T, connectString string) *oracleconfig.ConnectionStrategy {
 	t.Helper()
 
-	plans, err := oracleconfig.HandleDsn(connectString, NewOracleDriverConfig())
+	strategy, err := oracleconfig.HandleDsn(connectString, NewOracleDriverConfig())
 	if err != nil {
 		t.Fatalf("failed to parse test DSN: %v", err)
 	}
-	return plans
+	return strategy
 }
 
 func assertNoTokenProviderRegistered(t *testing.T, providerRegistry common.Registry[oracleProviders.Provider]) {
@@ -141,7 +141,7 @@ func TestConnectorRegisterProviderMakesProviderAvailableToConnectionFactory(t *t
 	provider := struct{ name string }{name: "registered-provider"}
 	ns := &mockConnectorNetworkSession{}
 	connector, err := newOracleConnector(
-		newConnectorTestPlans(t),
+		newConnectorTestStrategy(t),
 		func(ctx context.Context, attempt *oracleconfig.ConnectionAttempt) (driverCommon.NetworkSession, error) {
 			if attempt.GetConnectionID() == "" {
 				t.Fatal("connection attempt has no resolved connection ID")
@@ -188,7 +188,7 @@ func TestConnectorConnectDisconnectsNetworkSessionWhenInstantiatorFails(t *testi
 	t.Parallel()
 	ns := &mockConnectorNetworkSession{}
 	connector, err := newOracleConnector(
-		newConnectorTestPlans(t),
+		newConnectorTestStrategy(t),
 		func(ctx context.Context, attempt *oracleconfig.ConnectionAttempt) (driverCommon.NetworkSession, error) {
 			return ns, nil
 		},
@@ -226,7 +226,7 @@ func TestConnectorConnectDisconnectsNetworkSessionWhenGetConnectionFails(t *test
 	t.Parallel()
 	ns := &mockConnectorNetworkSession{}
 	connector, err := newOracleConnector(
-		newConnectorTestPlans(t),
+		newConnectorTestStrategy(t),
 		func(ctx context.Context, attempt *oracleconfig.ConnectionAttempt) (driverCommon.NetworkSession, error) {
 			return ns, nil
 		},
@@ -258,7 +258,7 @@ func TestConnectorConnectLeavesNetworkSessionOpenAfterSuccess(t *testing.T) {
 	t.Parallel()
 	ns := &mockConnectorNetworkSession{}
 	connector, err := newOracleConnector(
-		newConnectorTestPlans(t),
+		newConnectorTestStrategy(t),
 		func(ctx context.Context, attempt *oracleconfig.ConnectionAttempt) (driverCommon.NetworkSession, error) {
 			return ns, nil
 		},
@@ -288,7 +288,7 @@ func TestConnectorConnectDoesNotReturnStaleAttemptErrorAfterLaterSuccess(t *test
 	ns := &mockConnectorNetworkSession{}
 	attempts := 0
 	connector, err := newOracleConnector(
-		newConnectorTestPlansWithConnectString(t, "(DESCRIPTION=(FAILOVER=ON)(LOAD_BALANCE=OFF)(ADDRESS_LIST=(ADDRESS=(PROTOCOL=TCP)(HOST=127.0.0.1)(PORT=1521))(ADDRESS=(PROTOCOL=TCP)(HOST=127.0.0.2)(PORT=1522)))(CONNECT_DATA=(SERVICE_NAME=test)))"),
+		newConnectorTestStrategyWithConnectString(t, "(DESCRIPTION=(FAILOVER=ON)(LOAD_BALANCE=OFF)(ADDRESS_LIST=(ADDRESS=(PROTOCOL=TCP)(HOST=127.0.0.1)(PORT=1521))(ADDRESS=(PROTOCOL=TCP)(HOST=127.0.0.2)(PORT=1522)))(CONNECT_DATA=(SERVICE_NAME=test)))"),
 		func(ctx context.Context, attempt *oracleconfig.ConnectionAttempt) (driverCommon.NetworkSession, error) {
 			attempts++
 			if attempts == 1 {

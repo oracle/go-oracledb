@@ -17,10 +17,10 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
-// TestHandleDsnBuildsConnectionPlans verifies that EZConnect and TNS inputs
-// become normalized plans with DSN-wide settings merged into an owned base
+// TestHandleDsnBuildsConnectionStrategy verifies that EZConnect and TNS inputs
+// become normalized strategy with DSN-wide settings merged into an owned base
 // configuration and target-scoped settings resolved by the iterator.
-func TestHandleDsnBuildsConnectionPlans(t *testing.T) {
+func TestHandleDsnBuildsConnectionStrategy(t *testing.T) {
 	t.Parallel()
 
 	t.Run("EZConnect with base config and query settings", func(t *testing.T) {
@@ -30,20 +30,20 @@ func TestHandleDsnBuildsConnectionPlans(t *testing.T) {
 		baseConfig.ConnectionProperties.ConnectTimeout = 2
 		baseConfig.ConnectionProperties.SSLServerDNMatch = true
 
-		plans, err := HandleDsn("tcps://db-ez.example.com:2484/orders.example.com?connect_timeout=9&send_buf_size=4096&ssl_server_dn_match=false", baseConfig)
+		strategy, err := HandleDsn("tcps://db-ez.example.com:2484/orders.example.com?connect_timeout=9&send_buf_size=4096&ssl_server_dn_match=false", baseConfig)
 		if err != nil {
 			t.Fatalf("HandleDsn failed: %v", err)
 		}
-		if plans.BaseConfig != baseConfig {
+		if strategy.BaseConfig != baseConfig {
 			t.Fatal("HandleDsn should use the caller-owned working configuration")
 		}
 		if baseConfig.ConnectionProperties.SendBufSize != 4096 || baseConfig.ConnectionProperties.ConnectTimeout != 9 || baseConfig.ConnectionProperties.SSLServerDNMatch {
 			t.Fatalf("DSN query settings were not merged into the working configuration: %+v", baseConfig.ConnectionProperties)
 		}
-		if len(plans.Plan.Descriptions) != 1 {
-			t.Fatalf("description count = %d, want 1", len(plans.Plan.Descriptions))
+		if len(strategy.DescriptionList.Descriptions) != 1 {
+			t.Fatalf("description count = %d, want 1", len(strategy.DescriptionList.Descriptions))
 		}
-		description := plans.Plan.Descriptions[0]
+		description := strategy.DescriptionList.Descriptions[0]
 		if len(description.Addresses) != 1 || len(description.Addresses[0].AccessPoints) != 1 {
 			t.Fatalf("expected one normalized address group and access point, got %+v", description.Addresses)
 		}
@@ -55,7 +55,7 @@ func TestHandleDsnBuildsConnectionPlans(t *testing.T) {
 			t.Fatalf("unexpected EZConnect connect data: %+v", description.ConnectData)
 		}
 
-		iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "ez-test-id")
+		iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "ez-test-id")
 		if err != nil {
 			t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 		}
@@ -102,29 +102,29 @@ func TestHandleDsnBuildsConnectionPlans(t *testing.T) {
 			`(CONNECT_DATA=(SERVICE_NAME=orders.example.com))` +
 			`(SECURITY=(SSL_SERVER_CERT_DN="CN=orders-dr, OU=DB"))))` +
 			`?send_buf_size=4096&recv_timeout=500ms`
-		plans, err := HandleDsn(dsn, baseConfig)
+		strategy, err := HandleDsn(dsn, baseConfig)
 		if err != nil {
 			t.Fatalf("HandleDsn failed: %v", err)
 		}
-		if plans.BaseConfig != baseConfig {
+		if strategy.BaseConfig != baseConfig {
 			t.Fatal("HandleDsn should use the caller-owned working configuration")
 		}
 		if baseConfig.ConnectionProperties.SendBufSize != 4096 || baseConfig.ConnectionProperties.ConnectTimeout != 2 || !baseConfig.ConnectionProperties.SSLServerDNMatch || baseConfig.ConnectionProperties.Failover || !baseConfig.ConnectionProperties.LoadBalance || baseConfig.ConnectionProperties.ReceiveTimeout != "500ms" {
 			t.Fatalf("DSN-wide settings were not merged without changing descriptor-scoped policy: %+v", baseConfig.ConnectionProperties)
 		}
-		if plans.Plan.Failover == nil || !*plans.Plan.Failover {
-			t.Fatalf("plan failover = %v, want true", plans.Plan.Failover)
+		if strategy.DescriptionList.Failover == nil || !*strategy.DescriptionList.Failover {
+			t.Fatalf("strategy failover = %v, want true", strategy.DescriptionList.Failover)
 		}
-		if plans.Plan.LoadBalance == nil || *plans.Plan.LoadBalance {
-			t.Fatalf("plan load balance = %v, want false", plans.Plan.LoadBalance)
+		if strategy.DescriptionList.LoadBalance == nil || *strategy.DescriptionList.LoadBalance {
+			t.Fatalf("strategy load balance = %v, want false", strategy.DescriptionList.LoadBalance)
 		}
-		if len(plans.Plan.Descriptions) != 2 {
-			t.Fatalf("description count = %d, want 2", len(plans.Plan.Descriptions))
+		if len(strategy.DescriptionList.Descriptions) != 2 {
+			t.Fatalf("description count = %d, want 2", len(strategy.DescriptionList.Descriptions))
 		}
-		if plans.BaseConfig.ConnectionProperties.SendBufSize != 4096 || plans.BaseConfig.ConnectionProperties.ReceiveTimeout != "500ms" {
-			t.Fatalf("DSN query settings were not merged into base config: %+v", plans.BaseConfig.ConnectionProperties)
+		if strategy.BaseConfig.ConnectionProperties.SendBufSize != 4096 || strategy.BaseConfig.ConnectionProperties.ReceiveTimeout != "500ms" {
+			t.Fatalf("DSN query settings were not merged into base config: %+v", strategy.BaseConfig.ConnectionProperties)
 		}
-		iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "tns-test-id")
+		iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "tns-test-id")
 		if err != nil {
 			t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 		}
@@ -237,14 +237,14 @@ func TestHandleDsnNormalizesEZConnectTargets(t *testing.T) {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			plans, err := HandleDsn(test.dsn, NewOracleDriverConfig())
+			strategy, err := HandleDsn(test.dsn, NewOracleDriverConfig())
 			if err != nil {
 				t.Fatalf("HandleDsn failed: %v", err)
 			}
-			if len(plans.Plan.Descriptions) != 1 {
-				t.Fatalf("description count = %d, want 1", len(plans.Plan.Descriptions))
+			if len(strategy.DescriptionList.Descriptions) != 1 {
+				t.Fatalf("description count = %d, want 1", len(strategy.DescriptionList.Descriptions))
 			}
-			description := plans.Plan.Descriptions[0]
+			description := strategy.DescriptionList.Descriptions[0]
 			if len(description.Addresses) != len(test.groups) {
 				t.Fatalf("address group count = %d, want %d", len(description.Addresses), len(test.groups))
 			}
@@ -301,20 +301,20 @@ func TestHandleDsnParsesTNSDescriptionFields(t *testing.T) {
 		`(CONNECTION_ID_PREFIX=data-prefix)(CUSTOM_DATA=data-value)))` +
 		`(CUSTOM_LIST_END=list-end-value))`
 
-	plans, err := HandleDsn(dsn, NewOracleDriverConfig())
+	strategy, err := HandleDsn(dsn, NewOracleDriverConfig())
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	if plans.Plan.Failover == nil || !*plans.Plan.Failover || plans.Plan.LoadBalance == nil || *plans.Plan.LoadBalance || plans.Plan.SourceRoute == nil || !*plans.Plan.SourceRoute {
-		t.Fatalf("unexpected DESCRIPTION_LIST policy: failover=%v loadBalance=%v sourceRoute=%v", plans.Plan.Failover, plans.Plan.LoadBalance, plans.Plan.SourceRoute)
+	if strategy.DescriptionList.Failover == nil || !*strategy.DescriptionList.Failover || strategy.DescriptionList.LoadBalance == nil || *strategy.DescriptionList.LoadBalance || strategy.DescriptionList.SourceRoute == nil || !*strategy.DescriptionList.SourceRoute {
+		t.Fatalf("unexpected DESCRIPTION_LIST policy: failover=%v loadBalance=%v sourceRoute=%v", strategy.DescriptionList.Failover, strategy.DescriptionList.LoadBalance, strategy.DescriptionList.SourceRoute)
 	}
-	if plans.Plan.AdditionalSettings["CUSTOM_LIST"] != "root-value" || plans.Plan.AdditionalSettings["CUSTOM_LIST_END"] != "list-end-value" {
-		t.Fatalf("DESCRIPTION_LIST additional settings = %v", plans.Plan.AdditionalSettings)
+	if strategy.DescriptionList.AdditionalSettings["CUSTOM_LIST"] != "root-value" || strategy.DescriptionList.AdditionalSettings["CUSTOM_LIST_END"] != "list-end-value" {
+		t.Fatalf("DESCRIPTION_LIST additional settings = %v", strategy.DescriptionList.AdditionalSettings)
 	}
-	if len(plans.Plan.Descriptions) != 1 {
-		t.Fatalf("description count = %d, want 1", len(plans.Plan.Descriptions))
+	if len(strategy.DescriptionList.Descriptions) != 1 {
+		t.Fatalf("description count = %d, want 1", len(strategy.DescriptionList.Descriptions))
 	}
-	description := plans.Plan.Descriptions[0]
+	description := strategy.DescriptionList.Descriptions[0]
 	assertBoolPointer := func(name string, value *bool, want bool) {
 		t.Helper()
 		if value == nil || *value != want {
@@ -425,14 +425,14 @@ func TestHandleDsnUsesDefaultSecurityValues(t *testing.T) {
 		t.Fatal("default weak DN matching = true, want false")
 	}
 
-	plans, err := HandleDsn(
+	strategy, err := HandleDsn(
 		`(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST=192.0.2.70)(PORT=2484))(CONNECT_DATA=(SERVICE_NAME=svc)))`,
 		config,
 	)
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "default-security-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "default-security-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -492,15 +492,15 @@ func TestHandleDsnNormalizesNegativeRetryCount(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			plans, err := HandleDsn(test.dsn, NewOracleDriverConfig())
+			strategy, err := HandleDsn(test.dsn, NewOracleDriverConfig())
 			if err != nil {
 				t.Fatalf("HandleDsn failed: %v", err)
 			}
-			if got := plans.BaseConfig.ConnectionProperties.RetryCount; got != 0 {
+			if got := strategy.BaseConfig.ConnectionProperties.RetryCount; got != 0 {
 				t.Errorf("base retry count = %d, want 0", got)
 			}
-			if plans.Plan.Descriptions[0].RetryCount != nil && *plans.Plan.Descriptions[0].RetryCount != 0 {
-				t.Errorf("description retry count = %d, want 0", *plans.Plan.Descriptions[0].RetryCount)
+			if strategy.DescriptionList.Descriptions[0].RetryCount != nil && *strategy.DescriptionList.Descriptions[0].RetryCount != 0 {
+				t.Errorf("description retry count = %d, want 0", *strategy.DescriptionList.Descriptions[0].RetryCount)
 			}
 		})
 	}
@@ -511,14 +511,14 @@ func TestHandleDsnNormalizesNegativeRetryCount(t *testing.T) {
 // generated TNS descriptor.
 func TestHandleDsnAppliesEZConnectQuerySettings(t *testing.T) {
 	t.Parallel()
-	plans, err := HandleDsn(
+	strategy, err := HandleDsn(
 		"tcps://db.example.com:2484/orders?retry_count=3&retry_delay=1&https_proxy=proxy.example.com&https_proxy_port=8080&ssl_server_dn_match=true",
 		NewOracleDriverConfig(),
 	)
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "query-settings-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "query-settings-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -552,17 +552,17 @@ func TestHandleDsnAppliesEZConnectTokenSettings(t *testing.T) {
 	baseConfig.Credentials.TokenLocation = t.TempDir()
 	dsn := "tcps://192.0.2.61:2484/orders?token_auth=OAUTH&token_location=" + tokenLocation
 
-	plans, err := HandleDsn(dsn, baseConfig)
+	strategy, err := HandleDsn(dsn, baseConfig)
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	if plans.BaseConfig.Credentials.TokenAuth != "OAUTH" || plans.BaseConfig.Credentials.TokenLocation != tokenLocation {
+	if strategy.BaseConfig.Credentials.TokenAuth != "OAUTH" || strategy.BaseConfig.Credentials.TokenLocation != tokenLocation {
 		t.Fatalf("query token settings = (%q, %q), want (%q, %q)",
-			plans.BaseConfig.Credentials.TokenAuth, plans.BaseConfig.Credentials.TokenLocation,
+			strategy.BaseConfig.Credentials.TokenAuth, strategy.BaseConfig.Credentials.TokenLocation,
 			"OAUTH", tokenLocation)
 	}
 
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "ezconnect-token-settings-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "ezconnect-token-settings-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -605,14 +605,14 @@ func TestHandleDsnAppliesTNSecurityTokenSettings(t *testing.T) {
 		`(CONNECT_DATA=(SERVICE_NAME=orders))` +
 		`(SECURITY=(SSL_SERVER_DN_MATCH=yes)(TOKEN_AUTH=OCI_TOKEN)(TOKEN_LOCATION=` + descriptorTokenLocation + `)))`
 
-	plans, err := HandleDsn(dsn, baseConfig)
+	strategy, err := HandleDsn(dsn, baseConfig)
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	if len(plans.Plan.Descriptions) != 1 {
-		t.Fatalf("description count = %d, want 1", len(plans.Plan.Descriptions))
+	if len(strategy.DescriptionList.Descriptions) != 1 {
+		t.Fatalf("description count = %d, want 1", len(strategy.DescriptionList.Descriptions))
 	}
-	description := plans.Plan.Descriptions[0]
+	description := strategy.DescriptionList.Descriptions[0]
 	if description.Security == nil || description.Security.TokenAuth != "OCI_TOKEN" ||
 		description.Security.TokenLocation != descriptorTokenLocation {
 		t.Fatalf("parsed SECURITY token settings = %+v, want OCI_TOKEN and %q", description.Security, descriptorTokenLocation)
@@ -621,7 +621,7 @@ func TestHandleDsnAppliesTNSecurityTokenSettings(t *testing.T) {
 		t.Fatalf("SECURITY token presence = %v, want both token fields", description.SecuritySet)
 	}
 
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "tns-token-settings-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "tns-token-settings-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -654,11 +654,11 @@ func TestHandleDsnPreservesQuotedSecurityValues(t *testing.T) {
 
 	t.Run("EZConnect wallet location", func(t *testing.T) {
 		t.Parallel()
-		plans, err := HandleDsn(`tcps://192.0.2.41:2484/mydb?wallet_location="C:\my_wallet with space"`, NewOracleDriverConfig())
+		strategy, err := HandleDsn(`tcps://192.0.2.41:2484/mydb?wallet_location="C:\my_wallet with space"`, NewOracleDriverConfig())
 		if err != nil {
 			t.Fatalf("HandleDsn failed: %v", err)
 		}
-		iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "quoted-wallet-test")
+		iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "quoted-wallet-test")
 		if err != nil {
 			t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 		}
@@ -673,11 +673,11 @@ func TestHandleDsnPreservesQuotedSecurityValues(t *testing.T) {
 
 	t.Run("EZConnect wallet location alias", func(t *testing.T) {
 		t.Parallel()
-		plans, err := HandleDsn(`tcps://192.0.2.41:2484/mydb?my_wallet_directory="C:\my_wallet"`, NewOracleDriverConfig())
+		strategy, err := HandleDsn(`tcps://192.0.2.41:2484/mydb?my_wallet_directory="C:\my_wallet"`, NewOracleDriverConfig())
 		if err != nil {
 			t.Fatalf("HandleDsn failed: %v", err)
 		}
-		iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "wallet-alias-test")
+		iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "wallet-alias-test")
 		if err != nil {
 			t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 		}
@@ -695,11 +695,11 @@ func TestHandleDsnPreservesQuotedSecurityValues(t *testing.T) {
 		dsn := `(DESCRIPTION=(ADDRESS=(PROTOCOL=tcps)(HOST=192.0.2.42)(PORT=2484))` +
 			`(CONNECT_DATA=(SERVICE_NAME=mydb))` +
 			`(SECURITY=(SSL_SERVER_DN_MATCH=ON)(SSL_SERVER_CERT_DN="CN=My Server, OU=Org")))`
-		plans, err := HandleDsn(dsn, NewOracleDriverConfig())
+		strategy, err := HandleDsn(dsn, NewOracleDriverConfig())
 		if err != nil {
 			t.Fatalf("HandleDsn failed: %v", err)
 		}
-		iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "quoted-dn-test")
+		iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "quoted-dn-test")
 		if err != nil {
 			t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 		}
@@ -719,59 +719,59 @@ func TestHandleDsnAppliesQueryPropertiesAndParsesTNS(t *testing.T) {
 		`(CONNECT_DATA=(SERVICE_NAME=example)))` +
 		`?oracle.go.Locale.Language=fr&oracle.go.DriverProperties.DefaultLobPrefetchSize=12345` +
 		`&oracle.go.DriverProperties.StrictNullValueHandling=false`
-	plans, err := HandleDsn(input, NewOracleDriverConfig())
+	strategy, err := HandleDsn(input, NewOracleDriverConfig())
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	if len(plans.Plan.Descriptions) != 1 {
-		t.Fatalf("description count = %d, want 1", len(plans.Plan.Descriptions))
+	if len(strategy.DescriptionList.Descriptions) != 1 {
+		t.Fatalf("description count = %d, want 1", len(strategy.DescriptionList.Descriptions))
 	}
-	description := plans.Plan.Descriptions[0]
+	description := strategy.DescriptionList.Descriptions[0]
 	if got := description.ConnectData.ServiceName; got != "example" {
 		t.Fatalf("service name = %q, want example", got)
 	}
-	if got := plans.BaseConfig.Locale.Language; got != "fr" {
+	if got := strategy.BaseConfig.Locale.Language; got != "fr" {
 		t.Fatalf("locale language = %q, want fr", got)
 	}
-	if got := plans.BaseConfig.DriverProperties.DefaultLobPrefetchSize; got != 12345 {
+	if got := strategy.BaseConfig.DriverProperties.DefaultLobPrefetchSize; got != 12345 {
 		t.Fatalf("default LOB prefetch size = %d, want 12345", got)
 	}
-	if plans.BaseConfig.DriverProperties.StrictNullValueHandling {
+	if strategy.BaseConfig.DriverProperties.StrictNullValueHandling {
 		t.Fatal("strict null handling = true, want false")
 	}
-	if strings.Contains(plans.BaseConfig.ConnectDescriptor, "?") {
-		t.Fatalf("normalized connect descriptor still contains query settings: %s", plans.BaseConfig.ConnectDescriptor)
+	if strings.Contains(strategy.BaseConfig.ConnectDescriptor, "?") {
+		t.Fatalf("normalized connect descriptor still contains query settings: %s", strategy.BaseConfig.ConnectDescriptor)
 	}
 }
 
 func TestHandleDsnAcceptsDescriptorWithoutCredentials(t *testing.T) {
 	t.Parallel()
-	plans, err := HandleDsn(
+	strategy, err := HandleDsn(
 		`(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=192.0.2.45)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=example)))`,
 		NewOracleDriverConfig(),
 	)
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	if plans.BaseConfig.Credentials.User != "" || plans.BaseConfig.Credentials.Password != "" {
-		t.Fatalf("empty credentials changed: %+v", plans.BaseConfig.Credentials)
+	if strategy.BaseConfig.Credentials.User != "" || strategy.BaseConfig.Credentials.Password != "" {
+		t.Fatalf("empty credentials changed: %+v", strategy.BaseConfig.Credentials)
 	}
 }
 
 func TestHandleDsnParsesCredentialsFromDSN(t *testing.T) {
 	t.Parallel()
-	plans, err := HandleDsn("dsnuser/dsnpassword@db.example.com:1521/orders", NewOracleDriverConfig())
+	strategy, err := HandleDsn("dsnuser/dsnpassword@db.example.com:1521/orders", NewOracleDriverConfig())
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	if plans.BaseConfig.Credentials.User != "dsnuser" || plans.BaseConfig.Credentials.Password != "dsnpassword" {
-		t.Fatalf("parsed credentials = (%q, %q), want (dsnuser, dsnpassword)", plans.BaseConfig.Credentials.User, plans.BaseConfig.Credentials.Password)
+	if strategy.BaseConfig.Credentials.User != "dsnuser" || strategy.BaseConfig.Credentials.Password != "dsnpassword" {
+		t.Fatalf("parsed credentials = (%q, %q), want (dsnuser, dsnpassword)", strategy.BaseConfig.Credentials.User, strategy.BaseConfig.Credentials.Password)
 	}
-	if plans.BaseConfig.ConnectDescriptor != "db.example.com:1521/orders" {
-		t.Fatalf("connect descriptor = %q, want db.example.com:1521/orders", plans.BaseConfig.ConnectDescriptor)
+	if strategy.BaseConfig.ConnectDescriptor != "db.example.com:1521/orders" {
+		t.Fatalf("connect descriptor = %q, want db.example.com:1521/orders", strategy.BaseConfig.ConnectDescriptor)
 	}
-	if len(plans.Plan.Descriptions) != 1 || plans.Plan.Descriptions[0].ConnectData == nil || plans.Plan.Descriptions[0].ConnectData.ServiceName != "orders" {
-		t.Fatalf("unexpected plan after credential extraction: %+v", plans.Plan)
+	if len(strategy.DescriptionList.Descriptions) != 1 || strategy.DescriptionList.Descriptions[0].ConnectData == nil || strategy.DescriptionList.Descriptions[0].ConnectData.ServiceName != "orders" {
+		t.Fatalf("unexpected strategy after credential extraction: %+v", strategy.DescriptionList)
 	}
 }
 
@@ -843,17 +843,17 @@ func TestHandleRedirectDsnAllowsConnectDataInRedirectPacket(t *testing.T) {
 	t.Parallel()
 	baseConfig := NewOracleDriverConfig()
 	baseConfig.ConnectionProperties.SendBufSize = 4096
-	plans, err := HandleRedirectDsn(
+	strategy, err := HandleRedirectDsn(
 		`(DESCRIPTION=(ADDRESS=(PROTOCOL=tcps)(HOST=192.0.2.43)(PORT=2484)))`,
 		baseConfig,
 	)
 	if err != nil {
 		t.Fatalf("HandleRedirectDsn failed: %v", err)
 	}
-	if plans.BaseConfig == baseConfig {
-		t.Fatal("redirect plans should own a clone of the active configuration")
+	if strategy.BaseConfig == baseConfig {
+		t.Fatal("redirect strategy should own a clone of the active configuration")
 	}
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "redirect-plan-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "redirect-plan-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -912,11 +912,11 @@ func TestConnectionAttemptBuildsConnectDescriptorWithClientInfo(t *testing.T) {
 		`(CONNECTION_ID=caller-id)))`
 	baseConfig := NewOracleDriverConfig()
 	baseConfig.ConnectionProperties.ConnectionIDPrefix = "prefix-"
-	plans, err := HandleDsn(dsn, baseConfig)
+	strategy, err := HandleDsn(dsn, baseConfig)
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "generated-id")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "generated-id")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -946,11 +946,11 @@ func TestConnectionAttemptSerializesAddressProxy(t *testing.T) {
 	dsn := `(DESCRIPTION=(ADDRESS=(PROTOCOL=tcps)(HOST=db.example.com)(PORT=2484)` +
 		`(HTTPS_PROXY=proxy.example.com)(HTTPS_PROXY_PORT=8080))` +
 		`(CONNECT_DATA=(SERVICE_NAME=orders)))`
-	plans, err := HandleDsn(dsn, NewOracleDriverConfig())
+	strategy, err := HandleDsn(dsn, NewOracleDriverConfig())
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "proxy-attempt-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "proxy-attempt-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -974,15 +974,15 @@ func TestConnectionAttemptSerializesAddressProxy(t *testing.T) {
 func TestHandleDsnPreservesExplicitEmptyConnectDataQuery(t *testing.T) {
 	t.Parallel()
 
-	plans, err := HandleDsn("(DESCRIPTION=(ADDRESS=(PROTOCOL=tcp)(HOST=db.example.com)(PORT=1521))(CONNECT_DATA=))?service_name=", NewOracleDriverConfig())
+	strategy, err := HandleDsn("(DESCRIPTION=(ADDRESS=(PROTOCOL=tcp)(HOST=db.example.com)(PORT=1521))(CONNECT_DATA=))?service_name=", NewOracleDriverConfig())
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	if _, ok := plans.queryConnectDataSet["SERVICE_NAME"]; !ok {
+	if _, ok := strategy.queryConnectDataSet["SERVICE_NAME"]; !ok {
 		t.Fatal("query field set does not record explicitly supplied SERVICE_NAME")
 	}
 
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "empty-service-id")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "empty-service-id")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -1560,15 +1560,15 @@ func TestHandleDsnParsesEZConnectAddressGroups(t *testing.T) {
 	t.Parallel()
 
 	dsn := "tcps://192.0.2.10:2484,192.0.2.11;[2001:db8::1]:2485/orders:dedicated/inst1?transport_connect_timeout=5&retry_count=2"
-	plans, err := HandleDsn(dsn, NewOracleDriverConfig())
+	strategy, err := HandleDsn(dsn, NewOracleDriverConfig())
 	if err != nil {
 		t.Fatalf("HandleDsn failed: %v", err)
 	}
 
-	if len(plans.Plan.Descriptions) != 1 {
-		t.Fatalf("descriptions = %d, want 1", len(plans.Plan.Descriptions))
+	if len(strategy.DescriptionList.Descriptions) != 1 {
+		t.Fatalf("descriptions = %d, want 1", len(strategy.DescriptionList.Descriptions))
 	}
-	description := plans.Plan.Descriptions[0]
+	description := strategy.DescriptionList.Descriptions[0]
 	if len(description.Addresses) != 2 {
 		t.Fatalf("address groups = %d, want 2", len(description.Addresses))
 	}
@@ -1609,7 +1609,7 @@ func TestHandleDsnParsesEZConnectAddressGroups(t *testing.T) {
 			description.ConnectData)
 	}
 
-	props := plans.BaseConfig.ConnectionProperties
+	props := strategy.BaseConfig.ConnectionProperties
 	if props.TransportConnectTimeout != 5 || props.RetryCount != 2 {
 		t.Errorf("query settings: transport timeout=%d, retry count=%d; want 5 and 2",
 			props.TransportConnectTimeout, props.RetryCount)

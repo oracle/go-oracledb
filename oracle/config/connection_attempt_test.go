@@ -31,11 +31,11 @@ func TestConnectionAttemptIteratorPrioritizesHealthyDescriptionsAndTargets(t *te
 		downTargetIP,
 	)
 
-	plans := newAttemptTestPlans(
+	strategy := newAttemptTestStrategy(
 		newAttemptTestDescription(downDescriptionFirstIP, downDescriptionSecondIP),
 		newAttemptTestDescription(healthyDescriptionIP, downTargetIP),
 	)
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "ordering-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "ordering-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -97,16 +97,16 @@ func TestConnectionAttemptIteratorUsesResolvedIPForDownHostCache(t *testing.T) {
 }
 
 func TestConnectionAttemptIteratorRotatesTargetsOnRetry(t *testing.T) {
-	plans := newAttemptTestPlans(newAttemptTestDescription(
+	strategy := newAttemptTestStrategy(newAttemptTestDescription(
 		"192.0.2.21", "192.0.2.22", "192.0.2.23",
 	))
-	plans.BaseConfig.ConnectionProperties.LoadBalance = true
+	strategy.BaseConfig.ConnectionProperties.LoadBalance = true
 	loadBalance := true
 	retryCount := 1
-	plans.Plan.Descriptions[0].LoadBalance = &loadBalance
-	plans.Plan.Descriptions[0].RetryCount = &retryCount
+	strategy.DescriptionList.Descriptions[0].LoadBalance = &loadBalance
+	strategy.DescriptionList.Descriptions[0].RetryCount = &retryCount
 
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "retry-order-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "retry-order-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -138,11 +138,11 @@ func TestConnectionAttemptIteratorRotatesTargetsOnRetry(t *testing.T) {
 }
 
 func TestConnectionAttemptIteratorResolvesDescriptionConfigWhenReached(t *testing.T) {
-	plans := newAttemptTestPlans(
+	strategy := newAttemptTestStrategy(
 		newAttemptTestDescription("192.0.2.31"),
 		newAttemptTestDescription("192.0.2.32"),
 	)
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "lazy-config-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "lazy-config-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -168,14 +168,14 @@ func TestConnectionAttemptIteratorResolvesDescriptionConfigWhenReached(t *testin
 
 func TestConnectionAttemptIteratorAppliesDescriptionFailover(t *testing.T) {
 	t.Parallel()
-	plans := newAttemptTestPlans(
+	strategy := newAttemptTestStrategy(
 		newAttemptTestDescription("192.0.2.51"),
 		newAttemptTestDescription("192.0.2.52"),
 	)
 	failover := false
-	plans.Plan.Failover = &failover
+	strategy.DescriptionList.Failover = &failover
 
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "failover-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "failover-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestConnectionAttemptIteratorAppliesDescriptionFailover(t *testing.T) {
 func TestConnectionAttemptIteratorAppliesAddressGroupFailover(t *testing.T) {
 	t.Parallel()
 	groupFailover := false
-	plans := newAttemptTestPlans(ConnectionDescription{
+	strategy := newAttemptTestStrategy(ConnectionDescription{
 		Addresses: []ConnectionAddressList{
 			{
 				Failover: &groupFailover,
@@ -212,7 +212,7 @@ func TestConnectionAttemptIteratorAppliesAddressGroupFailover(t *testing.T) {
 		ConnectData: &ConnectData{ServiceName: "group-failover-service"},
 	})
 
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "group-failover-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "group-failover-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -239,9 +239,9 @@ func TestConnectionAttemptIteratorKeepsConnectDataPerDescription(t *testing.T) {
 	first.ConnectData.ServiceName = "service-a"
 	second := newAttemptTestDescription("192.0.2.62")
 	second.ConnectData.ServiceName = "service-b"
-	plans := newAttemptTestPlans(first, second)
+	strategy := newAttemptTestStrategy(first, second)
 
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "connect-data-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "connect-data-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -263,9 +263,9 @@ func TestConnectionAttemptIteratorSharesConnectDataAcrossTargets(t *testing.T) {
 	t.Parallel()
 	description := newAttemptTestDescription("192.0.2.71", "192.0.2.72")
 	description.ConnectData.ServiceName = "shared-service"
-	plans := newAttemptTestPlans(description)
+	strategy := newAttemptTestStrategy(description)
 
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "shared-connect-data-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "shared-connect-data-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -288,15 +288,15 @@ func TestConnectionAttemptIteratorSharesConnectDataAcrossTargets(t *testing.T) {
 
 func TestConnectionAttemptIteratorRetryDelayHonorsContext(t *testing.T) {
 	t.Parallel()
-	plans := newAttemptTestPlans(newAttemptTestDescription("192.0.2.91"))
+	strategy := newAttemptTestStrategy(newAttemptTestDescription("192.0.2.91"))
 	retryCount := 1
 	retryDelay := time.Second
-	plans.Plan.Descriptions[0].RetryCount = &retryCount
-	plans.Plan.Descriptions[0].RetryDelay = &retryDelay
+	strategy.DescriptionList.Descriptions[0].RetryCount = &retryCount
+	strategy.DescriptionList.Descriptions[0].RetryDelay = &retryDelay
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer cancel()
-	iterator, err := plans.NewConnectionAttemptIterator(ctx, "retry-cancel-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(ctx, "retry-cancel-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -313,9 +313,9 @@ func TestConnectionAttemptIteratorRetryCountRepeatsTargets(t *testing.T) {
 	description := newAttemptTestDescription("192.0.2.101", "192.0.2.102")
 	retryCount := 2
 	description.RetryCount = &retryCount
-	plans := newAttemptTestPlans(description)
+	strategy := newAttemptTestStrategy(description)
 
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "retry-count-test")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "retry-count-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -345,8 +345,8 @@ func TestConnectionAttemptIteratorHonorsZeroRetryCount(t *testing.T) {
 	description := newAttemptTestDescription("192.0.2.103")
 	retryCount := 0
 	description.RetryCount = &retryCount
-	plans := newAttemptTestPlans(description)
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "zero-retry-count-test")
+	strategy := newAttemptTestStrategy(description)
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "zero-retry-count-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -364,10 +364,10 @@ func TestConnectionAttemptIteratorReordersDownHostsOnRetry(t *testing.T) {
 		downHost    = "192.0.2.111"
 		healthyHost = "192.0.2.112"
 	)
-	plans := newAttemptTestPlans(newAttemptTestDescription(downHost, healthyHost))
+	strategy := newAttemptTestStrategy(newAttemptTestDescription(downHost, healthyHost))
 	retryCount := 1
-	plans.Plan.Descriptions[0].RetryCount = &retryCount
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "down-host-retry-test")
+	strategy.DescriptionList.Descriptions[0].RetryCount = &retryCount
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "down-host-retry-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -404,8 +404,8 @@ func TestConnectionAttemptIteratorHandlesManyTargets(t *testing.T) {
 	for i := range hosts {
 		hosts[i] = fmt.Sprintf("192.0.2.%d", i+1)
 	}
-	plans := newAttemptTestPlans(newAttemptTestDescription(hosts...))
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "many-targets-test")
+	strategy := newAttemptTestStrategy(newAttemptTestDescription(hosts...))
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "many-targets-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
@@ -429,8 +429,8 @@ func TestConnectionAttemptIteratorHandlesManyTargets(t *testing.T) {
 	for i := range descriptions {
 		descriptions[i] = newAttemptTestDescription(fmt.Sprintf("198.51.100.%d", i+1))
 	}
-	plans = newAttemptTestPlans(descriptions...)
-	iterator, err = plans.NewConnectionAttemptIterator(context.Background(), "many-descriptions-test")
+	strategy = newAttemptTestStrategy(descriptions...)
+	iterator, err = strategy.NewConnectionAttemptIterator(context.Background(), "many-descriptions-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator for many descriptions failed: %v", err)
 	}
@@ -452,8 +452,8 @@ func TestConnectionAttemptIteratorHandlesManyTargets(t *testing.T) {
 	const retryCount = 999
 	description := newAttemptTestDescription("203.0.113.111")
 	description.RetryCount = intPointer(retryCount)
-	plans = newAttemptTestPlans(description)
-	iterator, err = plans.NewConnectionAttemptIterator(context.Background(), "large-retry-count-test")
+	strategy = newAttemptTestStrategy(description)
+	iterator, err = strategy.NewConnectionAttemptIterator(context.Background(), "large-retry-count-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator for repeated attempts failed: %v", err)
 	}
@@ -480,8 +480,8 @@ func TestConnectionAttemptIteratorNormalizesNegativeRetryCount(t *testing.T) {
 	description := newAttemptTestDescription("192.0.2.131")
 	retryCount := -1
 	description.RetryCount = &retryCount
-	plans := newAttemptTestPlans(description)
-	iterator, err := plans.NewConnectionAttemptIterator(context.Background(), "negative-retry-count-test")
+	strategy := newAttemptTestStrategy(description)
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "negative-retry-count-test")
 	if err != nil {
 		t.Fatalf("NewConnectionAttemptIterator failed before validating selected DESCRIPTION: %v", err)
 	}
@@ -497,17 +497,17 @@ func TestConnectionAttemptIteratorNormalizesNegativeRetryCount(t *testing.T) {
 	}
 }
 
-func newAttemptTestPlans(descriptions ...ConnectionDescription) *ConnectionPlans {
+func newAttemptTestStrategy(descriptions ...ConnectionDescription) *ConnectionStrategy {
 	failover := true
 	loadBalance := false
-	return &ConnectionPlans{
+	return &ConnectionStrategy{
 		BaseConfig: func() *OracleDriverConfig {
 			config := NewOracleDriverConfig()
 			config.ConnectionProperties.Failover = true
 			config.ConnectionProperties.LoadBalance = false
 			return config
 		}(),
-		Plan: ConnectionDescriptionList{
+		DescriptionList: ConnectionDescriptionList{
 			Failover:     &failover,
 			LoadBalance:  &loadBalance,
 			Descriptions: descriptions,
