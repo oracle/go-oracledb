@@ -1349,6 +1349,7 @@ func (e *statementExecutorExec) handleRXDRow(msg driverCommon.Message[driverComm
 		}
 
 		columnContext.LobContext = rxd.row[i].lob
+		columnContext.serverTimeZoneDuration = e.shelf.getServerTimeZoneDuration()
 		value, err := decodeOutColumn(codecFactory, columnContext, rxd.row[i])
 		if err != nil {
 			return err
