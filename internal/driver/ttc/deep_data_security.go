@@ -187,7 +187,7 @@ func (euscManager *endUserSecCtxManager) piggybackToPrepend(ctx context.Context)
 		if registry == nil {
 			return nil, nil
 		}
-		provider, err := registry.Get(reflect.TypeOf((*providers.DeepDataSecurityProvider)(nil)).Elem())
+		provider, err := registry.Get(reflect.TypeOf((*providers.EndUserSecurityContextProvider)(nil)).Elem())
 		if err != nil {
 			return nil, common.NewOracleError(oracleErrors.InternalError, err)
 		}
@@ -198,7 +198,7 @@ func (euscManager *endUserSecCtxManager) piggybackToPrepend(ctx context.Context)
 		if common.Odl.Enabled(context.Background(), common.OlDebug) {
 			common.Odl.Debug("Deep Data Security: calling context provider")
 		}
-		selected, err = provider.(providers.DeepDataSecurityProvider).EndUserSecurityContext(ctx)
+		selected, err = provider.(providers.EndUserSecurityContextProvider).EndUserSecurityContext(ctx)
 		if err != nil {
 			common.Odl.Debug("Deep Data Security: provider failed")
 			return nil, common.NewOracleError(oracleErrors.InternalError, err)

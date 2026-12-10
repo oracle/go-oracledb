@@ -166,7 +166,7 @@ type securityProvider struct {
 	cfg *sampleConfig
 }
 
-var _ providers.DeepDataSecurityProvider = (*securityProvider)(nil)
+var _ providers.EndUserSecurityContextProvider = (*securityProvider)(nil)
 
 // read the username that the handler passed to QueryContext
 func (p *securityProvider) EndUserSecurityContext(ctx context.Context) (osql.EndUserSecurityContext, error) {

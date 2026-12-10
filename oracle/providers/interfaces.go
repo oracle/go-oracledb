@@ -79,12 +79,12 @@ type SignedTokenAuthenticationProvider interface {
 
 /*** END OF TOKEN AUTHENTICATION ***/
 
-// DeepDataSecurityProvider supplies end-user security contexts for database
+// EndUserSecurityContextProvider supplies end-user security contexts for database
 // operations.
-type DeepDataSecurityProvider interface {
+type EndUserSecurityContextProvider interface {
 	Provider
-	// EndUserSecurityContext returns a valid context for a query or statement
-	// execution. The driver calls it before each execution unless an explicit
+	// EndUserSecurityContext returns a valid context for a database operation.
+	// The driver can call it for every database operation unless an explicit
 	// connection context has been selected. An error prevents the operation.
 	EndUserSecurityContext(context.Context) (osql.EndUserSecurityContext, error)
 }

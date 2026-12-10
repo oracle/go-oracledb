@@ -1,6 +1,6 @@
 # Deep Data Security provider example
 
-This Go HTTP service uses a `DeepDataSecurityProvider` to run the same
+This Go HTTP service uses a `EndUserSecurityContextProvider` to run the same
 employee query for different local end users.
 
 ## Set up and run
@@ -14,7 +14,7 @@ environment where you start the service.
 | `DDS_CONNECT_DESCRIPTOR` | The database's TCPS connect descriptor, including the wallet location. |
 | `DDS_DB_USER`, `DDS_DB_PASSWORD` | The database account and its password. |
 | `DDS_IAM_DOMAIN_URL` | The OCI IAM identity domain's HTTPS URL. |
-| `DDS_IAM_CLIENT_ID`, `DDS_IAM_CLIENT_SECRET` | The OCI IAM confidential application's client credentials. |
+| `DDS_DATABASE_CLIENT_ID`, `DDS_DATABASE_CLIENT_SECRET` | The OCI IAM confidential application's client credentials. |
 | `DDS_DATABASE_SCOPE` | The scope for the database-access token. |
 | `ORACLE_GO_WALLET_PASSWORD` | Required if the wallet key is encrypted. |
 
@@ -63,4 +63,4 @@ sequenceDiagram
 The provider fetches the application's token on the first query and caches
 it. When a later query arrives near or after expiry, the provider obtains a
 fresh token from OCI IAM before the SQL runs. The HTTP caller supplies only
-the username. 
+the username.

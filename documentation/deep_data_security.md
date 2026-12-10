@@ -87,7 +87,7 @@ After setting the context, you can use `conn` or a transaction started on it to 
 
 ## Supply the context through a provider
 
-Implement `providers.DeepDataSecurityProvider` when the end-user identity varies by SQL operation. Register the provider on the connector before opening the pool. For example:
+Implement `providers.EndUserSecurityContextProvider` when the end-user identity varies by SQL operation. Register the provider on the connector before opening the pool. For example:
 
 ```go
 connector, err := oracle.NewOracleConnector(cfg)
@@ -102,11 +102,11 @@ db := sql.OpenDB(connector)
 defer db.Close()
 ```
 
-The driver calls `EndUserSecurityContext` before each execution that uses the provider. Return the authenticated user's security context with a current database-access token.
+The driver calls `EndUserSecurityContext` before database operations that use the provider, including statement execution, fetch, and ping. Return the authenticated user's security context with a current database-access token.
 
 **Notes:**
 
-- The provider receives the same Go `context.Context` passed to the SQL operation, such as `QueryContext` or `ExecContext`. 
+- The provider receives the same Go `context.Context` passed to the SQL operation, such as `QueryContext` or `ExecContext`.
 - An explicit context takes precedence on its connection. Clearing it lets the provider supply the context for the next execution.
 
 

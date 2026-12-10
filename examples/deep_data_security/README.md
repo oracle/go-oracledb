@@ -100,7 +100,7 @@ configuration. See how to [configure an IAM-managed end user](SETUP.md#configure
 
 The endpoint sends the credentials to OCI IAM using the OAuth 2.0 Resource
 Owner Password Credentials grant and gets an end-user access token for
-`DDS_USER_SCOPE`. It also obtains the database-access token for
+`DDS_APP_SCOPE`. It also obtains the database-access token for
 `DDS_DATABASE_SCOPE` and passes both tokens to Oracle Database.
 
 **The password grant is for local testing only.**
