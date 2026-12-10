@@ -7,7 +7,6 @@ package ttc
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	"math"
 	"reflect"
@@ -136,21 +135,8 @@ func (e *statementExecutorExec) appendBatchReturningValues(rxd *tTIrxd) error {
 				return err
 			}
 			element := reflect.New(e.batchReturning[col].Type().Elem())
-			if scanner, ok := element.Interface().(sql.Scanner); ok {
-				if err := scanner.Scan(value); err != nil {
-					return err
-				}
-			} else if value == nil {
-				return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil)
-			} else {
-				src, target := reflect.ValueOf(value), element.Elem()
-				if src.Type().AssignableTo(target.Type()) {
-					target.Set(src)
-				} else if src.Type().ConvertibleTo(target.Type()) {
-					target.Set(src.Convert(target.Type()))
-				} else {
-					return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil)
-				}
+			if err := assignOutValue(element.Interface(), value); err != nil {
+				return err
 			}
 			e.batchReturning[col] = reflect.Append(e.batchReturning[col], element.Elem())
 		}

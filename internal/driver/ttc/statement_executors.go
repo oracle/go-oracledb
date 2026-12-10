@@ -1420,34 +1420,29 @@ func (e *statementExecutorExec) handleRXDRow(msg driverCommon.Message[driverComm
 			return err
 		}
 
-		// If the destination implements sql.Scanner, delegate the decoded value to it.
-		// This deliberately includes nil: Scanner implementations use Scan(nil) to
-		// clear a reused OUT-bind destination, including datatype.Cursor.
-		if scanner, ok := dest.(sql.Scanner); ok {
-			if err := scanner.Scan(value); err != nil {
-				return err
-			}
-			continue
-		}
-		if value == nil {
-			continue
-		}
-
-		// Assign directly when types match, otherwise fall back to conversion when allowed.
-		decodedValue := reflect.ValueOf(value)
-		target := reflect.ValueOf(dest).Elem()
-		if !decodedValue.IsValid() {
-			continue
-		}
-		if decodedValue.Type().AssignableTo(target.Type()) {
-			target.Set(decodedValue)
-			continue
-		}
-		if decodedValue.Type().ConvertibleTo(target.Type()) {
-			target.Set(decodedValue.Convert(target.Type()))
+		if err := assignOutValue(dest, value); err != nil {
+			return err
 		}
 	}
 
+	return nil
+}
+
+// assignOutValue applies the ordinary OUT-bind assignment rules to a decoded value.
+func assignOutValue(dest any, value sqldriver.Value) error {
+	// Scanners must receive nil too, so they can clear a previous value.
+	if scanner, ok := dest.(sql.Scanner); ok {
+		return scanner.Scan(value)
+	}
+	if value == nil {
+		return nil
+	}
+	src, target := reflect.ValueOf(value), reflect.ValueOf(dest).Elem()
+	if src.Type().AssignableTo(target.Type()) {
+		target.Set(src)
+	} else if src.Type().ConvertibleTo(target.Type()) {
+		target.Set(src.Convert(target.Type()))
+	}
 	return nil
 }
 

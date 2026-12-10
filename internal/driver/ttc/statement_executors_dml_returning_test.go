@@ -55,6 +55,7 @@ package ttc
 import (
 	"database/sql"
 	sqldriver "database/sql/driver"
+	"reflect"
 	"testing"
 
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -419,6 +420,32 @@ func TestGetMaxLengthForOac_UsesCurrentIfLarger(t *testing.T) {
 // ---------------------------------------------------------------------------
 // handleRXDRow
 // ---------------------------------------------------------------------------
+
+// TestBatchReturningAssignment verifies normal OUT rules for batch destinations,
+// including NULL and incompatible values, while preserving the number of rows.
+func TestBatchReturningAssignment(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf[common.MessageType]()
+	exec := &statementExecutorExec{statementProcessor: statementProcessor{shelf: shelf}}
+	exec.batchReturning = []reflect.Value{
+		reflect.ValueOf([]string{}),
+		reflect.ValueOf([]sql.NullString{}),
+	}
+	exec.outColumnContexts = []columnContext{{}, {}}
+	rxd := &tTIrxd{returningRows: [][]columnPayload{
+		{{data: "first"}, {data: nil}, {data: true}},
+		{{data: "first"}, {data: nil}},
+	}}
+	if err := exec.appendBatchReturningValues(rxd); err != nil {
+		t.Fatalf("appendBatchReturningValues: %v", err)
+	}
+	if got, want := exec.batchReturning[0].Interface(), []string{"first", "", ""}; !reflect.DeepEqual(got, want) {
+		t.Errorf("scalar output = %#v, want %#v", got, want)
+	}
+	if got, want := exec.batchReturning[1].Interface(), []sql.NullString{{String: "first", Valid: true}, {}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("scanner output = %#v, want %#v", got, want)
+	}
+}
 
 // TestHandleRXDRow_AssignsDecodedValue verifies that handleRXDRow decodes a wire-format
 // value from rxd.row and assigns it to the correct destination pointer.
