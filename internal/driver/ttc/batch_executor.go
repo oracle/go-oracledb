@@ -51,10 +51,9 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 		return nil, err
 	}
 
-	// Array iteration settings are scoped to this execution, not the statement.
-	previousAl8 := e.al8i4
-	e.al8i4 = append([]driverCommon.UB4(nil), previousAl8...)
-	defer func() { e.al8i4 = previousAl8 }()
+	// The batch iteration count applies only to this execution.
+	previousIterations := e.al8i4[1]
+	defer func() { e.al8i4[1] = previousIterations }()
 	e.al8i4[1] = driverCommon.UB4(len(plan.rows))
 	e.initExecRunner(plan.rows[0])
 	if len(plan.returning) != 0 {
