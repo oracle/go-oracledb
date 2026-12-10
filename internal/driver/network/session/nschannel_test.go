@@ -455,6 +455,7 @@ func TestFlush(t *testing.T) {
 
 func TestSendReset(t *testing.T) {
 	t.Parallel()
+
 	ns := newNetworkSession()
 	ns.sAtts = &sessionAtts{negotiatedSDU: 8192}
 	mock := &mockNTAdapter{}
