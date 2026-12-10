@@ -460,10 +460,10 @@ func TestFlushMarksOnlyFinalDataPacket(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ns := newNetworkSession()
-	ns.sAtts = &sessionAtts{sdu: NSPDADAT + 4}
+	ns.sAtts = &sessionAtts{negotiatedSDU: NSPDADAT + 4}
 	mock := &mockNTAdapter{}
 	ns.ntAdapter = mock
-	if err := ns.sndDatapkt.marshal(make([]byte, ns.sAtts.sdu), ns.sAtts, 0); err != nil {
+	if err := ns.sndDatapkt.marshal(make([]byte, ns.sAtts.negotiatedSDU), ns.sAtts, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -496,10 +496,10 @@ func TestWriteI32OverflowKeepsRequestOpen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ns := newNetworkSession()
-	ns.sAtts = &sessionAtts{sdu: NSPDADAT + 4}
+	ns.sAtts = &sessionAtts{negotiatedSDU: NSPDADAT + 4}
 	mock := &mockNTAdapter{}
 	ns.ntAdapter = mock
-	if err := ns.sndDatapkt.marshal(make([]byte, ns.sAtts.sdu), ns.sAtts, 0); err != nil {
+	if err := ns.sndDatapkt.marshal(make([]byte, ns.sAtts.negotiatedSDU), ns.sAtts, 0); err != nil {
 		t.Fatal(err)
 	}
 
