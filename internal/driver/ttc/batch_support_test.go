@@ -159,6 +159,27 @@ func TestBatchPlan(t *testing.T) {
 	}
 }
 
+// TestBatchPlanInterfaceReturning lets ordinary bind lookup decide whether an
+// interface-typed output can be encoded instead of rejecting it in the planner.
+func TestBatchPlanInterfaceReturning(t *testing.T) {
+	binds, err := parsePlaceholders("INSERT INTO t (id) VALUES (:id) RETURNING id INTO :out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values []any
+	batch := &driverCommon.Batch{Values: [][]any{{int64(1)}}, Returning: []sql.Out{{Dest: &values}}}
+	plan, err := prepareBatchExecution(binds, []driver.NamedValue{{Value: batch}})
+	if err != nil {
+		t.Fatalf("prepareBatchExecution rejected interface destination: %v", err)
+	}
+	shelf := newShelf[driverCommon.MessageType]()
+	registerTestCodecs(shelf, 20)
+	processor := &statementProcessor{shelf: shelf}
+	if _, _, err := processor.prepareBatchBinds(plan.rows); err == nil {
+		t.Fatal("expected the existing encoder/OAC lookup to reject an interface output type")
+	}
+}
+
 // TestBatchReturningValidation checks output positions without confusing SQL
 // comments, string literals, bind names, or nested expressions for keywords.
 func TestBatchReturningValidation(t *testing.T) {
@@ -175,6 +196,10 @@ func TestBatchReturningValidation(t *testing.T) {
 		{"reused input bind", "UPDATE t SET v=:v RETURNING id INTO :v", 1, false},
 		{"reused output bind", "UPDATE t SET v=:v RETURNING id, v INTO :out, :out", 2, false},
 		{"comments and literals", "UPDATE t SET v=q'[returning into :x]' WHERE id=:id /* RETURNING x INTO :bad */ RETURNING NVL(v, 'into :fake') INTO :out -- comment\n", 1, true},
+		{"comments between outputs", "UPDATE t SET v=:v RETURNING id, v INTO /* :ignored */ :out1, -- :ignored\n :out2", 2, true},
+		{"nested expression bind", "UPDATE t SET v=:v RETURNING NVL(v, :fallback) INTO :out", 1, true},
+		{"output reused in expression", "UPDATE t SET v=:v RETURNING NVL(v, :out) INTO :out", 1, false},
+		{"trailing non-bind", "UPDATE t SET v=:v RETURNING id INTO :out :another", 1, false},
 		{"bind name keyword", "UPDATE t SET v=:returning WHERE id=:id", 0, true},
 		{"quoted keyword", "UPDATE t SET \"RETURNING\"=:v WHERE id=:id", 0, true},
 		{"trailing comma", "UPDATE t SET v=:v RETURNING id INTO :out,", 1, false},

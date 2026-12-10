@@ -70,7 +70,7 @@ func prepareBatchExecution(binds *bindDetails, args []driver.NamedValue) (batchE
 			return plan, common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil)
 		}
 		dest := reflect.ValueOf(out.Dest)
-		if dest.Kind() != reflect.Ptr || dest.IsNil() || dest.Elem().Kind() != reflect.Slice || dest.Elem().Type().Elem().Kind() == reflect.Interface {
+		if dest.Kind() != reflect.Ptr || dest.IsNil() || dest.Elem().Kind() != reflect.Slice {
 			return plan, common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil)
 		}
 		plan.returning = append(plan.returning, batchReturningDestination{destination: dest, wireOut: sql.Out{Dest: reflect.New(dest.Elem().Type().Elem()).Interface()}})

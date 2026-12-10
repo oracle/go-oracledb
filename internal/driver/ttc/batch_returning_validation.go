@@ -30,12 +30,8 @@ func validateBatchReturning(query string, binds *bindDetails, batch *driverCommo
 	}
 	// An output name must occur once and must not be reused by an input bind.
 	// The existing batch planner maps each unique bind name to one position.
-	if len(outputs) > len(binds.bindNames) {
-		return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, nil)
-	}
-	start := len(binds.bindNames) - len(outputs)
-	for i, name := range outputs {
-		if binds.bindNames[start+i] != name || len(binds.bindMap[name]) != 1 {
+	for _, name := range outputs {
+		if len(binds.bindMap[name]) != 1 {
 			return common.NewOracleError(oracleErrors.InvalidSqlOutParameter, fmt.Errorf("RETURNING output binds must be distinct and separate from input binds"))
 		}
 	}
