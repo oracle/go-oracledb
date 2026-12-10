@@ -6,6 +6,7 @@
 package converters
 
 import (
+	"bytes"
 	"database/sql/driver"
 	"reflect"
 	"testing"
@@ -13,6 +14,27 @@ import (
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 )
+
+// TestSparseVectorEnvelope verifies the header and sparse fields independently
+// of DecodeVector, so a matching encoder/decoder mistake cannot hide a wire change.
+func TestSparseVectorEnvelope(t *testing.T) {
+	value := datatype.SparseVectorFloat64{Dimensions: 8, Indices: []uint32{0, 7}, Values: []float64{1.25, -2.5}}
+	got, err := EncodeSparseVectorFloat64(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{
+		0xdb, 0x02, 0x00, 0x32, 0x03, 0x00, 0x00, 0x00, 0x08,
+		0, 0, 0, 0, 0, 0, 0, 0, // reserved norm
+		0x00, 0x02, // number of stored values
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07,
+		0xbf, 0xf4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x3f, 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("sparse envelope = %x, want %x", got, want)
+	}
+}
 
 // TestSparseVectorRoundTrip verifies sparse envelopes for every supported format.
 func TestSparseVectorRoundTrip(t *testing.T) {

@@ -119,7 +119,7 @@ func EncodeVectorFloat64(v driver.Value) (driverCommon.B1Array, error) {
 	if len(values) > maxVectorDimensions {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonOutOfRange, "dimensions<=65535")
 	}
-	out := newVectorEnvelope(len(values)*vectorFloat64Length, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat64, uint32(len(values)))
+	out := newVectorEnvelope(len(values)*vectorFloat64Length, vectorVersionDense, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat64, uint32(len(values)))
 	for i, value := range values {
 		start := VectorHeaderLength + i*vectorFloat64Length
 		putOracleBinaryDouble(out[start:start+vectorFloat64Length], value)
@@ -145,7 +145,7 @@ func EncodeVectorFloat32(v driver.Value) (driverCommon.B1Array, error) {
 	if len(values) > maxVectorDimensions {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonOutOfRange, "dimensions<=65535")
 	}
-	out := newVectorEnvelope(len(values)*vectorFloat32Length, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat32, uint32(len(values)))
+	out := newVectorEnvelope(len(values)*vectorFloat32Length, vectorVersionDense, vectorFlagNorm|vectorFlagNormSource, vectorTypeFloat32, uint32(len(values)))
 	for i, value := range values {
 		start := VectorHeaderLength + i*vectorFloat32Length
 		putOracleBinaryFloat(out[start:start+vectorFloat32Length], value)
@@ -171,7 +171,7 @@ func EncodeVectorInt8(v driver.Value) (driverCommon.B1Array, error) {
 	if len(values) > maxVectorDimensions {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonOutOfRange, "dimensions<=65535")
 	}
-	out := newVectorEnvelope(len(values), vectorFlagNorm|vectorFlagNormSource, vectorTypeInt8, uint32(len(values)))
+	out := newVectorEnvelope(len(values), vectorVersionDense, vectorFlagNorm|vectorFlagNormSource, vectorTypeInt8, uint32(len(values)))
 	for i, value := range values {
 		out[VectorHeaderLength+i] = byte(value)
 	}
@@ -197,7 +197,7 @@ func EncodeVectorBinary(v driver.Value) (driverCommon.B1Array, error) {
 	if len(values) > maxVectorBinaryDimensions/8 {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Encode", driverCommon.ReasonOutOfRange, "dimensions<=65528")
 	}
-	out := newVectorEnvelope(len(values), vectorFlagNormSource, vectorTypeBinary, uint32(len(values))*vectorBitsPerByte)
+	out := newVectorEnvelope(len(values), vectorVersionDense, vectorFlagNormSource, vectorTypeBinary, uint32(len(values))*vectorBitsPerByte)
 	copy(out[VectorHeaderLength:], values)
 	return out, nil
 }
@@ -259,9 +259,7 @@ func EncodeSparseVectorBinary(v driver.Value) (driverCommon.B1Array, error) {
 }
 
 func makeSparseVectorBuffer(typeCode byte, dimensions uint32, count, valueBytes int, flags uint16) driverCommon.B1Array {
-	out := make(driverCommon.B1Array, VectorHeaderLength+2+count*4+valueBytes)
-	writeVectorHeader(out, vectorVersionSparse, vectorFlagSparse|flags, typeCode, dimensions)
-	return out
+	return newVectorEnvelope(2+count*4+valueBytes, vectorVersionSparse, vectorFlagSparse|flags, typeCode, dimensions)
 }
 
 func writeSparseVectorIndices(out driverCommon.B1Array, indices []uint32) int {
@@ -286,10 +284,10 @@ func validateSparseVector(dimensions uint32, indices []uint32, valuesLength int)
 }
 
 // newVectorEnvelope allocates an encoded value and initializes its common header.
-func newVectorEnvelope(payloadBytes int, flags uint16, typeCode byte, dimensions uint32) driverCommon.B1Array {
-	common.Odl.Fine("Encoding VECTOR envelope", "type", typeCode, "dimensions", dimensions, "payloadLength", payloadBytes)
+func newVectorEnvelope(payloadBytes int, version byte, flags uint16, typeCode byte, dimensions uint32) driverCommon.B1Array {
+	common.Odl.Fine("Encoding VECTOR envelope", "version", version, "type", typeCode, "dimensions", dimensions, "payloadLength", payloadBytes)
 	out := make(driverCommon.B1Array, VectorHeaderLength+payloadBytes)
-	writeVectorHeader(out, vectorVersionDense, flags, typeCode, dimensions)
+	writeVectorHeader(out, version, flags, typeCode, dimensions)
 	return out
 }
 
@@ -367,13 +365,14 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 		common.Odl.Warn("Unsupported VECTOR optional flags", "flags", flags)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "optional-flags-unsupported")
 	}
+	payloadOffset := reader.Position()
+	if flags&(vectorFlagNorm|vectorFlagNormSource) != 0 {
+		// Either flag indicates that the reserved norm field is present.
+		payloadOffset += vectorNormLength
+	}
 	if flags&vectorFlagSparse != 0 {
 		if version != vectorVersionSparse {
 			return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidValue, "sparse-version=2")
-		}
-		payloadOffset := reader.Position()
-		if flags&(vectorFlagNorm|vectorFlagNormSource) != 0 {
-			payloadOffset += vectorNormLength
 		}
 		if payloadOffset > len(data) {
 			return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, "sparse-header")
@@ -389,12 +388,6 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 	if err != nil {
 		common.Odl.Warn("Invalid VECTOR dimensions or type", "type", typeCode, "dimensions", dimensionCount, "error", err)
 		return nil, err
-	}
-	payloadOffset := reader.Position()
-	if flags&(vectorFlagNorm|vectorFlagNormSource) != 0 {
-		// The norm field is present whenever either flag is set. Accepting both
-		// forms keeps decoding compatible with clients that omit norm metadata.
-		payloadOffset += vectorNormLength
 	}
 	expected := payloadOffset + valueBytes
 	if len(data) != expected {
