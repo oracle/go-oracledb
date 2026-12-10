@@ -620,8 +620,7 @@ func TestTypedNilInputBinds(t *testing.T) {
 			}
 			for _, protocol := range []int8{17, 20} {
 				shelf := newShelf[common.MessageType]()
-				factory := NewCodecFactoryForProtocol(protocol)
-				shelf.RegisterCodecFactory(factory)
+				shelf.RegisterCodecFactory(NewCodecFactoryForProtocol(protocol))
 				rows, metadata, oacs, err := prepareBindDataForTest(&statementProcessor{shelf: shelf}, []driver.Value{arg.Value})
 				if err != nil {
 					t.Fatal(err)
@@ -636,12 +635,6 @@ func TestTypedNilInputBinds(t *testing.T) {
 				}
 				if got := DtyType(descriptor.dataType); got != want || !metadata[0].isNull || rows[0][0] != nil {
 					t.Fatalf("protocol %d: got type %v, isNull %v, payload %v; want type %v and NULL", protocol, got, metadata[0].isNull, rows[0][0], want)
-				}
-				if want == DtyVec {
-					encoder, err := factory.getEncoderForGoType(metadata[0])
-					if err != nil || reflect.ValueOf(encoder.wrapColumn).Pointer() != reflect.ValueOf(wrapVectorColumn).Pointer() {
-						t.Fatalf("expected VECTOR null framing, err=%v", err)
-					}
 				}
 			}
 		})

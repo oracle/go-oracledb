@@ -546,7 +546,7 @@ Errors:
   - Returns a common.OracleError with code common.InternalError when no encoder candidate exists for the bind type.
 */
 func (f *CodecFactoryImpl) getEncoderForGoType(metadata bindValueMetadata) (*typeEncoder, error) {
-	if metadata.isOutOnly || (metadata.isNull && metadata.goType == nil) {
+	if metadata.isOutOnly || metadata.isNull {
 		return newCLRBindEncoder(converters.EncodeNull), nil
 	}
 	common.Odl.Finest("New encoder requested", "goType", metadata.goType)
@@ -555,9 +555,6 @@ func (f *CodecFactoryImpl) getEncoderForGoType(metadata bindValueMetadata) (*typ
 	bestCandidate := getEntryFromRegistry(f.ttcVersion, candidates)
 	if bestCandidate != nil {
 		common.Odl.Finest("Encoder returned", "candidate", bestCandidate)
-		if metadata.isNull {
-			return newTypeEncoder(converters.EncodeNull, bestCandidate.makeFunc.wrapColumn), nil
-		}
 		return bestCandidate.makeFunc, nil
 	}
 
