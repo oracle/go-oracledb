@@ -41,92 +41,16 @@ package ttc
 import (
 	"context"
 	"database/sql/driver"
-	"sync"
-	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
-const (
-	// The timeout for statement cancellation
-	cancelTimeout = time.Second * 10
-)
-
-// statementCancellationContextKey stores per-execution cancellation state on a
-// statement context without colliding with caller-provided context values.
-type statementCancellationContextKey struct{}
-
-// statementCancellationResult carries the timeout-bounded context created by
-// the cancellation after-function and the matching cancel function.
-type statementCancellationResult struct {
-	context.Context
-	context.CancelFunc
-}
-
-// statementCancellationState coordinates one statement execution's cancellation
-// after-function with the execution loop that authorizes break/reset.
-type statementCancellationState struct {
-	startOnce sync.Once
-	started   chan struct{}
-	start     chan bool
-	completed chan statementCancellationResult
-	done      chan struct{}
-}
-
-// newStatementCancellationState creates the channels used to coordinate a
-// single statement execution's cancellation callback.
-func newStatementCancellationState() *statementCancellationState {
-	return &statementCancellationState{
-		started:   make(chan struct{}),
-		start:     make(chan bool, 1),
-		completed: make(chan statementCancellationResult, 1),
-		done:      make(chan struct{}),
-	}
-}
-
-// requestBreakReset allows the after-function to run break/reset and waits for
-// its timeout context. It returns false if cleanup already released the callback.
-func (s *statementCancellationState) requestBreakReset() (statementCancellationResult, bool) {
-	requested := false
-	s.startOnce.Do(func() {
-		requested = true
-		s.start <- true
-	})
-	if !requested {
-		return statementCancellationResult{}, false
-	}
-	return <-s.completed, true
-}
-
-// abortBreakReset releases a fired after-function without running break/reset.
-func (s *statementCancellationState) abortBreakReset() {
-	s.startOnce.Do(func() {
-		s.start <- false
-	})
-}
-
-/*
-statemementCancellationFunction is a callback that attempts a server-side
-break/reset to cancel the currently executing statement when the parent
-context is canceled or times out.
-
-It is invoked by the context after-function installed by
-Statement.createSubContextWithCancelAfterfunction.
-
-The provided ctx is a short-lived context (bounded by cancelTimeout) that
-implementations must honor while issuing the cancellation request. The function
-should return a non-nil error if the cancellation cannot be performed or
-delivered; callers may use the error for logging/diagnostics.
-*/
-type statemementCancellationFunction func(ctx context.Context) error
-
 // Statement represents a SQL statement bound to a connection and query text.
 type Statement struct {
 	shelf                  *ttiShelf[driverCommon.MessageType]
 	qualifiedQuery         *qualifiedSQLStatement
-	stmtCancellation       statemementCancellationFunction
 	queryStatementExecutor QueryWithContext
 	execStatementExecutor  ExecWithContext
 	_rows                  driver.Rows // reference on created Rows.
@@ -141,8 +65,8 @@ It performs the one-time parsing/classification work needed by subsequent execut
   - selects the appropriate query/exec executors for the sqlKind and injects the shelf when supported
 
 The returned Statement is safe to hand to database/sql as a driver.Stmt; cancellation
-support is provided via stmtCancellation, which will be invoked by an after-function
-installed on per-execution sub-contexts (see createSubContextWithCancelAfterfunction).
+support is provided by an after-function installed on per-execution sub-contexts
+(see createSubContextWithCancelAfterfunction).
 
 Parameters:
   - shelf: the per-connection TTC shelf used by downstream executor implementations.
@@ -202,8 +126,8 @@ Implementation details:
 Callers must fully consume and Close the returned Rows.
 */
 func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	subContext, cancelSubContext, cleanup := s.createSubContextWithCancelAfterfunction(ctx)
-	defer cleanup()
+	subContext, cancelSubContext := context.WithCancel(ctx)
+	defer cancelSubContext()
 
 	if s.shelf.isInTransaction() {
 		// if in a transaction, add an after function on the transaction context
@@ -255,15 +179,6 @@ func (s *Statement) _closeCursor() error {
 func (s *Statement) Close() error {
 	var finalErr oracleErrors.SQLError
 
-	//  close the associated rows if any
-	if s._rows != nil {
-		err := s._rows.Close()
-		if err != nil {
-			common.Odl.Debug("Failed to close rows", "error", err)
-			finalErr = s.shelf.LocalizeError(common.NewOracleError(oracleErrors.RowsCloseFailed, err)).(oracleErrors.SQLError)
-		}
-		s._rows = nil
-	}
 	// close cursors
 	err := s._closeCursor()
 	if err != nil {
@@ -279,8 +194,7 @@ func (s *Statement) NumInput() int {
 	return len(s.qualifiedQuery.binds.bindNames)
 }
 
-// CheckNamedValue allows sql.Out binds to pass through database/sql conversion.
-// For all other values, we delegate back to database/sql default conversion.
+// CheckNamedValue handles binds that need driver-specific conversion.
 func (s *Statement) CheckNamedValue(nv *driver.NamedValue) error {
 	return s.shelf.LocalizeError(checkNamedValue(nv))
 }
@@ -301,8 +215,8 @@ Implementation details:
 The returned Result may expose rows-affected metadata when the server provides it.
 */
 func (s *Statement) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	subContext, cancelSubContext, cleanup := s.createSubContextWithCancelAfterfunction(ctx)
-	defer cleanup()
+	subContext, cancelSubContext := context.WithCancel(ctx)
+	defer cancelSubContext()
 
 	if s.shelf.isInTransaction() {
 		// if in a transaction, add an after function on the transaction context
@@ -348,59 +262,4 @@ func (s *Statement) Query(args []driver.Value) (driver.Rows, error) {
 		nvs[i] = driver.NamedValue{Ordinal: i + 1, Value: v}
 	}
 	return s.QueryContext(context.Background(), nvs)
-}
-
-// createSubContextWithCancelAfterfunction creates a sub context and attaches an
-// after function that will handle the statement cancellation in case of context
-// cancellation. A statementCancellationState value is attached to the context
-// so the execution loop can explicitly authorize the break-reset protocol when
-// it observes cancellation. Cleanup releases a fired after-function when
-// execution fails before the loop reaches cancellation handling.
-//
-// Parameters:
-//   - ctx the parent context
-//
-// Returns:
-//   - the new child context
-//   - function that cancels the sub-context
-//   - cleanup function that stops or releases the cancellation after-function
-func (s *Statement) createSubContextWithCancelAfterfunction(ctx context.Context) (context.Context, context.CancelFunc, func()) {
-	cancellationState := newStatementCancellationState()
-	subContext := context.WithValue(ctx, statementCancellationContextKey{}, cancellationState)
-
-	common.Odl.Debug("Creating cancellable sub context")
-	subContext, cancelSubContext := context.WithCancel(subContext)
-
-	// attach and after function to the new context
-	stop := context.AfterFunc(subContext, func() {
-		defer close(cancellationState.done)
-		ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
-		// Wait until we can start
-		common.Odl.Debug("Break-reset after function started")
-		close(cancellationState.started)
-		if start := <-cancellationState.start; !start {
-			cancel()
-			return
-		}
-		common.Odl.Debug("Start break-reset")
-		err := s.shelf.cancelExecution(ctx)
-		if err != nil {
-			common.Odl.Error("Error during statement cancellation.", "error", err)
-		}
-		common.Odl.Debug("Break-reset completed")
-		// Allow statement execution to continue
-		cancellationState.completed <- statementCancellationResult{ctx, cancel}
-	})
-	var cleanupOnce sync.Once
-	cleanup := func() {
-		cleanupOnce.Do(func() {
-			if !stop() {
-				cancellationState.abortBreakReset()
-				<-cancellationState.done
-			}
-			cancelSubContext()
-		})
-	}
-	// return the subcontext, its cancel function, and after-function cleanup
-	return subContext, cancelSubContext, cleanup
 }

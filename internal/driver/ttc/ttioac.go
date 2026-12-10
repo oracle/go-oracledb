@@ -100,6 +100,12 @@ type tTIoac struct {
 	requestedtype int16
 }
 
+// newTTIOacVectorBind ensures NULL VECTOR binds still advertise enough space
+// for the nine-byte header and eight-byte norm field.
+func newTTIOacVectorBind(maxLength driverCommon.UB4) driverCommon.Marshallable {
+	return newTTIoac(DtyVec, max(maxLength, converters.VectorHeaderLength))
+}
+
 /*
 newTTIoac creates TTIoac instance with type and buffer length metadata for a column.
 It sets all protocol-relevant fields (dataType, maxLength, flags, etc.) according to the provided type
@@ -216,6 +222,52 @@ func newTTIOacBytes(maxLength driverCommon.UB4) driverCommon.Marshallable {
 	return newTTIoac(DtyVbi, maxLength)
 }
 
+// newTTIOacLong creates a character LONG bind OAC.
+func newTTIOacLong(maxLength driverCommon.UB4) driverCommon.Marshallable {
+	if maxLength == 0 {
+		// Match the VARCHAR OAC convention for an empty text bind.
+		maxLength = converters.EmptyStringOacLength
+	} else {
+		maxLength = converters.MaxLongValueLength
+	}
+	return newTTIoac(DtyLng, maxLength)
+}
+
+// newTTIOacLongRaw creates a binary LONG RAW bind OAC without character-set
+// metadata.
+func newTTIOacLongRaw(maxLength driverCommon.UB4) driverCommon.Marshallable {
+	if maxLength == 0 {
+		// Use a one-byte OAC width when the LONG RAW payload is empty.
+		maxLength = 1
+	} else {
+		maxLength = converters.MaxLongValueLength
+	}
+	oac := newTTIoac(DtyLbi, maxLength)
+	// LONG RAW is binary data; zero charset fields prevent character conversion.
+	oac.characterSetID = 0
+	oac.characterSetForm = 0
+	return oac
+}
+
+// newTTIOacLongDefine creates a LONG define OAC using the column character set.
+func newTTIOacLongDefine(columnContext columnContext, _ driverCommon.UB4) driverCommon.Marshallable {
+	oac := newTTIoac(DtyLng, define_maxlength_scalar)
+	if charsetID := driverCommon.UB2(columnContext.CharsetID); charsetID != 0 {
+		oac.characterSetID = charsetID
+	}
+	return oac
+}
+
+// newTTIOacLongRawDefine creates a LONG RAW define OAC without character-set
+// metadata.
+func newTTIOacLongRawDefine(_ columnContext, _ driverCommon.UB4) driverCommon.Marshallable {
+	oac := newTTIoac(DtyLbi, define_maxlength_scalar)
+	// LONG RAW is binary data, so it has no character set or character-set form.
+	oac.characterSetID = 0
+	oac.characterSetForm = 0
+	return oac
+}
+
 // newTTIOacNull creates an OAC descriptor for null bind values using the driver's null placeholder length.
 func newTTIOacNull() driverCommon.Marshallable {
 	return newTTIoac(DtyVCS, converters.MaxNullLength)
@@ -245,6 +297,12 @@ func newTTIOacTime() driverCommon.Marshallable {
 func newTTIOacJSONDefine(columnContext columnContext, _ driverCommon.UB4) driverCommon.Marshallable {
 	// for JSON we want to fetch all the doc
 	return newTTIOAcDefine(DtyJSON, max_lob_length, columnContext, uacfsald, _jsonPrefetchSize)
+}
+
+// newTTIOacVectorDefine creates a define OAC descriptor for VECTOR values with LOB prefetch enabled.
+// The fixed prefetch covers the largest dense FLOAT64 VECTOR envelope.
+func newTTIOacVectorDefine(columnContext columnContext, _ driverCommon.UB4) driverCommon.Marshallable {
+	return newTTIOAcDefine(DtyVec, converters.MaxVectorLength, columnContext, uacfsald, converters.MaxVectorLength)
 }
 
 // newTTIOacClobDefine creates a define OAC descriptor for CLOB values using column metadata and LOB prefetch settings.

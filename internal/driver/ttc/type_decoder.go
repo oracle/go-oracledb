@@ -405,7 +405,7 @@ func DecodeDateColumn(columnContext columnContext, value any) (driver.Value, err
 	if err != nil {
 		return nil, err
 	}
-	tm, err := converters.DecodeDate(data)
+	tm, err := converters.DecodeDate(data, columnContext.serverTimeZoneDuration)
 	if err != nil {
 		return nil, rowDecodeError(columnContext, err, "DATE")
 	}
@@ -498,7 +498,7 @@ func DecodeTimestampWithLocalTimeZoneColumn(columnContext columnContext, value a
 	if err != nil {
 		return nil, err
 	}
-	tm, err := converters.DecodeTimestampWithLocalTimeZone(data, columnContext.serverTimeZoneOffset)
+	tm, err := converters.DecodeTimestampWithLocalTimeZone(data, columnContext.serverTimeZoneDuration)
 	if err != nil {
 		return nil, rowDecodeError(columnContext, err, "TIMESTAMP WITH LOCAL TIME ZONE")
 	}
@@ -632,6 +632,25 @@ func DecodeBinaryColumn(_ columnContext, value any) (driver.Value, error) {
 		return nil, err
 	}
 	return []byte(data), nil
+}
+
+// DecodeVectorColumn decodes a fully prefetched TTC VECTOR envelope.
+func DecodeVectorColumn(columnContext columnContext, value any) (driver.Value, error) {
+	data, err := rawColumnData(value)
+	if err != nil {
+		return nil, err
+	}
+	decoded, err := converters.DecodeVector(data)
+	if err != nil {
+		return nil, rowDecodeError(columnContext, err, "VECTOR")
+	}
+	return decoded, nil
+}
+
+// GetScanTypeForVectorColumn reports an interface because the Go slice type
+// depends on the element type in the VECTOR value.
+func GetScanTypeForVectorColumn(_ columnContext) reflect.Type {
+	return reflect.TypeFor[any]()
 }
 
 // rawColumnData returns the raw TTC payload required by scalar decoders.

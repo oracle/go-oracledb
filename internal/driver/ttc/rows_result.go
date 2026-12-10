@@ -42,6 +42,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"io"
+	"math"
 	"reflect"
 	"time"
 
@@ -79,29 +80,30 @@ type lobColumnContext struct {
 
 // columnContext aggregates the metadata required to interpret a column's value
 // at runtime. The TTC protocol delivers column descriptors separately from row
-// payloads, so columnContext instances are constructed on-demand while scanning
-// rows.
+// payloads. Query contexts come from DCB descriptors; OUT-bind contexts come
+// from bind OACs.
 //
 // Only the fields required by the decode helpers are surfaced here. Additional
 // metadata can be appended without impacting existing decode helpers because
 // the struct is passed by value.
 type columnContext struct {
-	Index                int
-	Name                 driverCommon.B1Array
-	SchemaName           driverCommon.B1Array
-	DBTypeName           driverCommon.B1Array
-	ScanType             *reflect.Type
-	Length               int64
-	DataType             DtyType
-	Precision            int64
-	Scale                int8
-	KernelPosition       int
-	ColumnFlags          uint32
-	CharsetForm          uint8
-	CharsetID            uint16
-	Nullable             bool
-	LobContext           *lobColumnContext
-	serverTimeZoneOffset int16
+	Index                  int
+	Name                   driverCommon.B1Array
+	SchemaName             driverCommon.B1Array
+	DBTypeName             driverCommon.B1Array
+	ScanType               *reflect.Type
+	Length                 int64
+	DataType               DtyType
+	isOutBind              bool // True when this context represents an OUT bind position.
+	Precision              int64
+	Scale                  int8
+	KernelPosition         int
+	ColumnFlags            uint32
+	CharsetForm            uint8
+	CharsetID              uint16
+	Nullable               bool
+	LobContext             *lobColumnContext
+	serverTimeZoneDuration time.Duration
 }
 
 // ttcRows implements database/sql/driver.Rows and optional ColumnType* interfaces.
@@ -187,7 +189,7 @@ func (r *ttcRows) decodeColumnValue(i int) (driver.Value, error) {
 	scale := colCtx.Scale
 	payload := r.rowData[r.currentRowIdx][i]
 	colCtx.LobContext = payload.lob
-	colCtx.serverTimeZoneOffset = r.shelf.getServerTimeZoneOffset()
+	colCtx.serverTimeZoneDuration = r.shelf.getServerTimeZoneDuration()
 	// Handle Oracle SQL NULL (typically raw length zero is NULL).
 	if payload.data == nil {
 		return r.handleNull(i, dtype, scale), nil
@@ -289,6 +291,7 @@ var defaultNullValueResolvers = map[DtyType]defaultNullValueResolver{
 	DtyChr:      constantDefaultNullValue(""),
 	DtyStr:      constantDefaultNullValue(""),
 	DtyVCS:      constantDefaultNullValue(""),
+	DtyLng:      constantDefaultNullValue(""),
 	DtyAfc:      constantDefaultNullValue(""),
 	DtyAvc:      constantDefaultNullValue(""),
 	DtyBin:      constantDefaultNullValue(driverCommon.B1Array{}),
@@ -443,10 +446,20 @@ func (r *ttcRows) ColumnTypeLength(index int) (int64, bool) {
 	if index < 0 || index >= len(r.columnContexts) {
 		return 0, false
 	}
-	if r.columnContexts[index].Length <= 0 {
-		return 0, false
+	column := r.columnContexts[index]
+	switch column.DataType {
+	case DtyChr, DtyBin, DtyBuri: // VARCHAR2/NVARCHAR2, RAW, UROWID
+		if column.Length > 0 {
+			return column.Length, true
+		}
+	case DtyLng, DtyLbi, DtyClob,
+		DtyBlob, DtyBFil, DtyJSON, DtyVec:
+		// These types have no declared byte length. A type with locator
+		// does not describe the maximum length of the value.
+		return math.MaxInt64, true
 	}
-	return r.columnContexts[index].Length, true
+	// for other types, the length is fixed, hence 0.
+	return 0, false
 }
 
 // ColumnTypeNullable implements RowsColumnTypeNullable. It returns whether the
@@ -484,11 +497,11 @@ func (r *ttcRows) ColumnTypeScanType(index int) reflect.Type {
 // ttcRowsRefCursor owns state specific to an already-open server REF CURSOR.
 type ttcRowsRefCursor struct {
 	*ttcRows
-	cursorID driverCommon.SB4
-	executor *refCursorExecutor
-	fetched  bool
-	closed   bool
-	closeErr error
+	cursorID       driverCommon.SB4
+	cursorExecutor *refCursorExecutor
+	fetched        bool
+	closed         bool
+	closeErr       error
 }
 
 // ttcRowsRefCursorImplicitFetch exposes ordered implicit cursors as result sets.
@@ -507,19 +520,19 @@ func newRefCursorResultRows(rows *ttcRows, cursorID driverCommon.SB4) *ttcRowsRe
 // executor. The rows object owns the executor so a cursor has one fetch path.
 func newRefCursorRows(cursorID driverCommon.SB4, columns []columnContext) *ttcRowsRefCursor {
 	rows := newRefCursorResultRows(newTTCRows(columns), cursorID)
-	rows.executor = newRefCursorExecutor(cursorID, columns)
+	rows.cursorExecutor = newRefCursorExecutor(cursorID, columns)
 	return rows
 }
 
 // attachShelf supplies the shelf for row decoding, cursor cleanup, and fetching.
 func (r *ttcRowsRefCursor) attachShelf(shelf *ttiShelf[driverCommon.MessageType]) {
 	r.ttcRows.SetShelf(shelf)
-	r.executor.SetShelf(shelf)
+	r.cursorExecutor.SetShelf(shelf)
 }
 
-// attachSessionContext forwards the session context to the cursor's fetch executor.
+// attachSessionContext forwards the session context to the cursor's fetch cursorExecutor.
 func (r *ttcRowsRefCursor) attachSessionContext(sessCtx *driverCommon.SessionContext) {
-	r.executor.SetSessionContext(sessCtx)
+	r.cursorExecutor.SetSessionContext(sessCtx)
 }
 
 // Next delegates row decoding to the common rows implementation.
@@ -576,7 +589,7 @@ func (r *ttcRowsRefCursor) Fetch(ctx context.Context) error {
 	if !r.shelf.hasRefCursor(r) {
 		return common.NewOracleError(oracleErrors.RefCursorConnectionMismatch, nil)
 	}
-	if err := r.executor.Fetch(ctx, r); err != nil {
+	if err := r.cursorExecutor.Fetch(ctx, r); err != nil {
 		return err
 	}
 	r.fetched = true

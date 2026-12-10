@@ -227,10 +227,6 @@ func (e *refCursorExecutor) SetSessionContext(session *driverCommon.SessionConte
 // Fetch reads the opened server cursor through the normal SELECT protocol path
 // and stores the returned data in rows.
 func (e *refCursorExecutor) Fetch(ctx context.Context, rows *ttcRowsRefCursor) error {
-	// The statement is created to be able to create a cancellable sub-context.
-	statement := &Statement{shelf: e.selectExecutor.shelf}
-	fetchCtx, _, cleanup := statement.createSubContextWithCancelAfterfunction(ctx)
-	defer cleanup()
 	// The statement is already executed, the next operation is fetch only.
 	e.selectExecutor.opts = fetchRows | noPLSQLMode
 	e.selectExecutor.al8i4 = buildAl8i4(_maxfetchSize, true, 0, 0)
@@ -242,7 +238,7 @@ func (e *refCursorExecutor) Fetch(ctx context.Context, rows *ttcRowsRefCursor) e
 		return common.NewOracleError(oracleErrors.RunQueryError, err, "create-messages")
 	}
 	// Fetch the rows. The ignored argument is the cursor ID, which won't be resent.
-	state, _, err := e.selectExecutor.runQuery(fetchCtx, messages)
+	state, _, err := e.selectExecutor.runQuery(ctx, messages)
 	if err != nil && !isNoDataFoundError(err) {
 		return err
 	}
@@ -349,6 +345,7 @@ func (e *statementExecutorExec) initExecRunner(args []sqldriver.Value) {
 					e.outColumnContexts = append(e.outColumnContexts, columnContext{
 						Index:       outIndex,
 						DataType:    int16(oac.dataType),
+						isOutBind:   true,
 						Precision:   int64(oac.precision),
 						Scale:       int8(oac.scale),
 						CharsetForm: uint8(oac.characterSetForm),
@@ -568,6 +565,11 @@ func (e *statementProcessor) createMessages(query *qualifiedSQLStatement, args [
 	if err != nil {
 		return nil, err
 	}
+	// The negotiated threshold is shared by every bind in this message batch.
+	maxBindByteSize := rxdBindDeferByteLimit(e.shelf.GetCapabilities())
+	// Build the ordinary-then-deferred wire order once; bind metadata and OACs
+	// are shared by every row.
+	bindOrder := bindPayloadOrder(metadata, oacs, query.kind, maxBindByteSize)
 	messages := []driverCommon.Message[driverCommon.MessageType]{message}
 	for _, row := range rows {
 		bindMessage, err := e.shelf.GetMessageFactory().(Factory).GetMessage(TTIRXD)
@@ -578,7 +580,7 @@ func (e *statementProcessor) createMessages(query *qualifiedSQLStatement, args [
 		for i, payload := range row {
 			bindValues[i] = encodedBindValue{payload: payload, metadata: metadata[i]}
 		}
-		bindMessage.(*tTIrxd).setBindValues(bindValues)
+		bindMessage.(*tTIrxd).setBindValues(bindValues, bindOrder)
 		messages = append(messages, bindMessage)
 	}
 	return messages, nil
@@ -930,12 +932,9 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 			if errors.Is(err, ctx.Err()) {
 				// The context has been cancelled, cancel current execution and return
 				// error
-				msg, err = e.handleContextCancelled(ctx)
+				return nil, -1, e.shelf.cancelExecution(ctx)
 			}
-			if err != nil {
-				// Return error
-				return nil, -1, common.NewOracleError(oracleErrors.RunQueryError, err, "pull")
-			}
+			return nil, -1, common.NewOracleError(oracleErrors.RunQueryError, err, "pull")
 		}
 		common.Odl.Fine("runQuery: Pulled message", "msgCode", msg.GetMsgCode())
 		switch msg.GetMsgCode() {
@@ -1092,6 +1091,7 @@ func (e *statementExecutorPlSql) createRXD(t *messageHeader) (driverCommon.Messa
 	rxd := msg.(*tTIrxd)
 	rxd.setNumberofReturningArgs(len(e.outDestPtrs))
 	rxd.setColumnContexts(e.outColumnContexts)
+	rxd.isPlSql = true
 	return rxd, nil
 }
 
@@ -1140,12 +1140,9 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 		// map pull failure -> OGD-00060 RunExecError("pull")
 		if err != nil {
 			if errors.Is(err, ctx.Err()) {
-				msg, err = e.handleContextCancelled(ctx)
+				return nil, e.shelf.cancelExecution(ctx)
 			}
-			if err != nil {
-				// Return error
-				return nil, common.NewOracleError(oracleErrors.RunExecError, err, "pull")
-			}
+			return nil, common.NewOracleError(oracleErrors.RunExecError, err, "pull")
 		}
 		common.Odl.Fine("runExec: Pulled message", "msgCode", msg.GetMsgCode())
 
@@ -1203,27 +1200,6 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 	common.Odl.Fine("runExec: End of function", "rowsAffected", rowsAffected)
 	execResult.result = &ttcResult{rowsAffected: rowsAffected, shelf: e.shelf}
 	return execResult, nil
-}
-
-// handleContextCancelled cancels statement execution and reads TTIOER message
-//
-//	returned by the server
-func (e *statementProcessor) handleContextCancelled(ctx context.Context) (driverCommon.Message[driverCommon.MessageType], error) {
-	cancellationState, ok := ctx.Value(statementCancellationContextKey{}).(*statementCancellationState)
-	if ok && cancellationState != nil {
-		common.Odl.Fine("Context error received using break-reset protocol, allow after function to start")
-		// allow after func to start break-reset
-		cancellationCtx, started := cancellationState.requestBreakReset()
-		if !started {
-			return nil, ctx.Err()
-		}
-		defer cancellationCtx.CancelFunc()
-		common.Odl.Fine("Break-reset completed, fetch OER")
-		// The context has been cancelled, cancel current execution and return
-		// error
-		return e.shelf.GetMessageStreamer().Pull(cancellationCtx.Context, TTIOER)
-	}
-	return nil, ctx.Err()
 }
 
 // handleDCB refreshes the SELECT statement's result metadata and creates a
@@ -1373,6 +1349,7 @@ func (e *statementExecutorExec) handleRXDRow(msg driverCommon.Message[driverComm
 		}
 
 		columnContext.LobContext = rxd.row[i].lob
+		columnContext.serverTimeZoneDuration = e.shelf.getServerTimeZoneDuration()
 		value, err := decodeOutColumn(codecFactory, columnContext, rxd.row[i])
 		if err != nil {
 			return err

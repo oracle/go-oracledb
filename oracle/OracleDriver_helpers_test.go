@@ -273,9 +273,9 @@ func (bdi *DBInfo) String() string {
 		bdi.SessionID, bdi.ProductName, bdi.Version, bdi.Name, bdi.User, bdi.Schema, bdi.Instance, bdi.IsPrivileged)
 }
 
-var componentInfoSQL = "SELECT PRODUCT, VERSION_FULL FROM product_component_version;"
-var userEnvSQL = "SELECT SYS_CONTEXT('USERENV', 'DB_NAME') AS db_name,  SYS_CONTEXT('USERENV', 'INSTANCE_NAME') AS instance_name,  SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS current_schema , SYS_CONTEXT('USERENV', 'SESSION_USER') AS username,  SYS_CONTEXT('USERENV', 'SID') AS sid FROM DUAL;"
-var dbaSql = "SELECT SYS_CONTEXT('USERENV', 'ISDBA') AS is_sysdba FROM DUAL;"
+var componentInfoSQL = "SELECT PRODUCT, VERSION_FULL FROM product_component_version"
+var userEnvSQL = "SELECT SYS_CONTEXT('USERENV', 'DB_NAME') AS db_name,  SYS_CONTEXT('USERENV', 'INSTANCE_NAME') AS instance_name,  SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS current_schema , SYS_CONTEXT('USERENV', 'SESSION_USER') AS username,  SYS_CONTEXT('USERENV', 'SID') AS sid FROM DUAL"
+var dbaSql = "SELECT SYS_CONTEXT('USERENV', 'ISDBA') AS is_sysdba FROM DUAL"
 
 // getRemoteDBDetails return information about the connected database
 func getRemoteDBDetails(db *sql.DB) (DBInfo, error) {

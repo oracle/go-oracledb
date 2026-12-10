@@ -55,7 +55,7 @@ import (
 )
 
 // TransportOptions contains the effective network and Oracle Net settings for
-// one selected remote access point.
+// one selected connection attempt.
 type TransportOptions struct {
 	// Protocol is the transport protocol used for this attempt.
 	Protocol driverCommon.Protocol
