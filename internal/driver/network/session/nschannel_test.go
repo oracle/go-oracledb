@@ -425,6 +425,8 @@ func TestFlush(t *testing.T) {
 		}
 		if len(mock.sentData) != 1 {
 			t.Errorf("Flush did not send")
+		} else if flags := binary.BigEndian.Uint16(mock.sentData[0][NSPDAFLG:]); flags != NSPDAFAPP {
+			t.Errorf("DATA flags = %#x, want %#x", flags, NSPDAFAPP)
 		}
 		if ns.sndDatapkt.offset != NSPDADAT {
 			t.Errorf("Offset not reset")
@@ -451,6 +453,69 @@ func TestFlush(t *testing.T) {
 			t.Errorf("Offset changed without buffered data")
 		}
 	})
+}
+
+// TestFlushMarksOnlyFinalDataPacket writes two packets with four payload bytes each.
+func TestFlushMarksOnlyFinalDataPacket(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ns := newNetworkSession()
+	ns.sAtts = &sessionAtts{sdu: NSPDADAT + 4}
+	mock := &mockNTAdapter{}
+	ns.ntAdapter = mock
+	if err := ns.sndDatapkt.marshal(make([]byte, ns.sAtts.sdu), ns.sAtts, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ns.Write(ctx, []byte("abcdefgh")); err != nil {
+		t.Fatal(err)
+	}
+	// Before Flush, the first packet has been sent and the second is still buffered.
+	if got := len(mock.sentData); got != 1 {
+		t.Fatalf("packets sent before Flush = %d, want 1", got)
+	}
+	if flags := binary.BigEndian.Uint16(mock.sentData[0][NSPDAFLG:]); flags != 0 {
+		t.Fatalf("first packet flags = %#x, want 0", flags)
+	}
+
+	if err := ns.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// After Flush, the second packet carries the end-of-request flag.
+	if got := len(mock.sentData); got != 2 {
+		t.Fatalf("packets sent after Flush = %d, want 2", got)
+	}
+	if flags := binary.BigEndian.Uint16(mock.sentData[1][NSPDAFLG:]); flags != NSPDAFAPP {
+		t.Fatalf("final packet flags = %#x, want %#x", flags, NSPDAFAPP)
+	}
+}
+
+// TestWriteI32OverflowKeepsRequestOpen verifies that making room for another
+// integer sends the full packet without an end-of-request flag.
+func TestWriteI32OverflowKeepsRequestOpen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ns := newNetworkSession()
+	ns.sAtts = &sessionAtts{sdu: NSPDADAT + 4}
+	mock := &mockNTAdapter{}
+	ns.ntAdapter = mock
+	if err := ns.sndDatapkt.marshal(make([]byte, ns.sAtts.sdu), ns.sAtts, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ns.WriteI32(ctx, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ns.WriteI32(ctx, 2, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := len(mock.sentData); got != 1 {
+		t.Fatalf("packets sent = %d, want 1", got)
+	}
+	if flags := binary.BigEndian.Uint16(mock.sentData[0][NSPDAFLG:]); flags != 0 {
+		t.Fatalf("overflow packet flags = %#x, want 0", flags)
+	}
 }
 
 func TestSendReset(t *testing.T) {
@@ -544,6 +609,8 @@ func TestWriteUI16WithFlush(t *testing.T) {
 	}
 	if len(mock.sentData) != 1 {
 		t.Errorf("Expected flush")
+	} else if flags := binary.BigEndian.Uint16(mock.sentData[0][NSPDAFLG:]); flags != 0 {
+		t.Errorf("overflow packet flags = %#x, want 0", flags)
 	}
 }
 func TestSendWithBreak(t *testing.T) {
