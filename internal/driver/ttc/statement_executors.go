@@ -1202,7 +1202,7 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 				return nil, err
 			}
 			oerFound = true
-			// If we are here that means that first execution of a statement has been done
+			// If we are here it means that first execution of a statement has been done
 			//  We clear the flag to indicate that parsing should be skipped and the cursor be used.
 			e.opts &^= statementParsedByServer
 		case TTIRPA:
@@ -1385,6 +1385,7 @@ func (e *statementExecutorExec) handleRXDRow(msg driverCommon.Message[driverComm
 		}
 
 		columnContext.LobContext = rxd.row[i].lob
+		columnContext.serverTimeZoneDuration = e.shelf.getServerTimeZoneDuration()
 		value, err := decodeOutColumn(codecFactory, columnContext, rxd.row[i])
 		if err != nil {
 			return err

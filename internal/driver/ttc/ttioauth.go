@@ -83,8 +83,8 @@ const (
 	authACL           = "AUTH_ACL"
 	authSid           = "AUTH_SID"
 
-	authSessionId     = "AUTH_SESSION_ID"
-	authSessionSerial = "AUTH_SERIAL_NUM"
+	sessionId     = "SESSION_ID"
+	sessionSerial = "SESSION_SERIAL_NUM"
 
 	authSessionClientDrvnm = "SESSION_CLIENT_DRIVER_NAME"
 	authSessionClientVsn   = "SESSION_CLIENT_VERSION"
@@ -420,9 +420,7 @@ func (o *oAuth) prepareForTokenOAUTH(luser driverCommon.B1Array) {
 	o.setVSessionKeyValsForOAUTH()
 	o.setAlterSessionKeyValsForOAUTH()
 	o.setDriverIdentityKeyValsForOAUTH()
-	if len(o.connectionClass) > 0 {
-		o.setDRCPKeyValsForOAUTH()
-	}
+	o.setDRCPKeyValsForOAUTH()
 }
 
 // Initializes logonMode before executing an oauth call.

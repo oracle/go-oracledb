@@ -168,8 +168,8 @@ func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) 
 	return selectedRows, s.shelf.LocalizeError(e)
 }
 
-// _resetCursor reset the cursor to its original state
-func (s *Statement) _resetCursor() error {
+// resetCursor reset the cursor to its original state
+func (s *Statement) resetCursor() error {
 	// nothing more for now.
 	s.qualifiedQuery.cursorID = 0
 	return nil
@@ -196,7 +196,7 @@ func (s *Statement) _closeCursor() error {
 		common.Odl.Error("Statement.Close: Push(OCCA) failed", "error", err)
 		return s.shelf.LocalizeError(err)
 	}
-	s._resetCursor()
+	s.resetCursor()
 	return nil
 }
 
@@ -204,15 +204,6 @@ func (s *Statement) _closeCursor() error {
 func (s *Statement) Close() error {
 	var finalErr oracleErrors.SQLError
 
-	//  close the associated rows if any
-	if s._rows != nil {
-		err := s._rows.Close()
-		if err != nil {
-			common.Odl.Debug("Failed to close rows", "error", err)
-			finalErr = s.shelf.LocalizeError(common.NewOracleError(oracleErrors.RowsCloseFailed, err)).(oracleErrors.SQLError)
-		}
-		s._rows = nil
-	}
 	// close cursors
 	err := s._closeCursor()
 	if err != nil {

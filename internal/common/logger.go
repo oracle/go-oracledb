@@ -92,9 +92,6 @@ const (
 //   - msg message to be written
 //   - args attributes
 func (l *OracleLogger) Fine(msg string, args ...any) {
-	if l == nil {
-		return
-	} // may happen with testing Mocked objects
 	if !l.Enabled(BackgroundContext, OlFine) {
 		return
 	}
@@ -112,9 +109,6 @@ func (l *OracleLogger) Fine(msg string, args ...any) {
 //   - msg message to be written
 //   - args attributes
 func (l *OracleLogger) Finest(msg string, args ...any) {
-	if l == nil {
-		return
-	} // may happen with testing Mocked objects
 	if !l.Enabled(BackgroundContext, OlFinest) {
 		return
 	}
@@ -131,9 +125,6 @@ func (l *OracleLogger) Finest(msg string, args ...any) {
 // parameters:
 //   - packetBytes : the byte of the network packet
 func (l *OracleLogger) PacketDump(packetBytes []byte) {
-	if l == nil {
-		return
-	} // may happen with testing Mocked objects
 	l.LogAttrs(BackgroundContext,
 		OlPacketDump, "PacketDump", slog.Any(packetDumpAttrKey, packetBytes))
 }

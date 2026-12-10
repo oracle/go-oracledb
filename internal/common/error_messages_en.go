@@ -48,7 +48,6 @@ import (
 // initMessagesEn Initialises error messages for English language.
 func initMessagesEn() {
 
-	message.SetString(language.English, string(oracleErrors.UserRequestCancel), "User requested cancel of current operation")
 	// Document: No
 	// Cause:    N/A
 	// Action:   N/A

@@ -57,7 +57,7 @@ import (
 	sqldriver "database/sql/driver"
 	"testing"
 
-	common2 "github.com/oracle/go-oracledb/v26/internal/common"
+	intlCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 )
@@ -211,7 +211,7 @@ func TestNeedToSendOACs_NoPreviousOACs(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
+	sp := &statementProcessor{shelf: shelf, logger: &intlCommon.Odl}
 	_, _, oacs, err := prepareBindDataForTest(sp, []sqldriver.Value{int64(1)})
 	if err != nil {
 		t.Fatalf("bind preparation: %v", err)
@@ -226,7 +226,7 @@ func TestNeedToSendOACs_NoPreviousOACs(t *testing.T) {
 // use OALL8 rather than attempting OEXFEN reuse.
 func TestNeedToSendOACs_EmptyOACs(t *testing.T) {
 	t.Parallel()
-	sp := &statementProcessor{previousOacs: []common.Marshallable{}, logger: &common2.Odl}
+	sp := &statementProcessor{previousOacs: []common.Marshallable{}, logger: &intlCommon.Odl}
 	if !sp.needToSendOACs(nil) {
 		t.Error("needToSendOACs must return true for an empty OAC list")
 	}
@@ -243,7 +243,7 @@ func TestNeedToSendOACs_CountChanged(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
+	sp := &statementProcessor{shelf: shelf, logger: &intlCommon.Odl}
 
 	// First "execution" – simulated by preparing and promoting to previousOacs.
 	_, _, firstOacs, err := prepareBindDataForTest(sp, []sqldriver.Value{int64(1)})
@@ -270,7 +270,7 @@ func TestNeedToSendOACs_TypeChanged(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
+	sp := &statementProcessor{shelf: shelf, logger: &intlCommon.Odl}
 
 	// First execution: int64 bind.
 	_, _, firstOacs, err := prepareBindDataForTest(sp, []sqldriver.Value{int64(1)})
@@ -296,7 +296,7 @@ func TestNeedToSendOACs_LengthIncreased(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
+	sp := &statementProcessor{shelf: shelf, logger: &intlCommon.Odl}
 
 	// First execution: short string.
 	_, _, firstOacs, err := prepareBindDataForTest(sp, []sqldriver.Value{"ab"})
@@ -328,7 +328,7 @@ func TestNeedToSendOACs_SameOAC_ReturnsFalse(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
+	sp := &statementProcessor{shelf: shelf, logger: &intlCommon.Odl}
 
 	// First execution.
 	_, _, firstOacs, err := prepareBindDataForTest(sp, []sqldriver.Value{int64(100)})
@@ -355,7 +355,7 @@ func TestNeedToSendOACs_SameOAC_ReturnsFalse(t *testing.T) {
 // the returned max length equals the currently encoded value's length.
 func TestGetMaxLengthForOac_NoPreviousOACs(t *testing.T) {
 	t.Parallel()
-	sp := &statementProcessor{logger: &common2.Odl}
+	sp := &statementProcessor{logger: &intlCommon.Odl}
 	// previousOacs is nil – current length should be returned.
 	got := sp.getMaxLengthForOac(0, 7)
 	if got != 7 {
@@ -370,7 +370,7 @@ func TestGetMaxLengthForOac_PreservesPreviousLarger(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
+	sp := &statementProcessor{shelf: shelf, logger: &intlCommon.Odl}
 
 	// Establish previousOacs with a large maxLength by executing with a long string.
 	longStr := "abcdefghijklmnopqrstuvwxyz" // 26 chars
@@ -399,7 +399,7 @@ func TestGetMaxLengthForOac_UsesCurrentIfLarger(t *testing.T) {
 	shelf := newShelf[common.MessageType]()
 	registerTestCodecs(shelf, 20)
 
-	sp := &statementProcessor{shelf: shelf, logger: &common2.Odl}
+	sp := &statementProcessor{shelf: shelf, logger: &intlCommon.Odl}
 
 	// Establish previousOacs with a small maxLength.
 	_, _, oacs, err := prepareBindDataForTest(sp, []sqldriver.Value{"xy"})
@@ -430,7 +430,7 @@ func TestHandleRXDRow_AssignsDecodedValue(t *testing.T) {
 
 	exec := &statementExecutorDML{
 		statementExecutorExec: statementExecutorExec{
-			statementProcessor: statementProcessor{shelf: shelf, logger: &common2.Odl},
+			statementProcessor: statementProcessor{shelf: shelf, logger: &intlCommon.Odl},
 		},
 	}
 
@@ -464,7 +464,7 @@ func TestHandleRXDRow_NullRefCursorClearsReusedDestination(t *testing.T) {
 	}
 	exec := &statementExecutorDML{
 		statementExecutorExec: statementExecutorExec{
-			statementProcessor: statementProcessor{shelf: shelf, logger: &common2.Odl},
+			statementProcessor: statementProcessor{shelf: shelf, logger: &intlCommon.Odl},
 		},
 	}
 	exec.outDestPtrs = []any{&dest}
@@ -489,7 +489,7 @@ func TestHandleRXDRow_NilDestinationSkipped(t *testing.T) {
 
 	exec := &statementExecutorDML{
 		statementExecutorExec: statementExecutorExec{
-			statementProcessor: statementProcessor{shelf: shelf, logger: &common2.Odl},
+			statementProcessor: statementProcessor{shelf: shelf, logger: &intlCommon.Odl},
 		},
 	}
 
@@ -516,7 +516,7 @@ func TestHandleRXDRow_MoreDestsThanReturnedValues(t *testing.T) {
 
 	exec := &statementExecutorDML{
 		statementExecutorExec: statementExecutorExec{
-			statementProcessor: statementProcessor{shelf: shelf, logger: &common2.Odl},
+			statementProcessor: statementProcessor{shelf: shelf, logger: &intlCommon.Odl},
 		},
 	}
 
@@ -554,7 +554,7 @@ func TestHandleRXDRow_NilWireValue_SkipsAssignment(t *testing.T) {
 
 	exec := &statementExecutorDML{
 		statementExecutorExec: statementExecutorExec{
-			statementProcessor: statementProcessor{shelf: shelf, logger: &common2.Odl},
+			statementProcessor: statementProcessor{shelf: shelf, logger: &intlCommon.Odl},
 		},
 	}
 
@@ -585,7 +585,7 @@ func TestHandleRXDRow_RawBytes_AssignedToByteSlice(t *testing.T) {
 
 	exec := &statementExecutorDML{
 		statementExecutorExec: statementExecutorExec{
-			statementProcessor: statementProcessor{shelf: shelf, logger: &common2.Odl},
+			statementProcessor: statementProcessor{shelf: shelf, logger: &intlCommon.Odl},
 		},
 	}
 

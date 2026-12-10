@@ -88,6 +88,10 @@ func (c *connection) IsValid() bool {
 		return false
 	}
 
+	// Use one timeout context for all request-end callbacks.
+	ctx, cancel := context.WithTimeout(common.BackgroundContext, _isValidTimeout)
+	defer cancel()
+
 	if c._drcpState == _drcpEnabled {
 		// When DRCP is enabled we have to clears open cursors if any.
 		// The way the sql.DB pool works, there is no guaranty for a prepared
@@ -102,7 +106,7 @@ func (c *connection) IsValid() bool {
 			// recent optimization in the database allow us to not close
 			// the cursors, the server will do that for us when we detach from the DRCP pool
 			//  we call _resetCursor and not _closeCursor
-			err := statement._resetCursor()
+			err := statement.resetCursor()
 			if err != nil {
 				c._logger.Debug("Failed to close statement cursor", "error", err)
 				c._isValid = false
@@ -110,9 +114,6 @@ func (c *connection) IsValid() bool {
 			}
 		}
 
-		// now send the detach request.
-		ctx, cancel := context.WithTimeout(context.Background(), _isValidTimeout)
-		defer cancel()
 		err := c.detachFromResidentPool(ctx)
 		if err != nil {
 			c._logger.Debug("Failed to detach from the DRCP pool", "error", err)
@@ -121,9 +122,6 @@ func (c *connection) IsValid() bool {
 		}
 	}
 
-	// Use one timeout context for all request-end callbacks.
-	ctx, cancel := context.WithTimeout(common.BackgroundContext, _isValidTimeout)
-	defer cancel()
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
 	common.Odl.Finest("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {

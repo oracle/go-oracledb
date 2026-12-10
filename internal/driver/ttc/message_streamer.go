@@ -152,10 +152,10 @@ func (ms *MessageStreamer) Push(ctx context.Context, msg driverCommon.Message[dr
 
 	ms.logger.Fine("New push of message", "message", msg)
 	if ms.outgoingMessages.Len() > outgoingMessagesListMaxLength {
-		ms.logger.Warn("MessageStreamer: outgoing message queue overflow, forcing flush")
-		err := ms.Flush(ctx)
-		if err != nil {
-			ms.logger.Warn("MessageStreamer: oemergency flush failed, drain it", "error", err)
+		ms.logger.Warn("MessageStreamer: outgoing message queue overflow, marshalling queued messages")
+		if err := ms.marshalQueuedMessages(ctx); err != nil {
+			ms.logger.Warn("MessageStreamer: failed to marshal queued messages, draining outgoing queue", "error", err)
+			// TODO: Check whether a partial message write should invalidate the connection.
 			ms.Drain(common.BackgroundContext, driverCommon.OUT)
 		}
 	}
@@ -333,6 +333,20 @@ func (ms *MessageStreamer) Flush(ctx context.Context) error {
 		ms.logger.Fine("Flush requested", "outgoing length", ms.outgoingMessages.Len())
 	}
 
+	if err := ms.marshalQueuedMessages(ctx); err != nil {
+		return err
+	}
+
+	err := ms.shelf.GetMarshaller().Flush(ctx)
+	if err != nil {
+		common.Odl.Warn("Failed to flush, can't flush underlying layer", "error", err)
+		return common.NewOracleError(oracleErrors.StreamerWriteError, err, nil)
+	}
+	return err
+}
+
+// marshalQueuedMessages frees queued messages without ending the current request.
+func (ms *MessageStreamer) marshalQueuedMessages(ctx context.Context) error {
 	var err error
 	var next *list.Element
 	for outgoing := ms.outgoingMessages.Front(); outgoing != nil; outgoing = next {
@@ -356,13 +370,7 @@ func (ms *MessageStreamer) Flush(ctx context.Context) error {
 		}
 		ms.outgoingMessages.Remove(outgoing)
 	}
-
-	err = ms.shelf.GetMarshaller().Flush(ctx)
-	if err != nil {
-		ms.logger.Warn("Failed to flush, can't flush underlying layer", "error", err)
-		return common.NewOracleError(oracleErrors.StreamerWriteError, err, nil)
-	}
-	return err
+	return nil
 }
 
 // Drain implementation. See Streamer interface

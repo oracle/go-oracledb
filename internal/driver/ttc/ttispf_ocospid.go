@@ -47,9 +47,11 @@ import (
 )
 
 // ttiSPFOCOspid OS PID for MTS connection
+// It is sent in MTS mode, or for a pooled server when that GET path requests the PID and the relevant capability is negotiated.
 // This message is received from the server and therefore only implements
 // UnmarshalFrom and GetMsgCode; it does not support MarshalTo.
 type ttiSPFOCOspid struct {
+	ospid driverCommon.B1Array
 }
 
 // ttiSPFOCOspid allocates a new receiver for TTISPF/OCOSPID payloads.
@@ -75,7 +77,7 @@ func (spf *ttiSPFOCOspid) GetFuncCode() driverCommon.FunctionType {
 // Expected layout (as observed from network traces):
 func (spf *ttiSPFOCOspid) UnmarshalFrom(ctx context.Context, engine driverCommon.Marshaller) error {
 	common.Odl.Debug("Unmarshalling TTISPF/OCOSPID")
-	nbOfDtys, err := engine.UnmarshalUB2(ctx)
+	pidLength, err := engine.UnmarshalUB2(ctx)
 	if err != nil {
 		common.Odl.Warn("Error unmarshalling UB2 for Server-To-Client Piggyback nbOfDtys", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "OCOSPID")
@@ -87,7 +89,7 @@ func (spf *ttiSPFOCOspid) UnmarshalFrom(ctx context.Context, engine driverCommon
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "OCOSPID")
 	}
 
-	_, err = engine.UnmarshalB1Array(ctx, int(nbOfDtys))
+	spf.ospid, err = engine.UnmarshalB1Array(ctx, int(pidLength))
 	if err != nil {
 		common.Odl.Warn("Error unmarshalling UB2 for Server-To-Client Piggyback ospid", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "OCOSPID")

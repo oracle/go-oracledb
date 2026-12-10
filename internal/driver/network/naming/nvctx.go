@@ -134,7 +134,6 @@ func NewDescription() *Description {
 		ConnectionIDPrefix:      "",
 		PoolConnectionClass:     "",
 		PoolPurity:              "",
-		PoolBoundary:            "",
 		Compression:             false,
 		Security:                *NewSecurity(),
 	}

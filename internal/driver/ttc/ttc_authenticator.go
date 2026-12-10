@@ -300,19 +300,16 @@ func (pa *passwordAuthenticator) _doOAuth(ctx context.Context) error {
 
 	if shelf.GetDriverConfig().ConnectionProperties.ServerType == common.ServerTypePooled {
 		drcpClassName := shelf.GetDriverConfig().ConnectionProperties.Drcp.ClassName
-		if len(drcpClassName) != 0 {
-			oauthMsg.(*oAuth).setDrcpConnectionClass(
-				driverCommon.B1Array(drcpClassName))
-		}
+		oauthMsg.(*oAuth).setDrcpConnectionClass(
+			driverCommon.B1Array(drcpClassName))
 		purity := shelf.GetDriverConfig().ConnectionProperties.Drcp.Purity
-		if len(purity) != 0 {
+		if len(purity) == 0 {
+			common.Odl.Finest("DRCP purity omitted, setting it to SELF")
+			purity = common.DrcpPuritySelf
 			oauthMsg.(*oAuth).setDrcpPurity(
 				purity)
-		} else {
-			common.Odl.Finest("DRCP purity omitted, setting it to SELF")
-			oauthMsg.(*oAuth).setDrcpPurity(
-				common.DrcpPuritySelf)
 		}
+		oauthMsg.(*oAuth).setDrcpPurity(purity)
 	}
 	oauthMsg.(*oAuth).setLogonMode(pa._logonMode)
 	if common.KpzLogonSysdba.Enabled(pa._logonMode) && len(pa._password) == 0 {

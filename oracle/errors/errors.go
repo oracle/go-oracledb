@@ -52,8 +52,6 @@ type ErrorCode string
 // constants can be used to check which error was received and react
 // accordingly.
 const (
-	// ORA-XXXXX errors
-	UserRequestCancel ErrorCode = "ORA-01013"
 	// Table/Object access errors
 	InvalidTableName       ErrorCode = "ORA-00903"
 	TableOrViewNotFound    ErrorCode = "ORA-00942"

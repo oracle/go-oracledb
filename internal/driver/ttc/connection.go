@@ -82,15 +82,19 @@ type connection struct {
 	_isValid bool
 
 	// _drcpState keeps track of the configured DRCP pooling mode.
-	_drcpState int
+	_drcpState drcpState
 	// _drcpConnectionState keeps track of the current DRCP attachment state.
 	_drcpConnectionState int
 
 	_logger *common.OracleLogger
 }
 
-const _drcpDisabled = 0 // DRCP not used
-const _drcpEnabled = 1  // DRCP  used
+type drcpState int
+
+const (
+	_drcpDisabled drcpState = iota // DRCP not used
+	_drcpEnabled                   // DRCP  used
+)
 
 // newConnection constructs a new Oracle connection wrapping negotiated state.
 // It returns an error when the server timezone cannot be initialized.
@@ -201,7 +205,12 @@ func (c *connection) ExecContext(ctx context.Context, query string, args []drive
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
-	defer stmt.Close()
+	defer func() {
+		err := stmt.Close()
+		if err != nil {
+			common.Odl.Warn("Connection.ExecContext: failed to close statement", "error", err)
+		}
+	}()
 	result, execErr := stmt.ExecContext(ctx, args)
 	return result, c.shelf.LocalizeError(execErr)
 }
@@ -214,9 +223,14 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
+	defer func() {
+		err := stmt.Close()
+		if err != nil {
+			common.Odl.Warn("Connection.ExecContext: failed to close statement", "error", err)
+		}
+	}()
 	result, err := stmt.QueryContext(ctx, args)
 	if err != nil {
-		_ = stmt.Close()
 		return nil, c.shelf.LocalizeError(err)
 	}
 	return result, nil
@@ -637,13 +651,9 @@ func (c *connection) handleSessionPropertyChange(eventData eventData) {
 //	parameter:
 //	 - ctx the context to use
 //	returns:
-//	  error : if detach failed can be also DRCPNotEnabled
+//	  error : if detach failed.
 func (c *connection) detachFromResidentPool(ctx context.Context) error {
 	c._logger.Info("detaching the connection from remote DRCP pool")
-	if c._drcpState == _drcpDisabled {
-		c._logger.Debug("Connection.DetachFromResidentPool called but DRCP not enabled")
-		return common.NewOracleError(oracleErrors.DRCPNotEnabled, nil)
-	}
 
 	function, err := c.shelf.Shelf.GetMessageFactory().GetMessageForFunction(TTIONEWAYFN, ocsessrls)
 	if err != nil {
@@ -663,7 +673,7 @@ func (c *connection) detachFromResidentPool(ctx context.Context) error {
 		return common.NewOracleError(oracleErrors.DRCPDettachFailed, err)
 	}
 
-	c._logger.Debug("DRCP release done")
+	c._logger.Debug("DRCP detach done")
 
 	return nil
 }

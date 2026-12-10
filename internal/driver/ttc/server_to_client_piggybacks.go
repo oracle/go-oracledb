@@ -102,6 +102,7 @@ func (sessionUpdater serverToClientPiggybackUpdater) handleServerToClientPiggyba
 	}
 
 }
+
 func (sessionUpdater serverToClientPiggybackUpdater) updateOsPID(msg driverCommon.Message[driverCommon.MessageType]) (bool, error) {
 	sessionUpdater.logger.Debug("got updateOsPID")
 	//ttiSPFOSPID, _ := msg.(*ttiSPFOCOspid)
@@ -146,18 +147,20 @@ func (sessionUpdater serverToClientPiggybackUpdater) updateSessionRetProperties(
 	}
 
 	if ttiSPFOCSessret.sessretflags&sessgetSessionChanged == sessgetSessionChanged {
-		var sid = sessionUpdater.sessionCtx.GetSessionProperties().GetProperty(authSessionId)
-		var serialid = sessionUpdater.sessionCtx.GetSessionProperties().GetProperty(authSessionSerial)
+		var sid = sessionUpdater.sessionCtx.GetSessionProperties().GetProperty(sessionId)
+		var serialid = sessionUpdater.sessionCtx.GetSessionProperties().GetProperty(sessionSerial)
 		if (sid != ttiSPFOCSessret.getSessretidx()) || (serialid != ttiSPFOCSessret.getSessretser()) {
-			sessionUpdater.logger.Fine(fmt.Sprintf("ttiSPFOCSessret/flags SessionId %v -> %v, SessionSerial %v -> %v",
-				sid,
-				ttiSPFOCSessret.getSessretidx(),
-				serialid,
-				ttiSPFOCSessret.getSessretser()))
+			if sessionUpdater.logger.Enabled(common.BackgroundContext, common.OlFine) {
+				sessionUpdater.logger.Fine(fmt.Sprintf("ttiSPFOCSessret/flags SessionId %v -> %v, SessionSerial %v -> %v",
+					sid,
+					ttiSPFOCSessret.getSessretidx(),
+					serialid,
+					ttiSPFOCSessret.getSessretser()))
+			}
 			props := driverCommon.NewProperties[string]()
-			props.SetProperty(authSessionId, ttiSPFOCSessret.getSessretidx())
-			props.SetProperty(authSessionSerial, ttiSPFOCSessret.getSessretser())
-			sessionUpdater.logger.Debug("updateSessionRetProperties", authSessionId, ttiSPFOCSessret.getSessretidx(), authSessionSerial, ttiSPFOCSessret.getSessretser())
+			props.SetProperty(sessionId, ttiSPFOCSessret.getSessretidx())
+			props.SetProperty(sessionSerial, ttiSPFOCSessret.getSessretser())
+			sessionUpdater.logger.Debug("updateSessionRetProperties", sessionId, ttiSPFOCSessret.getSessretidx(), sessionSerial, ttiSPFOCSessret.getSessretser())
 			sessionUpdater.sessionCtx.UpdateSessionProperties(props)
 			sessionUpdater.shelf.getEventService().post(sessionChangedEvent, nil)
 		} else {

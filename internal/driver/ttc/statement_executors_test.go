@@ -46,7 +46,7 @@ import (
 	"strings"
 	"testing"
 
-	common2 "github.com/oracle/go-oracledb/v26/internal/common"
+	intlCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
@@ -97,7 +97,7 @@ func newFaultyExecShelf(buf []byte, failOn FailOn, callN int) (*ttiShelf[common.
 		msgregistry:  msgReg,
 		funcregistry: funcReg,
 	}
-	factory.logger = &common2.Odl
+	factory.logger = &intlCommon.Odl
 
 	shelf.RegisterMessageFactory(factory)
 
@@ -153,7 +153,7 @@ func newExecTestShelf(bufSize int) (*ttiShelf[common.MessageType], *MessageStrea
 		codecFactory: NewCodecFactoryForProtocol(24),
 		msgregistry:  msgReg,
 		funcregistry: funcReg,
-		logger:       &common2.Odl,
+		logger:       &intlCommon.Odl,
 	}
 	shelf.RegisterMessageFactory(factory)
 
@@ -214,7 +214,7 @@ func TestStatementExecutorExec_HandleRXDRow_UsesScannerDestination(t *testing.T)
 	exec := &statementExecutorExec{
 		statementProcessor: statementProcessor{
 			shelf:  shelf,
-			logger: &common2.Odl,
+			logger: &intlCommon.Odl,
 		},
 		outDestPtrs: []any{dest},
 		outColumnContexts: []columnContext{
@@ -262,7 +262,7 @@ func TestStatementExecutorExec_HandleRXDRow_PropagatesScannerError(t *testing.T)
 	exec := &statementExecutorExec{
 		statementProcessor: statementProcessor{
 			shelf:  shelf,
-			logger: &common2.Odl,
+			logger: &intlCommon.Odl,
 		},
 		outDestPtrs: []any{dest},
 		outColumnContexts: []columnContext{
@@ -535,7 +535,7 @@ func TestStatementExecutor_Select_FaultyFlush(t *testing.T) {
 	shelf, _ := newFaultyExecShelf(nil, failOnWriteByte, 1)
 
 	exec := &statementExecutorSelect{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("select * from dual")
@@ -554,7 +554,7 @@ func TestStatementExecutor_Select_FaultyPull(t *testing.T) {
 	shelf := makeVersatilePullShelf(TTIOER, "Pull TTIOER failed")
 
 	exec := &statementExecutorSelect{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("select * from dual")
@@ -580,7 +580,7 @@ func TestStatementExecutor_Select_OER_Error(t *testing.T) {
 	}
 
 	exec := &statementExecutorSelect{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("select * from dual")
@@ -635,7 +635,7 @@ func TestStatementExecutor_Select_FaultyPush(t *testing.T) {
 	shelf.RegisterMessageStreamer(vs)
 
 	exec := &statementExecutorSelect{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("select * from t")
@@ -653,7 +653,7 @@ func TestStatementExecutor_DML_FaultyFlush(t *testing.T) {
 	shelf, _ := newFaultyExecShelf(nil, failOnWriteByte, 1)
 
 	exec := &statementExecutorDML{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("insert into t values(1)")
@@ -672,7 +672,7 @@ func TestStatementExecutor_DML_FaultyPull(t *testing.T) {
 	shelf := makeVersatilePullShelf(TTIRPA, "Pull TTIRPA failed")
 
 	exec := &statementExecutorDML{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("insert into t values(1)")
@@ -698,7 +698,7 @@ func TestStatementExecutor_DML_OER_Error(t *testing.T) {
 	}
 
 	exec := &statementExecutorDML{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("insert into t values(1)")
@@ -716,7 +716,7 @@ func TestStatementExecutor_Others_FaultyFlush(t *testing.T) {
 	shelf, _ := newFaultyExecShelf(nil, failOnWriteByte, 1)
 
 	exec := &statementExecutorOthers{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("create table t(x number)")
@@ -759,7 +759,7 @@ func TestStatementExecutor_Others_OER_Error(t *testing.T) {
 	}
 
 	exec := &statementExecutorOthers{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("create table t(x number)")
@@ -805,11 +805,11 @@ func TestStatementExecutor_Select_Callback_GetMessage_RXD_Error_Integration(t *t
 		codecFactory: NewCodecFactoryForProtocol(24),
 		msgregistry:  msgReg,
 		funcregistry: funcReg,
-		logger:       &common2.Odl,
+		logger:       &intlCommon.Odl,
 	})
 
 	exec := &statementExecutorSelect{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("select * from t")
@@ -863,11 +863,11 @@ func TestStatementExecutor_Select_Callback_GetMessage_BVC_Error_Integration(t *t
 		codecFactory: NewCodecFactoryForProtocol(24),
 		msgregistry:  msgReg,
 		funcregistry: funcReg,
-		logger:       &common2.Odl,
+		logger:       &intlCommon.Odl,
 	})
 	shelf.UpdateDriverConfig(config.NewOracleDriverConfig())
 	exec := &statementExecutorSelect{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("select * from t")
@@ -948,7 +948,7 @@ func TestStatementExecutor_Select_OallRpaCallback_GetMessageForFunction_Error_In
 
 	// Use a standard streamer; error is raised during callback on TTIRPA pre-unmarshal.
 	exec := &statementExecutorSelect{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("select * from t")
@@ -1006,7 +1006,7 @@ func TestStatementExecutor_Others_Factory_GetMessageForFunction_Error(t *testing
 	shelf.RegisterMessageStreamer(vs)
 
 	exec := &statementExecutorOthers{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("create table t(x number)")
@@ -1033,7 +1033,7 @@ func TestStatementExecutor_DML_Factory_GetMessageForFunction_Error(t *testing.T)
 	shelf.RegisterMessageStreamer(vs)
 
 	exec := &statementExecutorDML{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("insert into t values(1)")
@@ -1060,7 +1060,7 @@ func TestStatementExecutor_Select_Factory_GetMessageForFunction_Error(t *testing
 	shelf.RegisterMessageStreamer(vs)
 
 	exec := &statementExecutorSelect{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("select * from t")
@@ -1088,7 +1088,7 @@ func TestStatementExecutor_PLSQL_Factory_GetMessageForFunction_Error(t *testing.
 
 	exec := &statementExecutorPlSql{statementExecutorExec: statementExecutorExec{
 		statementProcessor: statementProcessor{
-			logger: common2.OdlT("ExecutorPlSql"),
+			logger: intlCommon.OdlT("ExecutorPlSql"),
 		},
 	}}
 	exec.SetShelf(shelf)
@@ -1116,7 +1116,7 @@ func TestStatementExecutor_DML_FaultyPush(t *testing.T) {
 	shelf.RegisterMessageStreamer(vs)
 
 	exec := &statementExecutorDML{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("insert into t values(1)")
@@ -1142,7 +1142,7 @@ func TestStatementExecutor_Others_FaultyPush(t *testing.T) {
 	shelf.RegisterMessageStreamer(vs)
 
 	exec := &statementExecutorOthers{}
-	exec.logger = &common2.Odl
+	exec.logger = &intlCommon.Odl
 	exec.SetShelf(shelf)
 	exec.SetSessionContext(common.NewSessionContext())
 	q, _ := newQualifiedSQLStatement("create table t(x number)")
