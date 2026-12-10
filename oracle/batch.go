@@ -17,12 +17,20 @@ import "github.com/oracle/go-oracledb/v26/internal/driver/common"
 
 // Batch holds the input rows and DML RETURNING declarations for array DML.
 // Pass a pointer to Batch as the first argument to ExecContext.
-// Pass a trailing sql.Out pointing to []Result to inspect individual outcomes.
-// ContinueOnError enables continuation after row errors and requires that
-// destination. By default, execution stops at the first row error and returns
-// it from ExecContext without publishing per-row results. Earlier iterations
-// may have succeeded and remain subject to the caller's transaction.
+//
+// Values contains one complete input bind set per iteration. Returning declares
+// output binds in statement order using sql.Out destinations pointing to typed
+// slices; each output slice contains all values returned for that column.
+//
+// Pass a trailing sql.Out pointing to []Result to inspect per-row outcomes.
+// ContinueOnError enables continuation after Oracle row errors and requires
+// that destination. When ContinueOnError is false, execution stops on the
+// first row error and returns it without publishing partial row results. Earlier iterations
+// may have succeeded and remain subject to the caller's transaction. With
+// continuation, RETURNING slices can contain partial output from successful rows.
+// Destinations are populated only after successful response processing.
 type Batch = common.Batch
 
-// Result records the outcome of one array-DML input row.
+// Result records the outcome of one array-DML input row. Err reports its row
+// error, if any; RowsAffected reports the affected count when Err is nil.
 type Result = common.Result

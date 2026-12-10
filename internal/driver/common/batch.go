@@ -24,6 +24,7 @@ type Batch struct {
 	ContinueOnError bool
 	// Returning declares RETURNING INTO outputs in statement order. Each
 	// destination must be a non-nil pointer to a typed slice, with In false.
+	// With ContinueOnError, returned values can represent a partial result.
 	Returning []sql.Out
 }
 

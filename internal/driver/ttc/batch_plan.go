@@ -15,11 +15,13 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
+// batchReturningDestination pairs the caller's slice with its scalar wire bind.
 type batchReturningDestination struct {
 	destination reflect.Value
 	wireOut     sql.Out
 }
 
+// batchExecution is the validated, per-call bind plan and its output destinations.
 type batchExecution struct {
 	rows            [][]driver.Value
 	results         *[]driverCommon.Result
@@ -27,7 +29,8 @@ type batchExecution struct {
 	continueOnError bool
 }
 
-// prepareBatchExecution expands the input sets into the statement's bind order.
+// prepareBatchExecution validates batch arguments and expands the input sets
+// into the statement's bind order without sending or encoding them.
 func prepareBatchExecution(binds *bindDetails, args []driver.NamedValue) (batchExecution, error) {
 	var plan batchExecution
 	if len(args) < 1 || len(args) > 2 {

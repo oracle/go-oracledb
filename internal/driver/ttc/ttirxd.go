@@ -79,8 +79,8 @@ type tTIrxd struct {
 	numberOfReturningPositions int
 	isPlSql                    bool // RXD carries a PL/SQL OUT-bind response.
 	isDmlReturning             bool
-	collectReturning           bool
-	returningRows              [][]columnPayload
+	collectReturning           bool              // Collect every RETURNING value for batch execution.
+	returningRows              [][]columnPayload // Raw returned values grouped by output position.
 
 	// session character set
 	sessCharSet  driverCommon.UB2

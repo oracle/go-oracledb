@@ -42,9 +42,10 @@ func validateBatchReturning(query string, binds *bindDetails, batch *driverCommo
 	return nil
 }
 
-// returningOutputBinds scans top-level SQL tokens, ignoring quoted text and
-// comments. Only a comma-separated list of bind placeholders is accepted after
-// RETURNING INTO; Oracle remains responsible for validating the SQL itself.
+// returningOutputBinds locates RETURNING INTO output binds. The placeholder
+// parser does not identify clauses, so this scan tracks top-level keywords and
+// reuses its quoted-text, comment, and bind-name handling. Only a comma-separated
+// list of bind placeholders is accepted after INTO; Oracle validates the SQL.
 func returningOutputBinds(query string) ([]string, bool, error) {
 	runes := []rune(query)
 	depth, returning, into := 0, false, false
@@ -88,10 +89,7 @@ func returningOutputBinds(query string) ([]string, bool, error) {
 				return nil, true, fmt.Errorf("expected RETURNING output bind")
 			}
 			start := i + 1
-			i = start
-			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_' || runes[i] == '$' || runes[i] == '#' || runes[i] == '@') {
-				i++
-			}
+			i = scanBindName(runes, start)
 			if i == start {
 				return nil, true, fmt.Errorf("empty RETURNING output bind")
 			}
@@ -112,10 +110,7 @@ func returningOutputBinds(query string) ([]string, bool, error) {
 			continue
 		}
 		if ch == ':' {
-			i++
-			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_' || runes[i] == '$' || runes[i] == '#' || runes[i] == '@') {
-				i++
-			}
+			i = scanBindName(runes, i+1)
 			continue
 		}
 		if unicode.IsLetter(ch) || ch == '_' {

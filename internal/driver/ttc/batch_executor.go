@@ -17,6 +17,7 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
+// batchContinueOnError requests continuation after individual array-DML errors.
 const batchContinueOnError driverCommon.UB4 = 0x080000
 
 // execBatch executes one array-DML request and collects its results.

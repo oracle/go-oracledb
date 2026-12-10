@@ -91,7 +91,9 @@ By default, execution stops at the first row error and `ExecContext` returns
 that error without publishing per-row results. Earlier iterations may have
 succeeded; use a transaction when the application needs to control commit or
 rollback. A result destination can also be used without continuation when all
-rows succeed.
+rows succeed. Destinations are populated only after successful response
+processing. The aggregate `sql.Result.RowsAffected()` can return an error if
+Oracle does not provide a complete set of per-iteration counts.
 
 For DML `RETURNING INTO`, put one `sql.Out{Dest: &slice}` in
 `Batch.Returning` for each output bind, in statement order. Output slices are

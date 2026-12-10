@@ -72,9 +72,7 @@ const maxBindIndex = math.MaxUint16
 // identifiers (without the leading colon) in order of appearance.
 //
 // Rules:
-//   - Any ':' followed by a letter or a digit starts a placeholder.
-//   - Identifiers started by a letter continue with letters or digits.
-//   - Numeric identifiers continue with digits (e.g., :1, :23).
+//   - Placeholder names use letters, digits, underscores, '$', '#', or '@'.
 //   - Text inside comments (-- ... , /* ... */) and quoted strings ('...' or "...")
 //     is ignored, including Oracle alternative quoting (q'[...]', q'!...!', etc.).
 //   - Constructs like ':=' are ignored as non-placeholders.
@@ -109,18 +107,7 @@ func parsePlaceholders(sql string) (*bindDetails, error) {
 				continue
 			}
 
-			j := start
-			// the namedValue "name" placeholder starts with a letter/number then can be followed
-			// by another letter, a digit, an underscore. eg. "nn", "n1" "n_n"
-			for j < n &&
-				(unicode.IsLetter(runes[j]) ||
-					unicode.IsDigit(runes[j]) ||
-					runes[j] == '_' ||
-					runes[j] == '$' ||
-					runes[j] == '#' ||
-					runes[j] == '@') {
-				j++
-			}
+			j := scanBindName(runes, start)
 			name := string(runes[start:j])
 			binds = append(binds, name)
 			if _, found := occ[name]; !found {
@@ -141,6 +128,14 @@ func parsePlaceholders(sql string) (*bindDetails, error) {
 		common.Odl.Finest("parsePlaceholders: placeholders parsed:", "binds", binds, "bindMap", occ)
 	}
 	return &bindDetails{bindNames: binds, bindMap: occ, uniqueNames: uniqueNames}, nil
+}
+
+// scanBindName returns the first index after a bind name, starting after ':'.
+func scanBindName(runes []rune, start int) int {
+	for start < len(runes) && (unicode.IsLetter(runes[start]) || unicode.IsDigit(runes[start]) || runes[start] == '_' || runes[start] == '$' || runes[start] == '#' || runes[start] == '@') {
+		start++
+	}
+	return start
 }
 
 // skipCommentOrString checks if a comment or a quoted string starts at index i,
