@@ -273,8 +273,6 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 	shelf.RegisterMessageFactory(mockFactoryWithList)
 	shelf.RegisterMessageStreamer(streamer)
 
-	connection := newTestConnection(shelf, nil, nil)
-
 	// Reset to factory that will return the expected message to the test
 	shelf.RegisterMessageFactory(mockFac)
 
@@ -301,6 +299,8 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 		t.Run(fmt.Sprintf("Running with %v", connInvalidationMsg), func(t *testing.T) {
 			// The factory will return the expected message
 			mockFac.returnMsg = &connInvalidationMsg
+
+			connection := newTestConnection(shelf, nil, nil)
 
 			// pull message from streamer to trigger callback
 			msg, err := streamer.Pull(context.Background(), connInvalidationMsg.msgType)
