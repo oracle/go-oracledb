@@ -44,10 +44,16 @@ import (
 	"strings"
 )
 
+// UROWIDTestConfig supplies an Oracle DIRECTORY for external-table test fixtures.
+type UROWIDTestConfig struct {
+	Directory string `json:"directory"`
+}
+
 // TestConfig represents one database test configuration entry.
 type TestConfig struct {
 	ConfigName string `json:"config_name"`
 	Enabled    bool
+	UROWID     *UROWIDTestConfig `json:"urowid,omitempty"`
 
 	Driver struct {
 		Name string
@@ -113,11 +119,19 @@ func (t *TestConfig) Clone() *TestConfig {
 	newOne.Credentials.LogonMode = t.Credentials.LogonMode
 
 	newOne.Security = t.Security
+	if t.UROWID != nil {
+		urowid := *t.UROWID
+		newOne.UROWID = &urowid
+	}
 
 	return newOne
 }
 
 func (t *TestConfig) MergeWith(from *TestConfig) {
+	if from.UROWID != nil {
+		urowid := *from.UROWID
+		t.UROWID = &urowid
+	}
 	assignStringIfNeeded(&(t.Driver.Name), from.Driver.Name)
 
 	assignStringIfNeeded(&(t.Database.ServiceName), from.Database.ServiceName)
