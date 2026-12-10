@@ -42,9 +42,6 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 		}
 		return &ttcResult{shelf: e.shelf}, nil
 	}
-	if len(plan.rows) > math.MaxInt32 {
-		return nil, common.NewOracleError(oracleErrors.UnsupportedFeature, nil, "batch size exceeds TTC limit")
-	}
 	encoded, oacs, err := e.prepareBatchBinds(plan.rows)
 	if err != nil {
 		return nil, err
@@ -144,21 +141,15 @@ func (e *statementExecutorExec) appendBatchReturningValues(rxd *tTIrxd) error {
 	return nil
 }
 
-// prepareBatchBinds keeps each value's own wrapper metadata while deriving one
-// compatible OAC per bind position from all rows.
+// prepareBatchBinds encodes the non-empty, uniformly sized rows produced by
+// prepareBatchExecution and derives one compatible OAC per bind position.
 func (e *statementProcessor) prepareBatchBinds(rows [][]driver.Value) ([][]encodedBindValue, []driverCommon.Marshallable, error) {
-	if len(rows) == 0 {
-		return nil, nil, nil
-	}
 	columns := len(rows[0])
 	encoded := make([][]encodedBindValue, len(rows))
 	payloads := make([][]driverCommon.B1Array, len(rows))
 	representatives := make([]bindValueMetadata, columns)
 	representativeOacs := make([]*tTIoac, columns)
 	for i, row := range rows {
-		if len(row) != columns {
-			return nil, nil, common.NewOracleError(oracleErrors.StatementParsingInvalidArgCount, nil, len(row), columns)
-		}
 		encoded[i] = make([]encodedBindValue, columns)
 		payloads[i] = make([]driverCommon.B1Array, columns)
 		for col, value := range row {

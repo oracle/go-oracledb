@@ -149,6 +149,10 @@ func TestBatchPlan(t *testing.T) {
 	if _, err := prepareBatchExecution(binds, []driver.NamedValue{{Value: batch}}); err == nil {
 		t.Fatal("expected short row to fail")
 	}
+	batch.Values = [][]any{{"Ada", int64(1)}, {"short"}}
+	if _, err := prepareBatchExecution(binds, []driver.NamedValue{{Value: batch}}); err == nil {
+		t.Fatal("expected inconsistent row lengths to fail")
+	}
 	batch.Values = [][]any{{sql.Out{Dest: &ids}, 1}}
 	if _, err := prepareBatchExecution(binds, []driver.NamedValue{{Value: batch}}); err == nil {
 		t.Fatal("expected input sql.Out to fail")
