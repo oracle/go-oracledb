@@ -405,7 +405,7 @@ func DecodeDateColumn(columnContext columnContext, value any) (driver.Value, err
 	if err != nil {
 		return nil, err
 	}
-	tm, err := converters.DecodeDate(data)
+	tm, err := converters.DecodeDate(data, columnContext.serverTimeZoneDuration)
 	if err != nil {
 		return nil, rowDecodeError(columnContext, err, "DATE")
 	}

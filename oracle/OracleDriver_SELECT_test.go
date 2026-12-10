@@ -473,7 +473,7 @@ func TestDriver_Exec_Query_cursor_leak(t *testing.T) {
 		}
 		db.Close()
 	}()
-
+	db.SetMaxOpenConns(1)
 	var limit int = 10000
 	for limit > 0 {
 
@@ -500,6 +500,7 @@ func TestDriver_Select_Query_cursor_leak(t *testing.T) {
 		t.Fatalf("failed to open test DB: %v", err)
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(1)
 	var limit int = 10000
 	for limit > 0 {
 		rows, err := db.QueryContext(context.Background(), "SELECT 1 FROM DUAL")
@@ -521,7 +522,6 @@ func TestDriver_Select_Query_cursor_leak(t *testing.T) {
 		rows.Close()
 		limit--
 	}
-
 }
 
 // TestDriver_PreparedStatement_Query_cursor_leak
@@ -557,7 +557,7 @@ func TestDriver_PreparedStatement_Query_cursor_leak(t *testing.T) {
 
 	var limit int = 0
 	ins := "INSERT INTO " + table + " (id, name) VALUES (:id, :d)"
-
+	db.SetMaxOpenConns(1)
 	for limit <= 10000 {
 		insStmt, err := db.PrepareContext(ctx, ins)
 		if err != nil {
