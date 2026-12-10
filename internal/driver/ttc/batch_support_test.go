@@ -6,13 +6,67 @@
 package ttc
 
 import (
+	"context"
 	"database/sql"
 	"database/sql/driver"
+	"fmt"
 	"reflect"
 	"testing"
 
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
+
+// TestEmptyBatchReturning checks that valid destinations are cleared without execution.
+func TestEmptyBatchReturning(t *testing.T) {
+	const sqlText = "UPDATE people SET name=:name RETURNING id, name INTO :id, :out"
+	binds, err := parsePlaceholders(sqlText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := &qualifiedSQLStatement{query: driverCommon.B1Array(sqlText), binds: binds}
+	for _, withResults := range []bool{false, true} {
+		t.Run(fmt.Sprintf("with-results=%v", withResults), func(t *testing.T) {
+			ids, names := []int64{42}, []string{"stale"}
+			outcomes := []driverCommon.Result{driverCommon.NewResult(1, nil)}
+			batch := &driverCommon.Batch{Returning: []sql.Out{{Dest: &ids}, {Dest: &names}}}
+			args := []driver.NamedValue{{Value: batch}}
+			if withResults {
+				args = append(args, driver.NamedValue{Value: sql.Out{Dest: &outcomes}})
+			}
+			result, err := newStatementExecutorDML().execBatch(context.Background(), query, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if count, err := result.RowsAffected(); err != nil || count != 0 {
+				t.Fatalf("RowsAffected = %d, %v; want 0, nil", count, err)
+			}
+			if ids == nil || names == nil || len(ids) != 0 || len(names) != 0 {
+				t.Fatalf("returning destinations not cleared: %v, %v", ids, names)
+			}
+			if withResults && (outcomes == nil || len(outcomes) != 0) {
+				t.Fatalf("results not cleared: %v", outcomes)
+			}
+		})
+	}
+}
+
+// TestEmptyBatchReturningInvalid preserves destinations when validation fails.
+func TestEmptyBatchReturningInvalid(t *testing.T) {
+	const sqlText = "UPDATE people SET name=:name RETURNING id INTO :id"
+	binds, err := parsePlaceholders(sqlText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := &qualifiedSQLStatement{query: driverCommon.B1Array(sqlText), binds: binds}
+	ids := []int64{42}
+	batch := &driverCommon.Batch{Returning: []sql.Out{{Dest: &ids}, {Dest: &ids}}}
+	if _, err := newStatementExecutorDML().execBatch(context.Background(), query, []driver.NamedValue{{Value: batch}}); err == nil {
+		t.Fatal("expected mismatched RETURNING declarations to fail")
+	}
+	if !reflect.DeepEqual(ids, []int64{42}) {
+		t.Fatalf("destination changed on validation error: %v", ids)
+	}
+}
 
 // TestBatchControlValues verifies database/sql can pass batch control values to the driver.
 func TestBatchControlValues(t *testing.T) {

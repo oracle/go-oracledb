@@ -40,6 +40,65 @@ func openBatchTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
+// TestEmptyBatchReturning verifies that an empty batch clears returning destinations without executing DML.
+func TestEmptyBatchReturning(t *testing.T) {
+	db := openBatchTestDB(t)
+	ctx := context.Background()
+	table := createObjectName("batch_empty_return")
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (id NUMBER, name VARCHAR2(50))"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.ExecContext(context.Background(), "DROP TABLE "+table+" PURGE"); err != nil {
+			t.Errorf("drop table: %v", err)
+		}
+	})
+	stmt, err := db.PrepareContext(ctx, "INSERT INTO "+table+" (id, name) VALUES (:1, :2) RETURNING id, name INTO :3, :4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stmt.Close()
+	for _, withResults := range []bool{false, true} {
+		t.Run(fmt.Sprintf("with-results=%v", withResults), func(t *testing.T) {
+			ids, names := []int64{42}, []string{"stale"}
+			results := []Result{{}}
+			batch := &Batch{Returning: []sql.Out{{Dest: &ids}, {Dest: &names}}}
+			var result sql.Result
+			var err error
+			if withResults {
+				result, err = stmt.ExecContext(ctx, batch, sql.Out{Dest: &results})
+			} else {
+				result, err = stmt.ExecContext(ctx, batch)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if count, err := result.RowsAffected(); err != nil || count != 0 {
+				t.Fatalf("RowsAffected = %d, %v", count, err)
+			}
+			if ids == nil || names == nil || len(ids) != 0 || len(names) != 0 {
+				t.Fatalf("destinations not cleared: %v, %v", ids, names)
+			}
+			if withResults && (results == nil || len(results) != 0) {
+				t.Fatalf("results not cleared: %v", results)
+			}
+		})
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("empty batch changed table: count=%d, error=%v", count, err)
+	}
+	var ids []int64
+	var names []string
+	batch := &Batch{Values: [][]any{{int64(1), "Ada"}}, Returning: []sql.Out{{Dest: &ids}, {Dest: &names}}}
+	if _, err := stmt.ExecContext(ctx, batch); err != nil {
+		t.Fatalf("statement reuse: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != 1 || len(names) != 1 || names[0] != "Ada" {
+		t.Fatalf("statement reuse returned: %v, %v", ids, names)
+	}
+}
+
 // TestBatchInsert verifies array-DML insertion and prepared-statement reuse.
 func TestBatchInsert(t *testing.T) {
 	db := openBatchTestDB(t)

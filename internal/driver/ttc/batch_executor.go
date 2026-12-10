@@ -34,8 +34,9 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 		return nil, err
 	}
 	if len(plan.rows) == 0 {
-		if len(plan.returning) != 0 {
-			return nil, common.NewOracleError(oracleErrors.UnsupportedFeature, nil, "empty batch with returning")
+		for _, dest := range plan.returning {
+			slice := dest.destination.Elem()
+			slice.Set(reflect.MakeSlice(slice.Type(), 0, 0))
 		}
 		if plan.results != nil {
 			*plan.results = []driverCommon.Result{}
