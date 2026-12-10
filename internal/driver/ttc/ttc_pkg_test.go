@@ -185,6 +185,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestMarshalSequenceNumberRotation", Categories: "unitary", Exclusive: false, Fn: TestMarshalSequenceNumberRotation},
 	{Name: "TestMarshalTokenNumber", Categories: "unitary", Exclusive: false, Fn: TestMarshalTokenNumber},
 	{Name: "TestMessageStreamer_Flush", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_Flush},
+	{Name: "TestMessageStreamer_QueueOverflow", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_QueueOverflow},
 	{Name: "TestMessageStreamer_NullPull", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_NullPull},
 	{Name: "TestMessageStreamer_SimpleTypedPull", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_SimpleTypedPull},
 	{Name: "TestMessageStreamer_CallbackRegisterPreUnmarshal", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_CallbackRegisterPreUnmarshal},
