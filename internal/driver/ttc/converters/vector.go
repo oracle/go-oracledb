@@ -383,15 +383,19 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 		common.Odl.Warn("Unsupported VECTOR envelope version", "version", version)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidValue, "version=0")
 	}
+	return decodeDenseVector(reader, payloadOffset, byte(typeCode), uint32(dimensionCount), uint16(flags))
+}
 
-	valueBytes, err := vectorValueLength(byte(typeCode), uint32(dimensionCount))
+// decodeDenseVector validates and decodes the dimensions following the shared header.
+func decodeDenseVector(reader *driverCommon.ReadBuffer, payloadOffset int, typeCode byte, dimensions uint32, flags uint16) (driver.Value, error) {
+	valueBytes, err := vectorValueLength(typeCode, dimensions)
 	if err != nil {
-		common.Odl.Warn("Invalid VECTOR dimensions or type", "type", typeCode, "dimensions", dimensionCount, "error", err)
+		common.Odl.Warn("Invalid VECTOR dimensions or type", "type", typeCode, "dimensions", dimensions, "error", err)
 		return nil, err
 	}
 	expected := payloadOffset + valueBytes
-	if len(data) != expected {
-		common.Odl.Warn("VECTOR payload length mismatch", "actualLength", len(data), "expectedLength", expected)
+	if reader.Size() != expected {
+		common.Odl.Warn("VECTOR payload length mismatch", "actualLength", reader.Size(), "expectedLength", expected)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, "=="+strconv.Itoa(expected))
 	}
 
@@ -404,11 +408,11 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 	}
 	switch typeCode {
 	case vectorTypeFloat64:
-		return decodeVectorFloat64(payload, uint32(dimensionCount), uint16(flags))
+		return decodeVectorFloat64(payload, dimensions, flags)
 	case vectorTypeFloat32:
-		return decodeVectorFloat32(payload, uint32(dimensionCount), uint16(flags))
+		return decodeVectorFloat32(payload, dimensions, flags)
 	case vectorTypeInt8:
-		return decodeVectorInt8(payload, uint32(dimensionCount)), nil
+		return decodeVectorInt8(payload, dimensions), nil
 	case vectorTypeBinary:
 		return append([]byte(nil), payload...), nil
 	}
