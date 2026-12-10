@@ -79,6 +79,8 @@ var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestTypedNilInputBinds", Categories: "unitary", Exclusive: false, Fn: TestTypedNilInputBinds},
+	{Name: "TestTypedNilInputFallback", Categories: "unitary", Exclusive: false, Fn: TestTypedNilInputFallback},
 	{Name: "TestCheckNamedValueAcceptsNativeTypes", Categories: "unitary", Exclusive: false, Fn: TestCheckNamedValueAcceptsNativeTypes},
 	{Name: "TestUnmarshalVectorColumn", Categories: "unitary", Exclusive: false, Fn: TestUnmarshalVectorColumn},
 	{Name: "TestPrepareVectorBinds", Categories: "unitary", Exclusive: false, Fn: TestPrepareVectorBinds},
