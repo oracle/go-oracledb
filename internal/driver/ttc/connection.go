@@ -115,7 +115,7 @@ func newConnection(
 			return nil, err
 		}
 	}
-	conn.shelf._deepDataSecurity = newDeepDataSecurity(conn)
+	conn.shelf._endUserSecCtxManager = newEndUserSecCtxManager(conn)
 
 	return conn, nil
 }

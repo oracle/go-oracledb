@@ -39,6 +39,7 @@
 package ttc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -950,4 +951,51 @@ func TestMessageStreamer_getMessage(t *testing.T) {
 		t.Fatalf("Invalid message returned, should be messageFunOauth")
 	}
 
+}
+
+// TestPiggybackStreamer verifies that piggybacks wait for a function, are sent
+// in queue order, and are discarded by an outgoing drain.
+func TestPiggybackStreamer(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	buf := NewArrayDataBuffer(2048)
+	shelf := newShelf[common.MessageType]()
+	shelf.RegisterMarshaller(NewNativeMarshalEngine(buf, common.BIG_ENDIAN))
+	streamer := _createAndRegisterMessageStreamer(shelf)
+	push := func(code common.MessageType, value common.FunctionType) {
+		t.Helper()
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: code, funcType: value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertFlush := func(want ...byte) {
+		t.Helper()
+		start := buf.currentWritePosition
+		if err := streamer.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := buf.bytes[start:buf.currentWritePosition]; !bytes.Equal(got, want) {
+			t.Fatalf("flushed bytes = %x, want %x", got, want)
+		}
+	}
+
+	// a flush without a function sends the ordinary message and holds both piggybacks
+	push(TTIPFN, 1)
+	push(TTIPFN, 2)
+	push(TTIRXD, 3)
+	assertFlush(byte(TTIRXD), 3)
+
+	// draining only incoming data keeps the piggybacks in order for the next function
+	streamer.Drain(ctx, common.IN)
+	push(TTIFUN, 4)
+	assertFlush(byte(TTIPFN), 1, byte(TTIPFN), 2, byte(TTIFUN), 4)
+
+	// draining outgoing data discards both the ordinary message and the pending piggyback
+	push(TTIPFN, 5)
+	push(TTIRXD, 6)
+	if _, out := streamer.Drain(ctx, common.OUT); out != 2 {
+		t.Fatalf("drained %d outgoing messages, want 2", out)
+	}
+	push(TTIFUN, 7)
+	assertFlush(byte(TTIFUN), 7)
 }

@@ -58,27 +58,46 @@ import (
 // euscHashSupported marks server support for end-user security context hashes.
 const euscHashSupported = 0x01
 
-// deepDataSecurity holds connection-wide end-user security context selection.
-type deepDataSecurity struct {
-	connection    *connection
-	context       osql.EndUserSecurityContext
+// euscState describes the driver's explicit end-user security context selection.
+type euscState uint8
+
+const (
+	// euscUnset allows the provider to supply OXSCTX ahead of other piggybacks.
+	euscUnset euscState = iota
+	// euscPending means the setter queued OXSCTX in API call order.
+	euscPending
+	// euscActive means the driver retains the selection and puts its OXSCTX first on later requests.
+	euscActive
+)
+
+// endUserSecCtxManager holds the connection's explicit selection and its pending OXSCTX.
+type endUserSecCtxManager struct {
+	connection *connection
+	// context is the explicit selection retained for later requests.
+	context osql.EndUserSecurityContext
+	// hashSupported records whether the server accepts EUSC hashes.
 	hashSupported bool
+	// euscState tracks the driver's selection and determines where OXSCTX goes.
+	euscState euscState
+	// pending identifies the exact queued OXSCTX to remove if the application
+	// replaces or clears the selection before the next request.
+	pending *ttiOXSCTX
 }
 
-// newDeepDataSecurity initializes the connection state from the authentication response.
-func newDeepDataSecurity(conn *connection) *deepDataSecurity {
-	dds := &deepDataSecurity{connection: conn}
+// newEndUserSecCtxManager initializes the connection state from the authentication response.
+func newEndUserSecCtxManager(conn *connection) *endUserSecCtxManager {
+	manager := &endUserSecCtxManager{connection: conn}
 	flag, err := conn.sessCtx.GetSessionProperties().GetTrimmedString("AUTH_CLIENT_EUSC_FLAG")
 	if err != nil {
-		return dds
+		return manager
 	}
 	value, err := strconv.Atoi(flag)
 	if err != nil {
 		common.Odl.Warn("Unable to parse AUTH_CLIENT_EUSC_FLAG", "error", err)
-		return dds
+		return manager
 	}
-	dds.hashSupported = value&euscHashSupported != 0
-	return dds
+	manager.hashSupported = value&euscHashSupported != 0
+	return manager
 }
 
 // SetEndUserSecurityContext validates context and selects it for subsequent
@@ -88,19 +107,24 @@ func (c *connection) SetEndUserSecurityContext(selectedCtx osql.EndUserSecurityC
 		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.InvalidConnection, nil))
 	}
 
-	if err := c.checkDeepDataSecuritySupport(); err != nil {
+	if err := c.validateEndUserSecCtx(selectedCtx); err != nil {
 		return c.shelf.LocalizeError(err)
-	}
-
-	// reject invalid values before replacing the current selection
-	if !isValidEndUserSecCtx(selectedCtx) {
-		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, nil))
 	}
 
 	// copy caller-owned roles and attributes while sharing read-only json values
 	selectedCtx.DataRoles = slices.Clone(selectedCtx.DataRoles)
 	selectedCtx.Attributes = maps.Clone(selectedCtx.Attributes)
-	c.shelf._deepDataSecurity.context = selectedCtx
+	euscManager := c.shelf._endUserSecCtxManager
+	oxsctxMsg, err := euscManager.newPiggyback(selectedCtx)
+	if err != nil {
+		return c.shelf.LocalizeError(err)
+	}
+	streamer := c.shelf.GetMessageStreamer().(*piggybackStreamer)
+	c.clearEndUserSecurityContext()
+	streamer.piggybacksQueue = append(streamer.piggybacksQueue, oxsctxMsg)
+	euscManager.context = selectedCtx
+	euscManager.pending = oxsctxMsg
+	euscManager.euscState = euscPending
 	if common.Odl.Enabled(context.Background(), common.OlDebug) {
 		common.Odl.Debug("Deep Data Security: explicit context selected")
 	}
@@ -118,11 +142,23 @@ func (c *connection) ClearEndUserSecurityContext() {
 
 // clearEndUserSecurityContext clears the current end user sec ctx.
 func (c *connection) clearEndUserSecurityContext() {
-	if c.shelf._deepDataSecurity == nil {
+	manager := c.shelf._endUserSecCtxManager
+	if manager == nil {
 		return
 	}
 
-	c.shelf._deepDataSecurity.context = osql.EndUserSecurityContext{}
+	if manager.pending != nil {
+		streamer := c.shelf.GetMessageStreamer().(*piggybackStreamer)
+		for i, msg := range streamer.piggybacksQueue {
+			if msg == manager.pending {
+				streamer.piggybacksQueue = slices.Delete(streamer.piggybacksQueue, i, i+1)
+				break
+			}
+		}
+		manager.pending = nil
+	}
+	manager.context = osql.EndUserSecurityContext{}
+	manager.euscState = euscUnset
 }
 
 // checkDeepDataSecuritySupport requires server support and a TLS connection.
@@ -137,13 +173,17 @@ func (c *connection) checkDeepDataSecuritySupport() error {
 	return nil
 }
 
-// preparePiggyback selects a context and creates its OXSCTX message.
-// It returns nil when neither an explicit context nor a provider is present.
-func (dds *deepDataSecurity) preparePiggyback(ctx context.Context) (*ttiOXSCTX, error) {
+// piggybackToPrepend returns OXSCTX for a retained or provider-supplied context.
+// An explicit message already in the queue is revalidated in place.
+func (euscManager *endUserSecCtxManager) piggybackToPrepend(ctx context.Context) (*ttiOXSCTX, error) {
+	if euscManager.euscState == euscPending {
+		return nil, euscManager.connection.validateEndUserSecCtx(euscManager.context)
+	}
+
 	// an explicitly selected context takes precedence over the provider
-	selected := dds.context
-	if selected.DatabaseAccessToken == "" {
-		registry := dds.connection.shelf.getProviderRegistry()
+	selected := euscManager.context
+	if euscManager.euscState == euscUnset {
+		registry := euscManager.connection.shelf.getProviderRegistry()
 		if registry == nil {
 			return nil, nil
 		}
@@ -165,56 +205,51 @@ func (dds *deepDataSecurity) preparePiggyback(ctx context.Context) (*ttiOXSCTX, 
 		}
 	}
 
-	// check support for provider contexts as well as explicit contexts
-	if err := dds.connection.checkDeepDataSecuritySupport(); err != nil {
+	if err := euscManager.connection.validateEndUserSecCtx(selected); err != nil {
 		return nil, err
 	}
-	if !isValidEndUserSecCtx(selected) {
-		return nil, common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, nil)
+	return euscManager.newPiggyback(selected)
+}
+
+// validateEndUserSecCtx checks connection support and validates the selected context.
+func (c *connection) validateEndUserSecCtx(selected osql.EndUserSecurityContext) error {
+	if err := c.checkDeepDataSecuritySupport(); err != nil {
+		return err
 	}
-	useHash := dds.hashSupported && selected.NamedUser.Username == ""
+	if !isValidEndUserSecCtx(selected) {
+		return common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, nil)
+	}
+	return nil
+}
+
+// newPiggyback builds the message for an already validated context.
+func (euscManager *endUserSecCtxManager) newPiggyback(selected osql.EndUserSecurityContext) (*ttiOXSCTX, error) {
+	useHash := euscManager.hashSupported && selected.NamedUser.Username == ""
 	var authHash string
 	if useHash {
 		authHash = secCtxHash(selected)
 	}
 
-	// Always send the full context; the database discards it when the hash matches.
+	// always send the full context
 	payload, err := encodeEndUserSecCtx(selected)
 	if err != nil {
 		return nil, err
 	}
 
-	message, err := dds.connection.shelf.GetMessageFactory().GetMessageForFunction(TTIPFN, oXsctx)
+	message, err := euscManager.connection.shelf.GetMessageFactory().GetMessageForFunction(TTIPFN, oXsctx)
 	if err != nil {
 		return nil, err
 	}
-	msg := message.(*ttiOXSCTX)
-	msg.pairs = nil
+	oxsctxMsg := message.(*ttiOXSCTX)
+	oxsctxMsg.pairs = nil
 	if useHash {
-		msg.pairs = append(msg.pairs, newKeywordValuePairWithName("ORCL_XS_AUTH_HASH", authHash, nil, 0))
+		oxsctxMsg.pairs = append(oxsctxMsg.pairs, newKeywordValuePairWithName("ORCL_XS_AUTH_HASH", authHash, nil, 0))
 	}
-	msg.pairs = append(msg.pairs, newKeywordValuePairWithName("ORCL_XS_AUTHZ_CONTEXT", "", payload, 0))
+	oxsctxMsg.pairs = append(oxsctxMsg.pairs, newKeywordValuePairWithName("ORCL_XS_AUTHZ_CONTEXT", "", payload, 0))
 	if common.Odl.Enabled(context.Background(), common.OlDebug) {
 		common.Odl.Debug("Deep Data Security: context prepared", "hash enabled", useHash)
 	}
-	return msg, nil
-}
-
-// queueSecurityContext queues any selected context before the statement.
-func (dds *deepDataSecurity) queueSecurityContext(ctx context.Context, streamer MessageStreamerInterface, code oracleErrors.ErrorCode) error {
-	if dds == nil {
-		return nil
-	}
-	msg, err := dds.preparePiggyback(ctx)
-	if err != nil {
-		return dds.connection.shelf.LocalizeError(err)
-	}
-	if msg != nil {
-		if err := streamer.Push(ctx, msg); err != nil {
-			return common.NewOracleError(code, err, "push")
-		}
-	}
-	return nil
+	return oxsctxMsg, nil
 }
 
 // secCtxHash computes the hash of the context tokens and data roles

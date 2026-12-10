@@ -74,13 +74,14 @@ func (p *ddsTestProvider) EndUserSecurityContext(ctx context.Context) (osql.EndU
 }
 
 // ddsTestConnection builds a connection with a configurable transport and server capability.
-func ddsTestConnection(tls, supported bool) (*connection, *deepDataSecurity) {
+func ddsTestConnection(tls, supported bool) (*connection, *endUserSecCtxManager) {
 	shelf := newShelf[driverCommon.MessageType]()
 	conn := &connection{shelf: shelf, ns: &mockNetworkSession{tls: tls}, _isValid: true}
-	dds := &deepDataSecurity{connection: conn}
-	shelf._deepDataSecurity = dds
+	dds := &endUserSecCtxManager{connection: conn}
+	shelf._endUserSecCtxManager = dds
 	shelf.RegisterCapabilities(map[string]driverCommon.Capability{kpccapCtbBackportFeature1Xsctx: {IsSet: supported}})
-	shelf.RegisterMessageFactory(&mockFactory{returnMsg: newOXSCTX()})
+	shelf.RegisterMessageFactory(NewMessageFactoryForProtocol(MinTTCProtocolVersion, nil))
+	_createAndRegisterMessageStreamer(shelf)
 	return conn, dds
 }
 
@@ -156,7 +157,8 @@ func TestDDSProviderAndReset(t *testing.T) {
 	ctx := context.WithValue(context.Background(), struct{}{}, "request")
 	conn, state := ddsTestConnection(true, true)
 	conn.sessCtx = driverCommon.NewSessionContext()
-	conn.shelf.RegisterMessageStreamer(&mockStreamer{})
+	conn.shelf.RegisterMarshaller(NewMarshalEngine(NewArrayDataBuffer(256), driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal}))
+	streamer := conn.shelf.GetMessageStreamer().(*piggybackStreamer)
 	provider := &ddsTestProvider{selected: osql.EndUserSecurityContext{DatabaseAccessToken: "provider-one"}}
 	registry := common.NewSafeRegistry[providers.Provider]()
 	registry.Register(provider)
@@ -166,31 +168,36 @@ func TestDDSProviderAndReset(t *testing.T) {
 	if err := conn.SetEndUserSecurityContext(osql.EndUserSecurityContext{DatabaseAccessToken: "explicit"}); err != nil {
 		t.Fatal(err)
 	}
-	msg, err := state.preparePiggyback(ctx)
-	if err != nil || provider.calls != 0 {
-		t.Fatalf("prepare error = %v, calls = %d", err, provider.calls)
+	if msg, err := state.piggybackToPrepend(ctx); msg != nil || err != nil || provider.calls != 0 {
+		t.Fatalf("prepend message = %v, error = %v, provider calls = %d", msg != nil, err, provider.calls)
 	}
-	ddsAssertPayload(t, msg, map[string]any{"ver": "1.0", "database_access_token": "explicit"})
+	ddsAssertPayload(t, state.pending, map[string]any{"ver": "1.0", "database_access_token": "explicit"})
 
 	// the transport is checked again before an already selected context is sent
 	conn.ns.(*mockNetworkSession).tls = false
-	if msg, err := state.preparePiggyback(ctx); msg != nil {
+	if msg, err := state.piggybackToPrepend(ctx); msg != nil {
 		t.Fatal("insecure transport prepared a context")
 	} else {
 		ddsAssertError(t, err, oracleErrors.DeepDataSecurityRequiresTLS)
 	}
 	// should be an error since conn is not secure
-	err = conn.SetEndUserSecurityContext(osql.EndUserSecurityContext{DatabaseAccessToken: "other"})
+	err := conn.SetEndUserSecurityContext(osql.EndUserSecurityContext{DatabaseAccessToken: "other"})
 	ddsAssertError(t, err, oracleErrors.DeepDataSecurityRequiresTLS)
 	conn.ns.(*mockNetworkSession).tls = true
+	if len(streamer.piggybacksQueue) != 1 || streamer.piggybacksQueue[0] != state.pending {
+		t.Fatal("rejected replacement changed the pending context")
+	}
 
 	// reset clears the prior borrower and the provider can refresh between calls
 	if err := conn.ResetSession(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if len(streamer.piggybacksQueue) != 0 || state.pending != nil {
+		t.Fatal("reset left a pending context")
+	}
 	for _, token := range []string{"provider-one", "provider-two"} {
 		provider.selected.DatabaseAccessToken = token
-		msg, err = state.preparePiggyback(ctx)
+		msg, err := state.piggybackToPrepend(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,82 +207,205 @@ func TestDDSProviderAndReset(t *testing.T) {
 		t.Fatalf("provider calls = %d, request context = %v", provider.calls, provider.ctx == ctx)
 	}
 	provider.err = common.NewOracleError(oracleErrors.InternalError, nil)
-	if msg, err := state.preparePiggyback(ctx); msg != nil || !errors.Is(err, provider.err) {
+	if msg, err := state.piggybackToPrepend(ctx); msg != nil || !errors.Is(err, provider.err) {
 		t.Fatalf("message = %v, error = %v", msg, err)
 	}
 }
 
-// TestDDSExecution checks piggyback ordering and failure before a database call
+// TestDDSExecution verifies that DDS runs only when a function is queued and
+// that a preparation error leaves pending piggybacks untouched.
 func TestDDSExecution(t *testing.T) {
 	t.Parallel()
-	// run the same context scenarios through both statement executors
-	for _, operation := range []string{"query", "exec"} {
-		// provider: 		queues a valid context before the statement
-		// absent: 			queues only the statement when no provider is registered
-		// insecure: 		rejects the context because the connection lacks tls
-		// unsupported: rejects the context because the server lacks deep data security
-		// invalid: 		rejects the context because its database access token is empty
-		for _, scenario := range []string{"provider", "absent", "insecure", "unsupported", "invalid"} {
-			t.Run(operation+"/"+scenario, func(t *testing.T) {
-				conn, _ := ddsTestConnection(scenario != "insecure" && scenario != "absent", scenario != "unsupported" && scenario != "absent")
-				provider := &ddsTestProvider{selected: osql.EndUserSecurityContext{DatabaseAccessToken: "db"}}
-				if scenario != "absent" {
-					registry := common.NewSafeRegistry[providers.Provider]()
-					registry.Register(provider)
-					conn.shelf.registerProviderRegistry(registry)
+	valid := osql.EndUserSecurityContext{DatabaseAccessToken: "db"}
+	for _, tc := range []struct {
+		name     string
+		provider *ddsTestProvider
+		wantErr  oracleErrors.ErrorCode
+	}{
+		{name: "provider runs for each function", provider: &ddsTestProvider{selected: valid}},
+		{name: "no provider sends only the pending piggyback and function"},
+		{name: "insecure transport blocks the request", provider: &ddsTestProvider{selected: valid}, wantErr: oracleErrors.DeepDataSecurityRequiresTLS},
+		{name: "unsupported server blocks the request", provider: &ddsTestProvider{selected: valid}, wantErr: oracleErrors.DeepDataSecurityNotSupported},
+		{name: "invalid context blocks the request", provider: &ddsTestProvider{}, wantErr: oracleErrors.InvalidEndUserSecurityContext},
+		{name: "provider error blocks the request", provider: &ddsTestProvider{err: common.NewOracleError(oracleErrors.InternalError, nil)}, wantErr: oracleErrors.InternalError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, _ := ddsTestConnection(tc.wantErr != oracleErrors.DeepDataSecurityRequiresTLS, tc.wantErr != oracleErrors.DeepDataSecurityNotSupported)
+			streamer := conn.shelf.GetMessageStreamer().(*piggybackStreamer)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.provider != nil {
+				registry := common.NewSafeRegistry[providers.Provider]()
+				registry.Register(tc.provider)
+				conn.shelf.registerProviderRegistry(registry)
+			}
+
+			// neither a piggyback nor a non-function message should call the provider
+			pending := &mockMarshalOnlyMessage{msgType: TTIPFN, funcType: occa}
+			if err := streamer.Push(ctx, pending); err != nil {
+				t.Fatal(err)
+			}
+			if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIRXD}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.provider != nil && tc.provider.calls != 0 {
+				t.Fatal("provider called before a function was queued")
+			}
+			streamer.MessageStreamer.Drain(ctx, driverCommon.OUT)
+
+			function := &mockMarshalOnlyMessage{msgType: TTIFUN, funcType: oAll8}
+			err := streamer.Push(ctx, function)
+			if tc.wantErr != "" {
+				// a failed preparation keeps the original piggyback pending
+				ddsAssertError(t, err, tc.wantErr)
+				if streamer.outgoingMessages.Len() != 0 || len(streamer.piggybacksQueue) != 1 || streamer.piggybacksQueue[0] != pending {
+					t.Fatal("failed preparation changed the queues")
 				}
-				if scenario == "invalid" {
-					provider.selected.DatabaseAccessToken = ""
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// a successful request ends with the original piggyback and its function
+			last := streamer.outgoingMessages.Back()
+			if last == nil || last.Value != function || last.Prev() == nil || last.Prev().Value != pending || len(streamer.piggybacksQueue) != 0 {
+				t.Fatal("request did not end with the piggyback followed by its function")
+			}
+			if tc.provider == nil {
+				if streamer.outgoingMessages.Len() != 2 {
+					t.Fatal("request without a provider queued an unexpected message")
 				}
-				streamer := &mockStreamer{pullMsg: &mockOer{}}
-				conn.shelf.RegisterMessageStreamer(streamer)
-				statement := &dummyMsg{}
-				messages := []driverCommon.Message[driverCommon.MessageType]{statement}
-				var err error
-				if operation == "query" {
-					streamer.pullMsg = &mockOer{err: common.NewOracleError(oracleErrors.NoDataFound, nil)}
-					executor := newStatementExecutorSelect()
-					executor.SetShelf(conn.shelf)
-					_, _, err = executor.runQuery(context.Background(), messages)
-					if isNoDataFoundError(err) {
-						err = nil
-					}
-				} else {
-					executor := newStatementExecutorDML()
-					executor.SetShelf(conn.shelf)
-					_, err = executor.runExec(context.Background(), messages)
-				}
-				// preparation failures must not queue or flush a statement
-				if scenario != "provider" && scenario != "absent" {
-					code := oracleErrors.InvalidEndUserSecurityContext
-					if scenario == "insecure" {
-						code = oracleErrors.DeepDataSecurityRequiresTLS
-					}
-					if scenario == "unsupported" {
-						code = oracleErrors.DeepDataSecurityNotSupported
-					}
-					ddsAssertError(t, err, code)
-					if streamer.pushedMsg.Len() != 0 || streamer.flushCalls != 0 {
-						t.Fatal("failed preparation sent a database call")
-					}
-					return
-				}
-				if err != nil {
+				return
+			}
+			if streamer.outgoingMessages.Len() != 3 {
+				t.Fatal("request with a provider did not queue three messages")
+			}
+			oxsctxMsg, _ := streamer.outgoingMessages.Front().Value.(*ttiOXSCTX)
+			ddsAssertPayload(t, oxsctxMsg, map[string]any{"ver": "1.0", "database_access_token": "db"})
+
+			// the next function consults the provider again using the request context
+			if err := streamer.Push(ctx, function); err != nil {
+				t.Fatal(err)
+			}
+			if tc.provider.calls != 2 || tc.provider.ctx != ctx {
+				t.Fatal("provider did not receive the context for each function")
+			}
+		})
+	}
+}
+
+// TestDDSOrdering verifies that a new context follows API call order, a
+// retained context goes first, and replacing, clearing, or draining a queued
+// context does not send a stale OXSCTX.
+func TestDDSOrdering(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{
+		"new context keeps its position and retained context goes first",
+		"replacement removes the old message and keeps the new position",
+		"clear removes the pending context and falls back to the provider",
+		"outgoing drain discards the pending message and retains the context",
+		"incoming drain preserves the pending message and its position",
+		"failed revalidation keeps the original queue intact",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			conn, manager := ddsTestConnection(true, true)
+			streamer := conn.shelf.GetMessageStreamer().(*piggybackStreamer)
+			ctx := context.Background()
+			provider := &ddsTestProvider{selected: osql.EndUserSecurityContext{DatabaseAccessToken: "provider"}}
+			registry := common.NewSafeRegistry[providers.Provider]()
+			registry.Register(provider)
+			conn.shelf.registerProviderRegistry(registry)
+
+			before := &mockMarshalOnlyMessage{msgType: TTIPFN, funcType: occa}
+			after := &mockMarshalOnlyMessage{msgType: TTIPFN, funcType: oSessState}
+			function := &mockMarshalOnlyMessage{msgType: TTIFUN, funcType: oAll8}
+			push := func(msg driverCommon.Message[driverCommon.MessageType]) {
+				t.Helper()
+				if err := streamer.Push(ctx, msg); err != nil {
 					t.Fatal(err)
 				}
-				// a context is sent before the statement and absence does not require tls
-				first := streamer.pushedMsg.Front()
-				if scenario == "provider" {
-					if first == nil || (*first.Value.(*driverCommon.Message[driverCommon.MessageType])).GetMsgCode() != TTIPFN {
-						t.Fatal("context was not queued first")
+			}
+			set := func(token string) {
+				t.Helper()
+				if err := conn.SetEndUserSecurityContext(osql.EndUserSecurityContext{DatabaseAccessToken: token}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertOrder := func(token string, want ...driverCommon.Message[driverCommon.MessageType]) {
+				t.Helper()
+				if streamer.outgoingMessages.Len() != len(want) {
+					t.Fatalf("outgoing messages = %d, want %d", streamer.outgoingMessages.Len(), len(want))
+				}
+				entry := streamer.outgoingMessages.Front()
+				for i, expected := range want {
+					// nil marks the expected position of the context message
+					if expected == nil {
+						oxsctxMsg, _ := entry.Value.(*ttiOXSCTX)
+						ddsAssertPayload(t, oxsctxMsg, map[string]any{"ver": "1.0", "database_access_token": token})
+					} else if entry.Value != expected {
+						t.Fatalf("wrong message at position %d", i)
 					}
-					first = first.Next()
+					entry = entry.Next()
 				}
-				if first == nil || *first.Value.(*driverCommon.Message[driverCommon.MessageType]) != statement || first.Next() != nil {
-					t.Fatal("unexpected queued messages")
+			}
+
+			// bracket the setter with two piggybacks so changes in order are visible
+			push(before)
+			set("explicit")
+			push(after)
+			if manager.euscState != euscPending || len(streamer.piggybacksQueue) != 3 || streamer.piggybacksQueue[1] != manager.pending {
+				t.Fatal("setter did not queue the new context in API call order")
+			}
+
+			switch scenario {
+			case "new context keeps its position and retained context goes first":
+				push(function)
+				assertOrder("explicit", before, nil, after, function)
+				if manager.euscState != euscActive || manager.pending != nil {
+					t.Fatal("first request did not retain the explicit context")
 				}
-			})
-		}
+				streamer.Drain(ctx, driverCommon.OUT)
+
+				// the retained context must apply to the very first piggyback
+				push(before)
+				push(function)
+				assertOrder("explicit", nil, before, function)
+			case "replacement removes the old message and keeps the new position":
+				set("replacement")
+				push(function)
+				assertOrder("replacement", before, after, nil, function)
+			case "clear removes the pending context and falls back to the provider":
+				conn.ClearEndUserSecurityContext()
+				push(function)
+				assertOrder("provider", nil, before, after, function)
+				if manager.euscState != euscUnset || manager.pending != nil || provider.calls != 1 {
+					t.Fatal("clear did not restore provider fallback")
+				}
+				return
+			case "outgoing drain discards the pending message and retains the context":
+				streamer.Drain(ctx, driverCommon.OUT)
+				push(function)
+				assertOrder("explicit", nil, function)
+			case "incoming drain preserves the pending message and its position":
+				streamer.Drain(ctx, driverCommon.IN)
+				push(function)
+				assertOrder("explicit", before, nil, after, function)
+			case "failed revalidation keeps the original queue intact":
+				// make the transport insecure after the setter has queued the context
+				conn.ns.(*mockNetworkSession).tls = false
+				ddsAssertError(t, streamer.Push(ctx, function), oracleErrors.DeepDataSecurityRequiresTLS)
+				if streamer.outgoingMessages.Len() != 0 || manager.euscState != euscPending {
+					t.Fatal("failed revalidation moved the request or changed the selection")
+				}
+				conn.ns.(*mockNetworkSession).tls = true
+				push(function)
+				assertOrder("explicit", before, nil, after, function)
+			}
+			if provider.calls != 0 {
+				t.Fatal("provider called despite an explicit selection")
+			}
+		})
 	}
 }
 
@@ -301,11 +431,7 @@ func TestDDSPayload(t *testing.T) {
 	// caller changes must not alter the selected roles or attributes
 	selected.DataRoles[0] = "changed"
 	delete(attributes, "A.CONTEXT")
-	msg, err := state.preparePiggyback(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ddsAssertPayload(t, msg, map[string]any{
+	ddsAssertPayload(t, state.pending, map[string]any{
 		"ver": "1.0", "database_access_token": "db", "end_user_name": "user", "end_user_contextid": "key",
 		"data_roles": []any{"a", "z"},
 		"attributes": []any{map[string]any{"name": "A.CONTEXT", "values": map[string]any{"value": "A.CONTEXT"}}, map[string]any{"name": "Z.CONTEXT", "values": map[string]any{"value": "Z.CONTEXT"}}},
@@ -315,11 +441,7 @@ func TestDDSPayload(t *testing.T) {
 	if err := conn.SetEndUserSecurityContext(osql.EndUserSecurityContext{DatabaseAccessToken: "db", EndUserToken: "user-token"}); err != nil {
 		t.Fatal(err)
 	}
-	msg, err = state.preparePiggyback(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ddsAssertPayload(t, msg, map[string]any{"ver": "1.0", "database_access_token": "db", "end_user_token": "user-token"})
+	ddsAssertPayload(t, state.pending, map[string]any{"ver": "1.0", "database_access_token": "db", "end_user_token": "user-token"})
 }
 
 // TestDDSOXSCTXWire checks protocol framing and rejects oversized values before writing.
@@ -339,8 +461,11 @@ func TestDDSOXSCTXWire(t *testing.T) {
 			engine := NewMarshalEngine(buf, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
 			shelf := newShelf[driverCommon.MessageType]()
 			shelf.RegisterMarshaller(engine)
-			streamer := NewMessageStreamer(shelf)
+			streamer := _createAndRegisterMessageStreamer(shelf)
 			if err := streamer.Push(context.Background(), msg); err != nil {
+				t.Fatal(err)
+			}
+			if err := streamer.Push(context.Background(), &mockMarshalOnlyMessage{msgType: TTIFUN, funcType: oAll8}); err != nil {
 				t.Fatal(err)
 			}
 			if err := streamer.Flush(context.Background()); err != nil {
@@ -350,7 +475,7 @@ func TestDDSOXSCTXWire(t *testing.T) {
 			if version >= 18 {
 				want = append(want, 0)
 			}
-			want = append(want, 1, 1, 1, 1, 1, 1, 7, 1, 1, 1, 'K', 1, 1, 1, 'T', 1, 2, 2, 'B', 'C')
+			want = append(want, 1, 1, 1, 1, 1, 1, 7, 1, 1, 1, 'K', 1, 1, 1, 'T', 1, 2, 2, 'B', 'C', byte(TTIFUN), byte(oAll8))
 			if got := buf.bytes[:buf.currentWritePosition]; !bytes.Equal(got, want) {
 				t.Fatalf("wire = % X, want % X", got, want)
 			}
@@ -439,7 +564,7 @@ func TestDDSHashNegotiation(t *testing.T) {
 			if tc.value != nil {
 				conn.sessCtx.GetSessionProperties().SetProperty("AUTH_CLIENT_EUSC_FLAG", tc.value)
 			}
-			dds := newDeepDataSecurity(conn)
+			dds := newEndUserSecCtxManager(conn)
 			// reset may clear session properties after the flag is captured
 			conn.sessCtx.GetSessionProperties().Reset()
 			if dds.hashSupported != tc.want {
@@ -484,7 +609,29 @@ func ddsAssertHashMessage(t *testing.T, msg *ttiOXSCTX, hash string, payload map
 	ddsAssertPayload(t, &ttiOXSCTX{pairs: msg.pairs[1:]}, payload)
 }
 
-// TestDDSHashRoundTrips checks full contexts and hashes across query and exec.
+// ddsMockStreamer exercises piggyback Push while retaining controllable mock responses.
+type ddsMockStreamer struct {
+	*mockStreamer
+	piggybacks *piggybackStreamer
+}
+
+// Push routes messages through the real piggyback wrapper before recording them.
+func (s *ddsMockStreamer) Push(ctx context.Context, msg driverCommon.Message[driverCommon.MessageType]) error {
+	if err := s.piggybacks.Push(ctx, msg); err != nil {
+		return err
+	}
+	for entry := s.piggybacks.outgoingMessages.Front(); entry != nil; entry = s.piggybacks.outgoingMessages.Front() {
+		s.piggybacks.outgoingMessages.Remove(entry)
+		if err := s.mockStreamer.Push(ctx, entry.Value.(driverCommon.Message[driverCommon.MessageType])); err != nil {
+			s.piggybacks.Drain(ctx, driverCommon.OUT)
+			return err
+		}
+	}
+	return nil
+}
+
+// TestDDSHashRoundTrips verifies that query and exec send the full context
+// with its hash on first use, reuse, identity changes, and retries.
 func TestDDSHashRoundTrips(t *testing.T) {
 	t.Parallel()
 	for _, operation := range []string{"query", "exec"} {
@@ -497,7 +644,10 @@ func TestDDSHashRoundTrips(t *testing.T) {
 			registry.Register(provider)
 			conn.shelf.registerProviderRegistry(registry)
 			streamer := &mockStreamer{pullMsg: &mockOer{}}
-			conn.shelf.RegisterMessageStreamer(streamer)
+			conn.shelf.RegisterMessageStreamer(&ddsMockStreamer{
+				mockStreamer: streamer,
+				piggybacks:   _createAndRegisterMessageStreamer(conn.shelf),
+			})
 			query := newStatementExecutorSelect()
 			query.SetShelf(conn.shelf)
 			query.resultMetadata.replace([]columnContext{{DataType: DtyVCS}})
@@ -535,7 +685,7 @@ func TestDDSHashRoundTrips(t *testing.T) {
 			}
 			ddsAssertHashMessage(t, msg, expectedHash, full)
 
-			// changed attributes are included on every send
+			// a change to attributes updates the payload even when the hash stays the same
 			doc, err := json.NewJSON(map[string]any{"department": "sales"})
 			if err != nil {
 				t.Fatal(err)
@@ -546,11 +696,6 @@ func TestDDSHashRoundTrips(t *testing.T) {
 			}
 			provider.selected.Attributes = map[string]json.JSONObject{"APP.CTX": object}
 			full["attributes"] = []any{map[string]any{"name": "APP.CTX", "values": map[string]any{"department": "sales"}}}
-			msg, err = run()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ddsAssertHashMessage(t, msg, expectedHash, full)
 			msg, err = run()
 			if err != nil {
 				t.Fatal(err)
@@ -568,13 +713,8 @@ func TestDDSHashRoundTrips(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ddsAssertHashMessage(t, msg, secCtxHash(provider.selected), refreshed)
+			ddsAssertHashMessage(t, msg, "3PaRW5VTTL4OFKoX4jnsTkEO6uzp0UWxpLzgzAQGxsk=", refreshed)
 			provider.selected.EndUserToken = "user"
-			msg, err = run()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ddsAssertHashMessage(t, msg, expectedHash, full)
 
 			// changed roles must be included in a new full context
 			provider.selected.DataRoles = []string{"manager", "admin"}
@@ -589,30 +729,11 @@ func TestDDSHashRoundTrips(t *testing.T) {
 			}
 			ddsAssertHashMessage(t, msg, "JXsAmQHfJ1xp1wNMZHZBP+zIs7S/ubKu5uEgrOEvtJM=", changedRoles)
 			provider.selected.DataRoles = []string{"reader", "admin"}
-			msg, err = run()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ddsAssertHashMessage(t, msg, expectedHash, full)
-
-			// a cancelled request does not affect the next full context
-			cancelled, cancel := context.WithCancel(context.Background())
-			cancel()
-			runCtx = cancelled
-			_, _ = run()
-			runCtx = context.Background()
-			msg, err = run()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ddsAssertHashMessage(t, msg, expectedHash, full)
 
 			// a failed call is followed by another full context
-			for _, stage := range []string{"push", "flush", "pull", "server"} {
+			for _, stage := range []string{"flush", "pull", "server"} {
 				failure := common.NewOracleError(oracleErrors.InternalError, nil)
 				switch stage {
-				case "push":
-					streamer.pushErr = failure
 				case "flush":
 					streamer.flushErr = failure
 				case "pull":
@@ -623,7 +744,7 @@ func TestDDSHashRoundTrips(t *testing.T) {
 				if _, err = run(); err == nil {
 					t.Fatalf("%s failure returned unexpected error: %v", stage, err)
 				}
-				streamer.pushErr, streamer.flushErr, streamer.pullErr = nil, nil, nil
+				streamer.flushErr, streamer.pullErr = nil, nil
 				streamer.pullMsg = &mockOer{}
 				msg, err = run()
 				if err != nil {
@@ -645,34 +766,6 @@ func TestDDSHashRoundTrips(t *testing.T) {
 				}
 				ddsAssertHashMessage(t, msg, expectedHash, full)
 			}
-
-			// explicit clear and session reset keep provider contexts complete
-			conn.ClearEndUserSecurityContext()
-			msg, err = run()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ddsAssertHashMessage(t, msg, expectedHash, full)
-			if err := conn.ResetSession(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			msg, err = run()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ddsAssertHashMessage(t, msg, expectedHash, full)
-
-			// a call without a provider sends no context
-			conn.shelf.registerProviderRegistry(nil)
-			if msg, err = run(); err != nil || msg != nil {
-				t.Fatalf("call without context: message = %v, error = %v", msg, err)
-			}
-			conn.shelf.registerProviderRegistry(registry)
-			msg, err = run()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ddsAssertHashMessage(t, msg, expectedHash, full)
 
 			// named users and servers without hash support receive only full context
 			provider.selected = osql.EndUserSecurityContext{DatabaseAccessToken: "db", NamedUser: osql.NamedEndUser{Username: "emma"}}

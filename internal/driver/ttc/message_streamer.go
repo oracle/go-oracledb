@@ -42,6 +42,7 @@ import (
 	"container/list"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -116,6 +117,88 @@ type MessageStreamer struct {
 	shelf          *ttiShelf[driverCommon.MessageType]
 	postUCallbacks map[driverCommon.MessageType]StreamerPostUnmarshallCallback
 	preUCallbacks  map[driverCommon.MessageType]StreamerPreUnmarshallCallback
+}
+
+// piggybackStreamer holds client piggybacks until a TTC function can carry them.
+type piggybackStreamer struct {
+	*MessageStreamer
+	piggybacksQueue []driverCommon.Message[driverCommon.MessageType]
+}
+
+// Push implements the Streamer interface. It holds TTIPFN messages until the
+// next TTIFUN and forwards other messages as they arrive.
+//
+// Before queuing a TTIFUN, Push revalidates any OXSCTX queued by the setter and
+// keeps it in API call order. It puts a retained or provider-supplied OXSCTX
+// first so its context applies to every piggyback in the request.
+//
+// Push transfers the piggybacks to the outgoing queue in order before adding
+// the TTIFUN, then retains the explicit context for later requests.
+func (ms *piggybackStreamer) Push(ctx context.Context, msg driverCommon.Message[driverCommon.MessageType]) error {
+	if msg == nil {
+		return ms.MessageStreamer.Push(ctx, msg)
+	}
+
+	msgCode := msg.GetMsgCode()
+	if msgCode == TTIPFN {
+		ms.piggybacksQueue = append(ms.piggybacksQueue, msg)
+		return nil
+	}
+	if msgCode != TTIFUN {
+		return ms.MessageStreamer.Push(ctx, msg)
+	}
+
+	// revalidate the queued context or prepend a retained or provider context
+	manager := ms.shelf._endUserSecCtxManager
+	if manager != nil {
+		oxsctxMsg, err := manager.piggybackToPrepend(ctx)
+		if err != nil {
+			return err
+		}
+		if oxsctxMsg != nil {
+			ms.piggybacksQueue = slices.Insert(ms.piggybacksQueue, 0, driverCommon.Message[driverCommon.MessageType](oxsctxMsg))
+		}
+	}
+
+	// transfer the pending piggybacks to the outgoing queue in order
+	if len(ms.piggybacksQueue) > 0 && common.Odl.Enabled(context.Background(), common.OlDebug) {
+		common.Odl.Debug("Queueing piggybacks before TTC function", "count", len(ms.piggybacksQueue))
+	}
+	for i, piggyback := range ms.piggybacksQueue {
+		if err := ms.MessageStreamer.Push(ctx, piggyback); err != nil {
+			ms.piggybacksQueue = ms.piggybacksQueue[i:]
+			return err
+		}
+	}
+
+	// keep the explicit context for later requests after transferring its message
+	ms.piggybacksQueue = nil
+	if manager != nil && manager.euscState == euscPending {
+		manager.pending = nil
+		manager.euscState = euscActive
+	}
+
+	// queue the function after its piggybacks
+	return ms.MessageStreamer.Push(ctx, msg)
+}
+
+// Drain implements the Streamer interface. An outgoing drain discards and
+// counts pending piggybacks so they cannot carry over to the next request.
+// An incoming-only drain leaves them queued.
+//
+// When Drain discards a pending OXSCTX, it retains the explicit context so the
+// next request can rebuild its OXSCTX and put it first.
+func (ms *piggybackStreamer) Drain(ctx context.Context, direction driverCommon.StreamDirection) (int, int) {
+	in, out := ms.MessageStreamer.Drain(ctx, direction)
+	if out >= 0 {
+		out += len(ms.piggybacksQueue)
+		ms.piggybacksQueue = nil
+		if manager := ms.shelf._endUserSecCtxManager; manager != nil && manager.euscState == euscPending {
+			manager.pending = nil
+			manager.euscState = euscActive
+		}
+	}
+	return in, out
 }
 
 // Safety net for memory.
