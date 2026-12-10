@@ -98,6 +98,17 @@ func TestDriver_Functional_SelectDual(t *testing.T) {
 	}
 }
 
+func TestDriver_Functional_DSN(t *testing.T) {
+	t.Parallel()
+
+	db, err := sql.Open("oracledb", "tcp://127.0.0.1:1521/free")
+	if err != nil {
+		t.Fatalf("failed to open connection: %v", err)
+	}
+	db.Ping()
+	db.Close()
+}
+
 // TestDriver_Functional_SelectDualSmallValues verifies that small values
 // results from DUAL are fetched and returned without changing their values.
 // This allows to verify that maxRowsToFetch does not exceed the maximum

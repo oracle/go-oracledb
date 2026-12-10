@@ -42,12 +42,13 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"fmt"
+	"io"
 	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	drv "github.com/oracle/go-oracledb/v26/internal/driver"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
-	"github.com/oracle/go-oracledb/v26/internal/driver/network/naming"
 	"github.com/oracle/go-oracledb/v26/internal/driver/network/session"
 	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
@@ -58,7 +59,7 @@ import (
 // network session and the connector's currently registered providers.
 //
 // Parameters:
-//   - config: the Oracle driver configuration for the connection attempt.
+//   - config: the base Oracle driver configuration for the connection.
 //   - ns: the established network session to bind to the instantiator.
 //   - providerRegistry: the provider registry registered on the connector for this attempt.
 //
@@ -67,25 +68,23 @@ import (
 //   - an error if the instantiator cannot be created.
 type ConnInstantiatorFactory func(config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider]) (driverCommon.ConnectionInstantiator, error)
 
-// ConnCreator opens a network session for a specific connection option and
-// connection identifier.
+// ConnCreator opens a network session for a fully resolved connection attempt.
 //
 // Parameters:
 //   - ctx: the context controlling the network connection attempt.
-//   - option: the resolved connection option to connect to.
-//   - connectionID: the connection identifier associated with the attempt.
+//   - attempt: the resolved endpoint, connection identifier, and effective
+//     transport options.
 //
 // Returns:
 //   - the connected network session.
 //   - an error if the network session cannot be established.
-type ConnCreator func(ctx context.Context, option *naming.ConnectionOption, connectionID string) (driverCommon.NetworkSession, error)
+type ConnCreator func(ctx context.Context, attempt *oracleconfig.ConnectionAttempt) (driverCommon.NetworkSession, error)
 
 // connector implements the database/sql/driver.connector interface for Oracle databases,
 // allowing connections to Oracle via Go's standard database/sql package.
 type connector struct {
 	driver                  driver.Driver
-	config                  *naming.ParsedConfig
-	connectorConfig         *oracleconfig.OracleDriverConfig
+	connectionStrategy      *oracleconfig.ConnectionStrategy
 	connCreator             ConnCreator
 	connInstantiatorFactory ConnInstantiatorFactory
 	providerRegistry        common.Registry[oracleProviders.Provider]
@@ -94,22 +93,45 @@ type connector struct {
 // used in tests
 type oracleConnector = connector
 
-// NewOracleConnector returns a new OracleConnector using the provided ParsedConfig.
-// This is the main entry point for database/sql to acquire an Oracle database Connector.
-func buildOracleConnector(driver driver.Driver, cfg *naming.ParsedConfig, drvConfig *oracleconfig.OracleDriverConfig) driver.Connector {
-	// this should never return an error, both functions are being set to not nil values
-	connector, _ := newOracleConnector(cfg, drvConfig, session.ConnectToOptionWithConnectionID, drv.GetConnectionInstantiator)
-	return connector
+// buildOracleConnector returns a connector configured from the normalized DSN strategy.
+//
+// Input:
+//   - driver: database/sql driver associated with the connector.
+//   - strategy: parsed connection strategy containing configuration, query settings,
+//     and remote targets.
+//
+// Output:
+//   - driver.Connector: connector that iterates the normalized connection strategy.
+//   - error: error creating the connector when strategy or connection functions are invalid.
+func buildOracleConnector(driver driver.Driver, strategy *oracleconfig.ConnectionStrategy) (driver.Connector, error) {
+	// Wire the plan-based network opener and the existing instantiator factory
+	// into one connector. Propagate constructor validation errors to openConnector.
+	conn, err := newOracleConnector(
+		strategy,
+		session.ConnectToAttempt,
+		drv.GetConnectionInstantiator,
+	)
+	if err != nil {
+		return nil, err
+	}
+	conn.(*connector).driver = driver
+	return conn, nil
 }
 
-// newOracleConnector private creator of OracleConnector for testing, returns an error if one of the functions is nil
-func newOracleConnector(cfg *naming.ParsedConfig, drvConfig *oracleconfig.OracleDriverConfig, connCreator ConnCreator, connInstantiatorFactory ConnInstantiatorFactory) (driver.Connector, error) {
-	if connCreator == nil || connInstantiatorFactory == nil {
-		return nil, common.NewOracleError(oracleErrors.InternalError, nil)
-	}
+// newOracleConnector creates a connector from its normalized strategy and connection functions.
+//
+// Input:
+//   - strategy: parsed configuration and target alternatives used during Connect.
+//   - connCreator: function that opens a network session for a resolved attempt.
+//   - connInstantiatorFactory: function that creates the database connection
+//     instantiator after the network session is open.
+//
+// Output:
+//   - driver.Connector: connector holding the supplied plan and functions.
+//   - error: internal configuration error if a required input is nil.
+func newOracleConnector(strategy *oracleconfig.ConnectionStrategy, connCreator ConnCreator, connInstantiatorFactory ConnInstantiatorFactory) (driver.Connector, error) {
 	return &connector{
-		config:                  cfg,
-		connectorConfig:         drvConfig,
+		connectionStrategy:      strategy,
 		connCreator:             connCreator,
 		connInstantiatorFactory: connInstantiatorFactory,
 		providerRegistry:        common.NewSafeRegistry[oracleProviders.Provider](),
@@ -121,23 +143,23 @@ func newOracleConnector(cfg *naming.ParsedConfig, drvConfig *oracleconfig.Oracle
 func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	var err error
 	var ns driverCommon.NetworkSession
-	var savedErr error                       // last error raised during attempt loop
-	var savedOption *naming.ConnectionOption // last option tried during attempt loop
+	var savedErr error
+	var savedAttempt *oracleconfig.ConnectionAttempt
+	attempted := false
 	isNsConnected := false
 	isConnectionEstablished := false
 
-	sessionUid, _ := session.GenUUID()
-
-	localizationService := common.NewLocalizationService(c.connectorConfig.Locale.ClientLanguage)
+	localizationService := common.NewLocalizationService(c.connectionStrategy.BaseConfig.Locale.ClientLanguage)
+	sessionUid, err := driverCommon.GenUUID()
+	if err != nil {
+		return nil, localizationService.LocalizeError(common.NewOracleError(oracleErrors.ConnectFailed, err))
+	}
 
 	common.OdlT(sessionUid).Log(common.BackgroundContext, common.OlFine, "Connecting to Oracle")
 
-	iterator := c.config.NewConnectionAttemptIterator(ctx)
-	if !iterator.HasNext() {
-		// No attempts means the connect string (or parsed config) didn't yield any usable
-		// ADDRESS entries, so there is nothing we can connect to.
-		err = common.NewOracleError(oracleErrors.ConnectFailed, errors.New("no connection attempts available"))
-		return nil, localizationService.LocalizeError(err)
+	iterator, err := c.connectionStrategy.NewConnectionAttemptIterator(ctx, sessionUid)
+	if err != nil {
+		return nil, localizationService.LocalizeError(common.NewOracleError(oracleErrors.ConnectFailed, err))
 	}
 
 	// clean-up function that will close network session if the connection could
@@ -150,61 +172,78 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 		}
 	}()
 
-	var tctxToBeUsed context.Context
-	var tCancelToBeUsed context.CancelFunc
-	for iterator.HasNext() {
-		option := iterator.Next()
-		if option == nil {
-			err = common.NewOracleError(oracleErrors.ConnectFailed, ctx.Err())
-			return nil, localizationService.LocalizeError(err)
+	for {
+		// Fetch the next fully resolved target. EOF means every description and
+		// retry pass has failed; another error means resolution or waiting failed.
+		attempt, nextErr := iterator.Next()
+		if errors.Is(nextErr, io.EOF) {
+			break
 		}
+		if nextErr != nil {
+			savedErr = nextErr
+			break
+		}
+		attempted = true
 		if err := ctx.Err(); err != nil {
 			e := common.NewOracleError(oracleErrors.ConnectFailed, err)
 			return nil, localizationService.LocalizeError(e)
 		}
-		tctxToBeUsed = ctx
-		if common.OdlT(sessionUid).Enabled(context.Background(), common.OlFine) {
-			common.OdlT(sessionUid).Fine("Connector.Connect",
-				"option",
-				option)
+		// Bound transport setup by this attempt's effective connect timeout while
+		// retaining the caller's cancellation and deadline.
+		attemptCtx := ctx
+		var cancel context.CancelFunc
+		if timeout := attempt.GetConnectTimeout(); timeout > 0 {
+			attemptCtx, cancel = context.WithTimeoutCause(ctx, timeout,
+				common.NewCtxTimeoutCauseError("ConnectTimeout", uint(timeout/time.Millisecond), sessionUid))
 		}
-		desc := option.Description
-		if desc != nil && desc.ConnectTimeout > 0 {
-			// take precedence over the passed context if it is a shorter timeout
-			tctxToBeUsed, tCancelToBeUsed =
-				context.WithTimeoutCause(tctxToBeUsed, time.Duration(desc.ConnectTimeout)*time.Millisecond,
-					common.NewCtxTimeoutCauseError("ConnectTimeout", uint(desc.ConnectTimeout),
-						sessionUid))
-			defer tCancelToBeUsed()
+		if common.OdlT(sessionUid).Enabled(context.Background(), common.OlInfo) {
+			common.OdlT(sessionUid).Info("Connector.Connect",
+				"transportOptions",
+				attempt.GetTransportOptions())
 		}
-		ns, err = c.connCreator(tctxToBeUsed, option, sessionUid)
+		// Open the network session using the same resolved attempt that supplied
+		// the transport options and CONNECT_DATA descriptor.
+		ns, err = c.connCreator(attemptCtx, attempt)
+		if cancel != nil {
+			cancel()
+		}
 		if err == nil {
 			// the network session has successfully connected, it should be
 			// disconnected the connection establishment fails.
 			isNsConnected = true
 			savedErr = nil
-			savedOption = nil
+			savedAttempt = attempt
 			break
 		}
 		savedErr = err
-		savedOption = option
+		savedAttempt = attempt
 	}
 
 	if savedErr != nil {
 		if ctxTErr, ok := savedErr.(common.CtxTimeoutCauseError); ok {
 			//"%s Timeout of %d for %s.(CONNECTION_ID=%s)")
+			address := "unknown"
+			if savedAttempt != nil {
+				address = fmt.Sprintf("%s:%d", savedAttempt.GetHost(), savedAttempt.GetPort())
+			}
 			localized := common.NewOracleError(oracleErrors.ConnectFailed,
 				common.NewOracleError(oracleErrors.ConnectTimeout, nil, ctxTErr.GetSource(),
-					ctxTErr.GetValue(), savedOption.Address.String(), ctxTErr.GetEmitterID()))
+					ctxTErr.GetValue(), address, ctxTErr.GetEmitterID()))
 			return nil, localizationService.LocalizeError(localized)
 		}
 		e := common.NewOracleError(oracleErrors.ConnectFailed, savedErr)
 		return nil, localizationService.LocalizeError(e)
 	}
+	if !attempted || savedAttempt == nil || ns == nil {
+		err = common.NewOracleError(oracleErrors.ConnectFailed, errors.New("no connection attempts available"))
+		return nil, localizationService.LocalizeError(err)
+	}
 
 	common.OdlT(sessionUid).Fine("Network session established")
 
-	connInstantiator, err := c.connInstantiatorFactory(c.connectorConfig, ns, c.providerRegistry)
+	// Authenticate and initialize the database connection with the effective
+	// config from the successful attempt, not the connector-wide defaults.
+	connInstantiator, err := c.connInstantiatorFactory(savedAttempt.GetEffectiveConfig(), ns, c.providerRegistry)
 	if err != nil {
 		e := common.NewOracleError(oracleErrors.ConnectFailed, err)
 		return nil, localizationService.LocalizeError(e)

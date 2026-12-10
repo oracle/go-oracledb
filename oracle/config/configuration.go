@@ -49,8 +49,10 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
+	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 	"golang.org/x/text/language"
 )
@@ -90,9 +92,9 @@ func (config OracleDriverProperties) GetStatementCancellationTimeout() int {
 	return config.StatementCancellationTimeout
 }
 
-// OracleConnectionProperties contains Oracle Net connection properties used to
-// configure transport, failover, load balancing, TLS, wallet, proxy, and timeout
-// behavior when establishing a database connection.
+// OracleConnectionProperties contains DSN-capable connection properties used
+// for transport, failover, load balancing, TLS, wallet, service identification,
+// proxy, and timeout behavior.
 type OracleConnectionProperties struct {
 	// SSLServerCertDN specifies the distinguished name (DN) expected in the
 	// database server certificate.
@@ -100,14 +102,15 @@ type OracleConnectionProperties struct {
 
 	// SSLServerDNMatch enables matching the database server certificate DN
 	// against SSLServerCertDN during TLS negotiation.
-	SSLServerDNMatch bool `ns_name:"ssl_server_dn_match" default:"false" validator:"validateBoolean" help:"specifies the distinguished name (DN) of the database server"`
+	SSLServerDNMatch bool `ns_name:"ssl_server_dn_match" default:"true" validator:"validateBoolean" help:"specifies the distinguished name (DN) of the database server"`
 
 	// SSLAllowWeakDNMatch allows less strict distinguished-name matching during
 	// TLS certificate validation.
 	SSLAllowWeakDNMatch bool `ns_name:"ssl_allow_weak_dn_match" validator:"validateBoolean" default:"false"`
 
-	// WalletLocation sets the directory containing Oracle wallets.
-	WalletLocation string `ns_name:"wallet_location" default:"" help:"sets the directory containing the Oracle wallets"`
+	// WalletLocation sets the directory containing Oracle wallets. Its
+	// my_wallet_directory alias is accepted in connection parameters.
+	WalletLocation string `ns_name:"wallet_location" aliases:"my_wallet_directory" default:"" help:"sets the directory containing the Oracle wallets"`
 
 	// HttpsProxy sets an unauthenticated HTTP CONNECT proxy hostname or IP
 	// address used to tunnel TCPS client connections. Proxy authentication and
@@ -120,7 +123,7 @@ type OracleConnectionProperties struct {
 
 	// ConnectTimeout sets the timeout, in seconds, for establishing an Oracle
 	// Net connection.
-	ConnectTimeout int `ns_name:"connect_timeout" default:"0" validator:"validateZeroOrPositive" help:"sets the timeout duration in seconds for an application to establish an Oracle Net connection"`
+	ConnectTimeout int `ns_name:"connect_timeout" default:"0" validator:"validateDurationSeconds" help:"sets the timeout duration in seconds for an application to establish an Oracle Net connection"`
 
 	// ExpireTime sets the interval, in minutes, for sending probes that verify
 	// whether connections are still active.
@@ -150,20 +153,69 @@ type OracleConnectionProperties struct {
 	// SourceRoute enables routing through multiple hosts.
 	SourceRoute bool `ns_name:"source_route" default:"false" validator:"validateBoolean" help:"enables network routing through multiple hosts"`
 
-	// RetryCount sets how many times the configured host list is traversed when
-	// attempting to connect.
-	RetryCount int `ns_name:"retry_count" default:"0" help:"sets the number of times the list of hosts is traversed when attempting to connect to Oracle Database"`
+	// ReceiveTimeout sets the Oracle Net receive timeout. It accepts Oracle Net
+	// or Go duration syntax, such as "5sec" or "500ms".
+	ReceiveTimeout string `ns_name:"recv_timeout" validator:"validateDurationString" help:"sets the Oracle Net receive timeout"`
+
+	// SendTimeout sets the Oracle Net send timeout. It accepts Oracle Net or Go
+	// duration syntax, such as "5sec" or "500ms".
+	SendTimeout string `ns_name:"send_timeout" validator:"validateDurationString" help:"sets the Oracle Net send timeout"`
+
+	// Enable contains the Oracle Net ENABLE value, such as BROKEN.
+	Enable string `ns_name:"enable" help:"sets the Oracle Net ENABLE value"`
+
+	// CompressionLevels contains comma-separated Oracle Net compression levels.
+	// Accepted values are low and high.
+	CompressionLevels string `ns_name:"compression_levels" validator:"validateCompressionLevels" help:"sets Oracle Net compression levels (low or high)"`
+
+	// TypeOfService contains the Oracle Net type-of-service value.
+	TypeOfService string `ns_name:"type_of_service" help:"sets the Oracle Net type of service"`
+
+	// ConnectionIDPrefix prefixes generated Oracle Net connection identifiers.
+	ConnectionIDPrefix string `ns_name:"connection_id_prefix" tns_section:"CONNECT_DATA" help:"prefixes generated Oracle Net connection identifiers"`
+
+	// ServiceName identifies the database service requested by the client.
+	ServiceName string `ns_name:"service_name" tns_section:"CONNECT_DATA" help:"identifies the database service"`
+
+	// SID identifies a database instance by its Oracle system identifier.
+	SID string `ns_name:"sid" tns_section:"CONNECT_DATA" help:"identifies a database instance by SID"`
+
+	// ServiceTag contains the Oracle Net service tag.
+	ServiceTag string `ns_name:"service_tag" tns_section:"CONNECT_DATA" help:"sets the Oracle Net service tag"`
+
+	// InstanceName identifies a particular database instance.
+	InstanceName string `ns_name:"instance_name" tns_section:"CONNECT_DATA" help:"identifies a database instance"`
+
+	// FailoverMode contains a scalar Oracle Net client failover mode.
+	FailoverMode string `ns_name:"failover_mode" tns_section:"CONNECT_DATA" help:"sets the Oracle Net client failover mode"`
+
+	// HS enables heterogeneous services when set in CONNECT_DATA.
+	HS string `ns_name:"hs" tns_section:"CONNECT_DATA" help:"enables heterogeneous services"`
+
+	// RDBDatabase identifies a remote database when applicable.
+	RDBDatabase string `ns_name:"rdb_database" tns_section:"CONNECT_DATA" help:"identifies a remote database"`
+
+	// GlobalName identifies the requested global database name.
+	GlobalName string `ns_name:"global_name" tns_section:"CONNECT_DATA" help:"sets the requested global database name"`
+
+	// RetryCount sets how many additional times the configured host list is
+	// traversed when attempting to connect. Negative values are normalized to 0.
+	RetryCount int `ns_name:"retry_count" default:"0" validator:"validateRetryCount" help:"sets the number of times the list of hosts is traversed when attempting to connect to Oracle Database"`
 
 	// RetryDelay sets the delay, in seconds, between retries of host-list
 	// traversal.
-	RetryDelay int `ns_name:"retry_delay" default:"0" help:"sets the delay in seconds between retries of host list traversal"`
+	RetryDelay int `ns_name:"retry_delay" default:"0" validator:"validateDurationSeconds" help:"sets the delay in seconds between retries of host list traversal"`
 
 	// TransportConnectTimeout sets the transport-level timeout, in seconds, for
 	// establishing a connection to an Oracle database.
-	TransportConnectTimeout int `ns_name:"transport_connect_timeout" default:"0" validator:"validateZeroOrPositive" help:"sets the transport connect timeout duration in seconds for a client to establish an Oracle Net connection to an Oracle database"`
+	TransportConnectTimeout int `ns_name:"transport_connect_timeout" default:"0" validator:"validateDurationSeconds" help:"sets the transport connect timeout duration in seconds for a client to establish an Oracle Net connection to an Oracle database"`
 
 	// UseSNI enables Server Name Indication (SNI) for TLS connections.
-	UseSNI bool `ns_name:"USE_SNI" default:"false" validator:"validateBoolean" help:"enables Server Name Indication (SNI) for TLS connections"`
+	UseSNI bool `ns_name:"use_sni" default:"false" validator:"validateBoolean" help:"enables Server Name Indication (SNI) for TLS connections"`
+
+	// ServerType selects the Oracle server mode. It is encoded as SERVER in
+	// CONNECT_DATA and may be supplied by the config, DSN query, or descriptor.
+	ServerType string `ns_name:"server" tns_section:"CONNECT_DATA" default:"" validator:"validateServerType" help:"sets the remote server type (POOLED|DEDICATED|SHARED)"`
 }
 
 // String implements the Stringer interface
@@ -502,11 +554,11 @@ type OracleCredentials struct {
 	Password string `cliVisible:"false" sensitive:"true"`
 
 	// TokenAuth specifies the token authentication mechanism requested by the
-	// connect descriptor.
+	// connection configuration or DSN.
 	TokenAuth string `ns_name:"token_auth" default:"" validator:"validateTokenAuth" help:"specifies the token authentication mechanism"`
 
-	// TokenLocation specifies the location of token material used by token
-	// authentication.
+	// TokenLocation specifies the file or directory containing token material
+	// used by token authentication.
 	TokenLocation string `ns_name:"token_location" default:"" validator:"validateTokenLocation" help:"specifies the location of token material"`
 }
 
@@ -560,13 +612,18 @@ func toString(item interface{}) string {
 //     that must be processed. Some fields are structs, like language.Tag but should not be
 //     treated as group of configuration but as configuration value (see shouldExpandConfigurationField() )
 type OracleDriverConfig struct {
-	_allConfigurationField *list.List                 `internal:"true"`
-	_configKeysPrefix      string                     `internal:"true"`
-	ConnectDescriptor      string                     `help:"The connection descriptor for the remote database."`
-	Credentials            OracleCredentials          `isConfigGroup:"true"`
-	DriverProperties       OracleDriverProperties     `isConfigGroup:"true"`
-	ConnectionProperties   OracleConnectionProperties `isConfigGroup:"true"`
-	Locale                 OracleNLSParameters        `isConfigGroup:"true"`
+	_allConfigurationField *list.List `internal:"true"`
+	_configKeysPrefix      string     `internal:"true"`
+	// ConnectDescriptor is the EZConnect string or TNS descriptor for the database.
+	ConnectDescriptor string `help:"The connection descriptor for the remote database."`
+	// Credentials contains the user name, password, and authentication mode.
+	Credentials OracleCredentials `isConfigGroup:"true"`
+	// DriverProperties configures driver behavior that is independent of a network endpoint.
+	DriverProperties OracleDriverProperties `isConfigGroup:"true"`
+	// ConnectionProperties contains default Oracle Net settings for connection attempts.
+	ConnectionProperties OracleConnectionProperties `isConfigGroup:"true"`
+	// Locale contains the language and territory settings used by the driver.
+	Locale OracleNLSParameters `isConfigGroup:"true"`
 }
 
 // populateFlags create all configuration flags.
@@ -636,7 +693,8 @@ func NewOracleDriverConfig() *OracleDriverConfig {
 		newConfig._allConfigurationField.PushBack(&_fieldListElem{
 			name:         fmt.Sprintf("%s.%s", newConfig._configKeysPrefix, publicName),
 			element:      e.Type().Field(i),
-			elementValue: e.Field(i)})
+			elementValue: e.Field(i),
+			nsNameUpper:  strings.ToUpper(e.Type().Field(i).Tag.Get("ns_name"))})
 	}
 	var toBedropped *list.Element
 	for item := newConfig._allConfigurationField.Front(); item != nil; item = item.Next() {
@@ -656,7 +714,8 @@ func NewOracleDriverConfig() *OracleDriverConfig {
 				newConfig._allConfigurationField.PushBack(&_fieldListElem{
 					name:         fullQualifiedName,
 					element:      field.element.Type.Field(i),
-					elementValue: field.elementValue.Field(i)})
+					elementValue: field.elementValue.Field(i),
+					nsNameUpper:  strings.ToUpper(field.element.Type.Field(i).Tag.Get("ns_name"))})
 			}
 			toBedropped = item
 		}
@@ -749,12 +808,8 @@ func (config *OracleDriverConfig) loadFromFlags() error {
 	return nil
 }
 
-// doFieldNameMatches checks that given name apply to the structured field
-//
-//	name can be its name or JSON name as a tag or special name alias
-//
-// in propertyName
-// return true if name matches
+// doFieldNameMatches reports whether name matches a field's full configuration
+// name, property name, Oracle Net name or alias, or JSON name.
 func doFieldNameMatches(name string, field *_fieldListElem) bool {
 	if strings.EqualFold(name, field.name) {
 		return true
@@ -762,7 +817,7 @@ func doFieldNameMatches(name string, field *_fieldListElem) bool {
 	if strings.EqualFold(name, field.element.Tag.Get("propertyName")) {
 		return true
 	}
-	if strings.EqualFold(name, field.element.Tag.Get("ns_name")) {
+	if doFieldNSNameMatches(name, field) {
 		return true
 	}
 	jsonTag := field.element.Tag.Get("json")
@@ -773,10 +828,55 @@ func doFieldNameMatches(name string, field *_fieldListElem) bool {
 	return false
 }
 
-// loadFromMap assigns configuration item value from values found in map
-// For each configuration field, the corresponding map key is checked for assigned value.
-// If a map key is mapped to a value, it is applied to the field.
-// error: if map value did not pass  validator (if any) checks.
+// findConfigurationField returns metadata for the configuration field that
+// matches a configuration, Oracle Net, alias, or JSON name. It also lets DSN
+// handling identify the declared CONNECT_DATA field without a separate name map.
+//
+// Input:
+//   - key: configuration or DSN field name to match.
+//
+// Output:
+//   - *_fieldListElem: matching field metadata, or nil when key is unknown.
+func (config *OracleDriverConfig) findConfigurationField(key string) *_fieldListElem {
+	for element := config._allConfigurationField.Front(); element != nil; element = element.Next() {
+		field := element.Value.(*_fieldListElem)
+		if doFieldNameMatches(key, field) {
+			return field
+		}
+	}
+	return nil
+}
+
+// doFieldNSNameMatches reports whether name matches a field's Oracle Net name
+// or one of its declared aliases.
+//
+// Input:
+//   - name: descriptor or query parameter name to match.
+//   - field: configuration field metadata containing the Oracle Net name and aliases.
+//
+// Output:
+//   - bool: true when name matches the field name or one of its aliases,
+//     ignoring case.
+func doFieldNSNameMatches(name string, field *_fieldListElem) bool {
+	if strings.EqualFold(name, field.element.Tag.Get("ns_name")) {
+		return true
+	}
+	for _, alias := range strings.Split(field.element.Tag.Get("aliases"), ",") {
+		if alias = strings.TrimSpace(alias); alias != "" && strings.EqualFold(name, alias) {
+			return true
+		}
+	}
+	return false
+}
+
+// loadFromMap assigns values whose keys match declared configuration fields.
+// Unknown keys are ignored.
+//
+// Input:
+//   - configItems: configuration names and string values to assign.
+//
+// Output:
+//   - error: validation or conversion failure for a matched field value.
 func (config *OracleDriverConfig) loadFromMap(configItems map[string]string) error {
 	for configItemsKey, configItemsValue := range configItems {
 		for item := config._allConfigurationField.Front(); item != nil; item = item.Next() {
@@ -821,6 +921,39 @@ func (config *OracleDriverConfig) loadFromMap(configItems map[string]string) err
 				}
 				break
 			}
+		}
+	}
+	return nil
+}
+
+// loadFromNode reads configuration values from name-value descriptor nodes.
+// Node names matching an ns_name field tag use the shared string conversion
+// and validation logic.
+func (config *OracleDriverConfig) loadFromNode(root *Node) error {
+	if root == nil {
+		return common.NewOracleError(oracleErrors.NamingContextError, nil, "", "root")
+	}
+	return config.loadNodeValues(root)
+}
+
+// loadNodeValues recursively visits the descriptor tree and assigns leaf values
+// whose names match a configuration field's ns_name tag or declared alias.
+func (config *OracleDriverConfig) loadNodeValues(node *Node) error {
+	if len(node.Children) == 0 {
+		for item := config._allConfigurationField.Front(); item != nil; item = item.Next() {
+			field := item.Value.(*_fieldListElem)
+			if doFieldNSNameMatches(node.Name, field) {
+				if err := setFieldValueFromString(field, node.Value); err != nil {
+					return common.NewOracleError(oracleErrors.NamingContextError, err, node.Value, node.Name)
+				}
+				break
+			}
+		}
+	}
+
+	for i := range node.Children {
+		if err := config.loadNodeValues(&node.Children[i]); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -896,6 +1029,7 @@ type _fieldListElem struct {
 	name         string              // field fully qualified name ex oracle.go.Language
 	element      reflect.StructField // field reference within OracleDriverConfig struct
 	elementValue reflect.Value       // field value
+	nsNameUpper  string              // uppercase Oracle Net name, when one is defined
 }
 
 func shouldExpandConfigurationField(field *_fieldListElem) bool {
@@ -971,8 +1105,17 @@ func init() {
 	_fieldsValidators["validateLogonMode"] = validateLogonModeValue
 	_fieldsValidators["validateLanguage"] = validateLanguage
 	_fieldsValidators["validateZeroOrPositive"] = validateZeroOrPositive
+	_fieldsValidators["validateDurationString"] = validateDurationString
+	_fieldsValidators["validateDurationSeconds"] = validateDurationSeconds
+	_fieldsValidators["validateStringList"] = validateStringList
+	_fieldsValidators["validateCompressionLevels"] = validateCompressionLevels
 	_fieldsValidators["validateLoggingLevel"] = validateLoggingLevel
 	_fieldsValidators["validateUserName"] = validateUserName
+	_fieldsValidators["validateServerType"] = validateServerType
+	_fieldsValidators["validatePort"] = validatePort
+	_fieldsValidators["validateProtocol"] = validateProtocol
+	_fieldsValidators["validateHost"] = validateHost
+	_fieldsValidators["validateRetryCount"] = validateRetryCount
 	_fieldsValidators["validateTokenAuth"] = validateTokenAuth
 	_fieldsValidators["validateTokenLocation"] = validateTokenLocation
 
@@ -1025,6 +1168,14 @@ func (config *OracleDriverConfig) AssignFromFlags() error {
 	return config.loadFromFlags()
 }
 
+// AssignFromMap assigns values whose keys match declared configuration fields.
+// Unmatched entries are ignored.
+//
+// Input:
+//   - items: configuration names and string values to assign.
+//
+// Output:
+//   - error: validation or conversion failure for a matched field value.
 func (config *OracleDriverConfig) AssignFromMap(items map[string]string) error {
 	return config.loadFromMap(items)
 }
@@ -1032,7 +1183,7 @@ func (config *OracleDriverConfig) AssignFromMap(items map[string]string) error {
 // QueryStringToMap converts a query string (key1=value1&key2=value2&...)
 // to a key/value map
 // returns :
-//   - the key/valeu map
+//   - the key/valeu map. map keys are normalized to lower-case, map values are unquoted if needed.
 //   - the error if parsing has failed
 func QueryStringToMap(s string) (map[string]string, error) {
 	result := make(map[string]string)
@@ -1042,7 +1193,13 @@ func QueryStringToMap(s string) (map[string]string, error) {
 		if len(keyValuePair) != 2 {
 			return nil, common.NewOracleError(oracleErrors.NamingParseFailed, fmt.Errorf("error parsing connection property [%s]", part))
 		} else {
-			result[strings.TrimSpace(keyValuePair[0])] = strings.TrimSpace(keyValuePair[1])
+			// Strip a single pair of wrapping double quotes, but preserve whitespace
+			// inside them.
+			unquotedVal := strings.TrimSpace(keyValuePair[1])
+			if len(unquotedVal) >= 2 && unquotedVal[0] == '"' && unquotedVal[len(unquotedVal)-1] == '"' {
+				unquotedVal = unquotedVal[1 : len(unquotedVal)-1]
+			}
+			result[strings.ToLower((strings.TrimSpace(keyValuePair[0])))] = unquotedVal
 		}
 	}
 	return result, nil
@@ -1055,13 +1212,39 @@ func (config *OracleDriverConfig) Validate() error {
 		field := item.Value.(*_fieldListElem)
 		validatorName := field.element.Tag.Get("validator")
 		if len(validatorName) != 0 {
-			_, err := _fieldsValidators[validatorName](field.elementValue, field.name)
+			validatedValue, err := _fieldsValidators[validatorName](field.elementValue, field.name)
 			if err != nil {
+				return err
+			}
+			if err := setFieldValue(field, validatedValue); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// validateServerType parses a string to a valid remote server process type
+// parameters:
+//   - key : property key to be parsed
+//   - value : property value
+//
+// error:
+//   - value is not assignable to string
+//   - parsing has failed
+func validateServerType(value reflect.Value, valueName string) (any, error) {
+	if value.Kind() == reflect.String {
+		sType := strings.ToUpper(strings.TrimSpace(value.String()))
+		if sType == "" || sType == common.ServerTypeShared || sType == common.ServerTypeDedicated || sType == common.ServerTypePooled {
+			return sType, nil
+		}
+	}
+	return nil, common.NewOracleError(
+		oracleErrors.InvalidConnectionParameter,
+		nil,
+		value,
+		valueName,
+		[]string{common.ServerTypeShared, common.ServerTypeDedicated, common.ServerTypePooled})
 }
 
 // validateUserName validator for username.
@@ -1151,6 +1334,337 @@ func validateZeroOrPositive(value reflect.Value, valueName string) (any, error) 
 	}
 }
 
+// validatePort validates a TCP listener port and returns it as an int.
+//
+// Input:
+//   - value: decimal port text or an integer value.
+//   - valueName: configuration or descriptor field name used in errors.
+//
+// Output:
+//   - any: the validated port as an int.
+//   - error: non-nil unless the value is an integer from 1 through 65535.
+func validatePort(value reflect.Value, valueName string) (any, error) {
+	var port int64
+	switch value.Kind() {
+	case reflect.String:
+		parsed, err := strconv.ParseInt(strings.TrimSpace(value.String()), 10, 32)
+		if err != nil {
+			return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, err,
+				value.String(), valueName, "integer from 1 through 65535")
+		}
+		port = parsed
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		port = value.Int()
+	default:
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			value, valueName, "integer from 1 through 65535")
+	}
+	if port < 1 || port > 65535 {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			strconv.Itoa(int(port)), valueName, "integer from 1 through 65535")
+	}
+	return int(port), nil
+}
+
+// validateRetryCount parses a retry count and normalizes negative values to 0.
+//
+// Input:
+//   - value: decimal retry-count text or an integer value.
+//   - valueName: configuration or descriptor field name used in errors.
+//
+// Output:
+//   - any: the retry count as a non-negative int.
+//   - error: non-nil when the value cannot be parsed as an integer.
+func validateRetryCount(value reflect.Value, valueName string) (any, error) {
+	var retryCount int64
+	switch value.Kind() {
+	case reflect.String:
+		parsed, err := strconv.Atoi(strings.TrimSpace(value.String()))
+		if err != nil {
+			return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, err,
+				value.String(), valueName, "integer")
+		}
+		retryCount = int64(parsed)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		retryCount = value.Int()
+	default:
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			value, valueName, "integer")
+	}
+	if retryCount < 0 {
+		retryCount = 0
+	}
+	return int(retryCount), nil
+}
+
+// validateProtocol normalizes supported Oracle Net protocols.
+//
+// Input:
+//   - value: a protocol string or a driver protocol value.
+//   - valueName: configuration or descriptor field name used in errors.
+//
+// Output:
+//   - any: the normalized TCP or TCPS protocol.
+//   - error: non-nil when the value is not TCP or TCPS.
+func validateProtocol(value reflect.Value, valueName string) (any, error) {
+	var protocol driverCommon.Protocol
+	switch value.Kind() {
+	case reflect.String:
+		normalized, err := driverCommon.NormalizeProtocol(value.String())
+		if err != nil {
+			return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, err,
+				value.String(), valueName, "TCP or TCPS")
+		}
+		protocol = normalized
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		protocol = driverCommon.Protocol(value.Int())
+		if protocol.String() == "" {
+			return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+				value.Int(), valueName, "TCP or TCPS")
+		}
+	default:
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			value, valueName, "TCP or TCPS")
+	}
+	return protocol, nil
+}
+
+// validateHost trims and checks a database listener hostname.
+//
+// Input:
+//   - value: host text to validate.
+//   - valueName: configuration or descriptor field name used in errors.
+//
+// Output:
+//   - any: the trimmed host string.
+//   - error: non-nil when the host is empty or not a string.
+func validateHost(value reflect.Value, valueName string) (any, error) {
+	if value.Kind() != reflect.String {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			value, valueName, "non-empty host")
+	}
+	host := strings.TrimSpace(value.String())
+	if host == "" {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			host, valueName, "non-empty host")
+	}
+	return host, nil
+}
+
+// validateTaggedConfigurationStruct applies declared defaults and validators
+// to fields of a configuration value. Field tags remain the source of truth
+// for which settings are normalized and how.
+//
+// Input:
+//   - value: non-nil pointer to a struct whose field tags declare validators
+//     and optional defaults.
+//
+// Output:
+//   - error: invalid value, unknown validator, or incompatible validator result.
+func validateTaggedConfigurationStruct(value any) error {
+	structValue := reflect.ValueOf(value)
+	if !structValue.IsValid() || structValue.Kind() != reflect.Ptr || structValue.IsNil() || structValue.Elem().Kind() != reflect.Struct {
+		return fmt.Errorf("configuration validation requires a non-nil pointer to a struct")
+	}
+	structValue = structValue.Elem()
+	for index := 0; index < structValue.NumField(); index++ {
+		fieldInfo := structValue.Type().Field(index)
+		validatorName := fieldInfo.Tag.Get("validator")
+		if validatorName == "" {
+			continue
+		}
+		validator, ok := _fieldsValidators[validatorName]
+		if !ok {
+			return fmt.Errorf("unknown configuration validator %q on %s", validatorName, fieldInfo.Name)
+		}
+		field := structValue.Field(index)
+		valueName := strings.ToUpper(strings.TrimSpace(fieldInfo.Tag.Get("ns_name")))
+		if valueName == "" {
+			valueName = fieldInfo.Name
+		}
+		if field.Kind() == reflect.Ptr {
+			if field.IsNil() {
+				if fieldInfo.Tag.Get("default") == "" {
+					continue
+				}
+				field.Set(reflect.New(field.Type().Elem()))
+			}
+			field = field.Elem()
+		}
+		if field.IsZero() {
+			if defaultValue := fieldInfo.Tag.Get("default"); defaultValue != "" {
+				defaultResult, err := validator(reflect.ValueOf(defaultValue), valueName)
+				if err != nil {
+					return err
+				}
+				if err := setReflectedField(field, defaultResult); err != nil {
+					return err
+				}
+			}
+		}
+		validated, err := validator(field, valueName)
+		if err != nil {
+			return err
+		}
+		if err := setReflectedField(field, validated); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setReflectedField stores a validator result in a settable field when its
+// type is assignable or convertible to the field type.
+//
+// Input:
+//   - field: settable configuration field to update.
+//   - value: validator result to assign.
+//
+// Output:
+//   - error: field cannot be set or the result is incompatible with its type.
+func setReflectedField(field reflect.Value, value any) error {
+	if !field.CanSet() {
+		return fmt.Errorf("configuration field %s is not settable", field.Type())
+	}
+	result := reflect.ValueOf(value)
+	if !result.IsValid() {
+		return fmt.Errorf("configuration validator returned no value for %s", field.Type())
+	}
+	if result.Type().AssignableTo(field.Type()) {
+		field.Set(result)
+		return nil
+	}
+	if result.Type().ConvertibleTo(field.Type()) {
+		field.Set(result.Convert(field.Type()))
+		return nil
+	}
+	return fmt.Errorf("configuration validator returned %s for field type %s", result.Type(), field.Type())
+}
+
+// validateDurationString parses a duration string and returns its canonical
+// Go duration representation for storage in configuration metadata.
+//
+// Input:
+//   - value: string value using Oracle Net or Go duration syntax; an empty
+//     string means the option is unset.
+//   - valueName: configuration field name used in validation errors.
+//
+// Output:
+//   - any: canonical duration string, or an empty string when unset.
+//   - error: value is not a valid non-negative duration.
+func validateDurationString(value reflect.Value, valueName string) (any, error) {
+	if value.Kind() != reflect.String {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			value, valueName, "duration string")
+	}
+	raw := strings.TrimSpace(value.String())
+	if raw == "" {
+		return "", nil
+	}
+	duration, err := parseDescriptorDuration(raw)
+	if err != nil {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, err,
+			raw, valueName, "non-negative duration")
+	}
+	return duration.String(), nil
+}
+
+// validateDurationSeconds accepts a duration string or integer seconds and
+// stores the result as whole seconds in an integer configuration field.
+//
+// Input:
+//   - value: duration string or integer seconds.
+//   - valueName: configuration field name used in validation errors.
+//
+// Output:
+//   - any: integer seconds, rounding positive fractional seconds upward.
+//   - error: value is invalid, negative, or has an unsupported type.
+func validateDurationSeconds(value reflect.Value, valueName string) (any, error) {
+	if value.Kind() >= reflect.Int && value.Kind() <= reflect.Int64 {
+		seconds := value.Int()
+		if seconds < 0 {
+			return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+				seconds, valueName, "non-negative duration")
+		}
+		return int(seconds), nil
+	}
+	if value.Kind() != reflect.String {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			value, valueName, "duration string or seconds")
+	}
+	duration, err := parseDescriptorDuration(value.String())
+	if err != nil {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, err,
+			value.String(), valueName, "non-negative duration")
+	}
+	seconds := int(duration / time.Second)
+	if duration%time.Second != 0 {
+		seconds++
+	}
+	return seconds, nil
+}
+
+// validateStringList trims comma-separated list items and returns their
+// normalized comma-separated representation.
+//
+// Input:
+//   - value: comma-separated string to normalize.
+//   - valueName: configuration field name used in validation errors.
+//
+// Output:
+//   - any: normalized comma-separated string with empty items removed.
+//   - error: value is not a string.
+func validateStringList(value reflect.Value, valueName string) (any, error) {
+	if value.Kind() != reflect.String {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			value, valueName, "string list")
+	}
+	return strings.Join(parseStringList(value.String()), ","), nil
+}
+
+// validateCompressionLevels normalizes a comma-separated Oracle Net compression
+// level list and accepts only low or high.
+//
+// Input:
+//   - value: comma-separated compression levels.
+//   - valueName: configuration field name used in validation errors.
+//
+// Output:
+//   - any: normalized comma-separated levels in lower case.
+//   - error: value is not a string or contains a level other than low or high.
+func validateCompressionLevels(value reflect.Value, valueName string) (any, error) {
+	if value.Kind() != reflect.String {
+		return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+			value, valueName, []string{"low", "high"})
+	}
+	levels := parseStringList(value.String())
+	for index, level := range levels {
+		levels[index] = strings.ToLower(level)
+		if levels[index] != "low" && levels[index] != "high" {
+			return nil, common.NewOracleError(oracleErrors.InvalidConnectionParameter, nil,
+				level, valueName, []string{"low", "high"})
+		}
+	}
+	return strings.Join(levels, ","), nil
+}
+
+// parseStringList splits a comma-separated string and trims its non-empty items.
+//
+// Input:
+//   - value: comma-separated string to parse.
+//
+// Output:
+//   - []string: non-empty list items in their original order.
+func parseStringList(value string) []string {
+	var result []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
 var _languageTagType = reflect.TypeOf(language.Tag{})
 
 // validateLanguage parses a string to a valid language name
@@ -1177,7 +1691,7 @@ func validateLanguage(value reflect.Value, valueName string) (any, error) {
 	}
 	// is it already a Tag ?
 	if value.IsValid() && value.Type() == _languageTagType {
-		return value, nil
+		return value.Interface(), nil
 	}
 
 	return language.Tag{}, common.NewOracleError(

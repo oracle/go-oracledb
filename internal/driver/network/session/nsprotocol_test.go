@@ -56,8 +56,8 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
-	"github.com/oracle/go-oracledb/v26/internal/driver/network/naming"
 	"github.com/oracle/go-oracledb/v26/internal/driver/network/transport"
+	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -76,6 +76,26 @@ type mockNTAdapter struct {
 	secondSendErr error
 	receiveCalls  int
 	lastAddress   transport.Address
+}
+
+// connectForTest runs one handshake with a resolved test descriptor and error data.
+//
+// Input:
+//   - ns: network session configured by the test.
+//   - address: transport endpoint to exercise.
+//
+// Output:
+//   - error: the result returned by the handshake.
+func connectForTest(ns *networkSession, address transport.Address, connectionID ...string) error {
+	var id string
+	if len(connectionID) > 0 {
+		id = connectionID[0]
+	}
+	return ns.connect(context.Background(), address, connectRequest{
+		descriptor:   []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))"),
+		connectionID: id,
+		errorData:    connectErrorData{serviceName: "orcl"},
+	})
 }
 
 // cancellationNTAdapter gives tests a deterministic blocked receive while
@@ -152,10 +172,10 @@ func cancellationTestDataPacket(value byte) []byte {
 func newCancellationNetworkSession(adapter *cancellationNTAdapter) *networkSession {
 	ns := newNetworkSession()
 	ns.connected = true
-	ns.sAtts = &sessionAtts{sdu: 8192}
+	ns.sAtts = &sessionAtts{negotiatedSDU: 8192}
 	ns.ntAdapter = adapter
-	ns.rcvBuf = make([]byte, ns.sAtts.sdu)
-	ns.sndBuf = make([]byte, ns.sAtts.sdu)
+	ns.rcvBuf = make([]byte, ns.sAtts.negotiatedSDU)
+	ns.sndBuf = make([]byte, ns.sAtts.negotiatedSDU)
 	_ = ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
 	ns.rcvDatapkt = &dataPacket{offset: NSPDADAT, len: NSPDADAT, buf: ns.rcvBuf}
 	return ns
@@ -343,10 +363,10 @@ func TestCancelOutsideReadIsHandledBeforeSend(t *testing.T) {
 
 func TestFailedReceiveLeavesDataPacketEmpty(t *testing.T) {
 	ns := newNetworkSession()
-	ns.sAtts = &sessionAtts{sdu: 8192}
+	ns.sAtts = &sessionAtts{negotiatedSDU: 8192}
 	mock := &mockNTAdapter{receiveErr: context.DeadlineExceeded}
 	ns.ntAdapter = mock
-	ns.rcvBuf = make([]byte, ns.sAtts.sdu)
+	ns.rcvBuf = make([]byte, ns.sAtts.negotiatedSDU)
 	ns.rcvDatapkt = &dataPacket{offset: NSPDADAT, len: NSPDADAT, buf: ns.rcvBuf, bufLen: len(ns.rcvBuf)}
 
 	if err := ns.PrepareReadBuffer(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
@@ -375,7 +395,7 @@ func (timeoutTestError) Temporary() bool { return true }
 
 func TestHandleAcceptRequiredANO(t *testing.T) {
 	ns := newNetworkSession()
-	ns.sAtts = newSessionAtts("")
+	ns.sAtts = newSessionAtts()
 	ns.sAtts.version = TNS_VERSION_MIN_DATA_FLAGS
 	p := &acceptPacket{
 		buf:   make([]byte, NSPACFL2+4),
@@ -544,11 +564,11 @@ func TestGetRemoteEndpoint(t *testing.T) {
 func TestTransportConnect(t *testing.T) {
 	t.Parallel()
 	ns := newNetworkSession()
-	ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, sdu: 8192}
+	ns.sAtts = &sessionAtts{negotiatedSDU: 8192}
 
 	// Test TCP connection attempt (will fail without real server)
 	address := transport.Address{
-		Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 9999},
+		DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 9999,
 	}
 	err := ns.transportConnect(context.Background(), address)
 	if err == nil {
@@ -556,7 +576,7 @@ func TestTransportConnect(t *testing.T) {
 	}
 
 	// Test TCPS
-	address.Address.Protocol = driverCommon.ProtocolTCPS
+	address.Protocol = driverCommon.ProtocolTCPS
 	err = ns.transportConnect(context.Background(), address)
 	if err == nil {
 		t.Errorf("Expected connection error")
@@ -564,7 +584,7 @@ func TestTransportConnect(t *testing.T) {
 
 	// Cover ntAdapter nil case for TCP
 	ns.ntAdapter = nil
-	address.Address.Protocol = driverCommon.ProtocolTCP
+	address.Protocol = driverCommon.ProtocolTCP
 	err = ns.transportConnect(context.Background(), address)
 	if err == nil {
 		t.Errorf("Expected connection error for TCP")
@@ -572,7 +592,7 @@ func TestTransportConnect(t *testing.T) {
 
 	// Cover ntAdapter nil case for TCPS
 	ns.ntAdapter = nil
-	address.Address.Protocol = driverCommon.ProtocolTCPS
+	address.Protocol = driverCommon.ProtocolTCPS
 	err = ns.transportConnect(context.Background(), address)
 	if err == nil {
 		t.Errorf("Expected connection error for TCPS")
@@ -659,54 +679,44 @@ func TestIsDownHostError(t *testing.T) {
 	}
 }
 
-// TestConnectToOption tests the ConnectToOption function
-func TestConnectToOption(t *testing.T) {
+// TestConnectToAttempt exercises session setup from a fully resolved connection
+// attempt and verifies that a cancelled transport attempt is returned as an error.
+func TestConnectToAttempt(t *testing.T) {
 	t.Parallel()
-	newOption := func(protocol driverCommon.Protocol, description *naming.Description, connectString string) *naming.ConnectionOption {
-		return naming.NewConnectionOption(
-			naming.Address{
-				Host:     "localhost",
-				Port:     1521,
-				Protocol: protocol,
-			},
-			description,
-			naming.ConnectData{},
-			nil,
-			"",
-			connectString,
-		)
+	dsn := "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=127.0.0.1)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=orcl)))"
+	strategy, err := oracleconfig.HandleDsn(dsn, oracleconfig.NewOracleDriverConfig())
+	if err != nil {
+		t.Fatalf("HandleDsn failed: %v", err)
 	}
-	option := newOption(
-		driverCommon.ProtocolTCP,
-		&naming.Description{},
-		"(DESCRIPTION=(ADDRESS=(PROTOCOL=tcp)(HOST=localhost)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=orcl)))",
-	)
-
-	// Test parse error
-	option = newOption(driverCommon.ProtocolTCP, &naming.Description{}, "(DESCRIPTION")
-	_, err := ConnectToOption(context.Background(), option)
-	if err == nil {
-		t.Errorf("Expected parse error")
+	iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "test-connect-id")
+	if err != nil {
+		t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
 	}
-	option = newOption(
-		driverCommon.ProtocolTCP,
-		&naming.Description{},
-		"(DESCRIPTION=(ADDRESS=(PROTOCOL=tcp)(HOST=localhost)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=orcl)))",
-	)
-
-	// Test connection attempt (will fail)
-	_, err = ConnectToOption(context.Background(), option)
-	if err == nil {
-		t.Errorf("Expected connection error")
+	attempt, err := iterator.Next()
+	if err != nil {
+		t.Fatalf("iterator.Next failed: %v", err)
+	}
+	if _, err := ConnectToAttempt(context.Background(), attempt); err == nil {
+		t.Fatal("expected transport connection error")
 	}
 
 	t.Run("Prepare Error", func(t *testing.T) {
-		option = newOption(
-			driverCommon.ProtocolTCPS,
-			&naming.Description{Security: naming.Security{WalletLocation: "/nonexistent"}},
-			"(DESCRIPTION=(ADDRESS=(PROTOCOL=tcp)(HOST=localhost)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=orcl)))",
-		)
-		_, err = ConnectToOption(context.Background(), option)
+		dsn := "(DESCRIPTION=(ADDRESS=(PROTOCOL=tcps)(HOST=127.0.0.1)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=orcl)))"
+		conf := oracleconfig.NewOracleDriverConfig()
+		conf.ConnectionProperties.WalletLocation = "/nonexistent"
+		strategy, err := oracleconfig.HandleDsn(dsn, conf)
+		if err != nil {
+			t.Fatalf("HandleDsn failed: %v", err)
+		}
+		iterator, err := strategy.NewConnectionAttemptIterator(context.Background(), "test-connect-id")
+		if err != nil {
+			t.Fatalf("NewConnectionAttemptIterator failed: %v", err)
+		}
+		attempt, err := iterator.Next()
+		if err != nil {
+			t.Fatalf("iterator.Next failed: %v", err)
+		}
+		_, err = ConnectToAttempt(context.Background(), attempt)
 		if err == nil || !strings.Contains(err.Error(), "no such file or directory") {
 			t.Errorf("Expected prepare error, got %v", err)
 		}
@@ -747,27 +757,16 @@ func TestSanitizeCIDValue(t *testing.T) {
 	}
 }
 
-// TestConnectSubtests groups subtests for ConnectToOption
+// TestConnectSubtests groups CONNECT packet handshake subtests.
 func TestConnectSubtests(t *testing.T) {
 	t.Parallel()
-	option := naming.NewConnectionOption(
-		naming.Address{
-			Host:     "localhost",
-			Port:     1521,
-			Protocol: driverCommon.ProtocolTCP,
-		},
-		&naming.Description{},
-		naming.ConnectData{},
-		nil,
-		"",
-		"(DESCRIPTION=(ADDRESS=(PROTOCOL=tcp)(HOST=localhost)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=orcl)))",
-	)
+	connectDescriptor := "(DESCRIPTION=(ADDRESS=(PROTOCOL=tcp)(HOST=localhost)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=orcl)))"
 
 	t.Run("Low TNS Version", func(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: 314, sdu: 8192} // low version
+		ns.sAtts = &sessionAtts{version: 314, negotiatedSDU: 8192} // low version
 		acceptBuf := make([]byte, 50)
 		binary.BigEndian.PutUint16(acceptBuf[0:2], 50) // packet len for !LargeSDU
 		acceptBuf[4] = NSPTAC
@@ -776,13 +775,13 @@ func TestConnectSubtests(t *testing.T) {
 		mock.recvPos = 0
 		// Simulate connect flow
 		err := ns.transportConnect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		if err != nil {
 			t.Errorf("Unexpected transportConnect error: %v", err)
 		}
 		connectPkt := &connectPacket{}
-		connectPkt.marshal([]byte(option.ConnectString), ns.sAtts, NO_HEADER_FLAGS)
+		connectPkt.marshal([]byte(connectDescriptor), ns.sAtts, NO_HEADER_FLAGS)
 		err = ns.sendConnect(context.Background(), connectPkt)
 		if err != nil {
 			t.Errorf("Unexpected sendConnect error: %v", err)
@@ -807,7 +806,7 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 		// mock redirect packet from server without overflow
 		redirectData := []byte("(ADDRESS=(PROTOCOL=tcps)(HOST=redirecthost)(PORT=1522))")
 		dataLen := len(redirectData)
@@ -823,26 +822,22 @@ func TestConnectSubtests(t *testing.T) {
 		acceptpacket := []byte{0x0, 0x3d, 0x0, 0x0, 0x2, 0x0, 0x0, 0x0, 0x1, 0x3f, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0, 0x3d, 0x49, 0xa, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x20, 0x0, 0x0, 0x20, 0x0, 0x0, 0x0, 0x1a, 0x0, 0x0, 0x0, 0x4a, 0xef, 0x45, 0x83, 0x1b, 0x21, 0xd6, 0xe5, 0xc2, 0x70, 0x13, 0xd3, 0xc8, 0x6f, 0x67, 0x80}
 		mock.receivedData = append(mock.receivedData, acceptpacket...)
 		mock.recvPos = 0
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{
-				Protocol:       driverCommon.ProtocolTCPS,
-				Host:           "localhost",
-				Port:           1521,
-				HTTPSProxy:     "proxy.example.com",
-				HTTPSProxyPort: 8080,
-			},
-			Hostname:       "originalhost",
+		err := connectForTest(ns, transport.Address{
+			Protocol:       driverCommon.ProtocolTCPS,
+			DialHost:       "localhost",
+			Port:           1521,
+			TLSHostname:    "originalhost",
 			HTTPSProxy:     "proxy.example.com",
 			HTTPSProxyPort: 8080,
-		})
+		}, "redirect-test-id")
 		if err != nil {
 			t.Errorf("Unexpected redirect packet error without overflow: %v", err)
 		}
-		if mock.lastAddress.Hostname != "redirecthost" {
-			t.Errorf("Expected redirected host to be used for DN match, got %q", mock.lastAddress.Hostname)
+		if mock.lastAddress.TLSHostname != "redirecthost" {
+			t.Errorf("Expected redirected host to be used for DN match, got %q", mock.lastAddress.TLSHostname)
 		}
-		if mock.lastAddress.OriginHost != "originalhost" {
-			t.Errorf("Expected original host to be preserved as fallback, got %q", mock.lastAddress.OriginHost)
+		if mock.lastAddress.PreviousHostname != "originalhost" {
+			t.Errorf("Expected original host to be preserved as fallback, got %q", mock.lastAddress.PreviousHostname)
 		}
 		if mock.lastAddress.HTTPSProxy != "proxy.example.com" || mock.lastAddress.HTTPSProxyPort != 8080 {
 			t.Errorf("Expected proxy settings to be preserved, got %q:%d", mock.lastAddress.HTTPSProxy, mock.lastAddress.HTTPSProxyPort)
@@ -853,7 +848,7 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 		// mock redirect packet from server
 		data := []byte{0x0, 0xa, 0x0, 0x0, 0x5, 0x2, 0x0, 0x0, 0x1, 0x61}
 		// redirect packet overflow data
@@ -863,9 +858,9 @@ func TestConnectSubtests(t *testing.T) {
 		acceptpacket := []byte{0x0, 0x3d, 0x0, 0x0, 0x2, 0x0, 0x0, 0x0, 0x1, 0x3f, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0, 0x3d, 0x49, 0xa, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x20, 0x0, 0x0, 0x20, 0x0, 0x0, 0x0, 0x1a, 0x0, 0x0, 0x0, 0x4a, 0xef, 0x45, 0x83, 0x1b, 0x21, 0xd6, 0xe5, 0xc2, 0x70, 0x13, 0xd3, 0xc8, 0x6f, 0x67, 0x80}
 		mock.receivedData = append(mock.receivedData, acceptpacket...)
 		mock.recvPos = 0
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
-		})
+		err := connectForTest(ns, transport.Address{
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
+		}, "redirect-test-id")
 		if err != nil {
 			t.Errorf("Unexpected redirect packet error: %v", err)
 		}
@@ -875,8 +870,7 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=redirect_probe)))")
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 		ns.redirectCount = maxRedirectCount
 
 		redirectData := []byte("(ADDRESS=(PROTOCOL=tcp)(HOST=redirecthost)(PORT=1522))")
@@ -891,8 +885,8 @@ func TestConnectSubtests(t *testing.T) {
 		mock.receivedData = fullPacket
 		mock.recvPos = 0
 
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+		err := connectForTest(ns, transport.Address{
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		expectOracleErrorCode(t, err, oracleErrors.NetworkRetryLimitExceeded)
 	})
@@ -900,13 +894,12 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=freepdb1)))")
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 		// mock refuse packet buf from the server
 		mock.receivedData = []byte{0x0, 0x5f, 0x0, 0x0, 0x4, 0x0, 0x0, 0x0, 0x22, 0x0, 0x0, 0x53, 0x28, 0x44, 0x45, 0x53, 0x43, 0x52, 0x49, 0x50, 0x54, 0x49, 0x4f, 0x4e, 0x3d, 0x28, 0x54, 0x4d, 0x50, 0x3d, 0x29, 0x28, 0x56, 0x53, 0x4e, 0x4e, 0x55, 0x4d, 0x3d, 0x30, 0x29, 0x28, 0x45, 0x52, 0x52, 0x3d, 0x31, 0x32, 0x35, 0x31, 0x34, 0x29, 0x28, 0x45, 0x52, 0x52, 0x4f, 0x52, 0x5f, 0x53, 0x54, 0x41, 0x43, 0x4b, 0x3d, 0x28, 0x45, 0x52, 0x52, 0x4f, 0x52, 0x3d, 0x28, 0x43, 0x4f, 0x44, 0x45, 0x3d, 0x31, 0x32, 0x35, 0x31, 0x34, 0x29, 0x28, 0x45, 0x4d, 0x46, 0x49, 0x3d, 0x34, 0x29, 0x29, 0x29, 0x29}
 		mock.recvPos = 0
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+		err := connectForTest(ns, transport.Address{
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		expectOracleErrorCode(t, err, oracleErrors.InvalidServiceName)
 		ns.Disconnect(context.Background(), 0)
@@ -915,14 +908,13 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=freepdb1)))")
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 		refuseHdr := []byte{0x00, 0x0c, 0x00, 0x00, 0x04, 0x02, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00}
 		overflowPkt := []byte{0x00, 0x5d, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28, 0x44, 0x45, 0x53, 0x43, 0x52, 0x49, 0x50, 0x54, 0x49, 0x4f, 0x4e, 0x3d, 0x28, 0x54, 0x4d, 0x50, 0x3d, 0x29, 0x28, 0x56, 0x53, 0x4e, 0x4e, 0x55, 0x4d, 0x3d, 0x30, 0x29, 0x28, 0x45, 0x52, 0x52, 0x3d, 0x31, 0x32, 0x35, 0x31, 0x34, 0x29, 0x28, 0x45, 0x52, 0x52, 0x4f, 0x52, 0x5f, 0x53, 0x54, 0x41, 0x43, 0x4b, 0x3d, 0x28, 0x45, 0x52, 0x52, 0x4f, 0x52, 0x3d, 0x28, 0x43, 0x4f, 0x44, 0x45, 0x3d, 0x31, 0x32, 0x35, 0x31, 0x34, 0x29, 0x28, 0x45, 0x4d, 0x46, 0x49, 0x3d, 0x34, 0x29, 0x29, 0x29, 0x29}
 		mock.receivedData = append(refuseHdr, overflowPkt...)
 		mock.recvPos = 0
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+		err := connectForTest(ns, transport.Address{
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		expectOracleErrorCode(t, err, oracleErrors.InvalidServiceName)
 		ns.Disconnect(context.Background(), 0)
@@ -931,7 +923,7 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 		resendBuf := make([]byte, 10)
 		binary.BigEndian.PutUint16(resendBuf[0:2], 10)
 		resendBuf[4] = NSPTRS
@@ -939,13 +931,13 @@ func TestConnectSubtests(t *testing.T) {
 		mock.recvPos = 0
 		// Simulate connect flow
 		err := ns.transportConnect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		if err != nil {
 			t.Errorf("Unexpected transportConnect error: %v", err)
 		}
 		connectPkt := &connectPacket{}
-		connectPkt.marshal([]byte(option.ConnectString), ns.sAtts, NO_HEADER_FLAGS)
+		connectPkt.marshal([]byte(connectDescriptor), ns.sAtts, NO_HEADER_FLAGS)
 		err = ns.sendConnect(context.Background(), connectPkt)
 		if err != nil {
 			t.Errorf("Unexpected sendConnect error: %v", err)
@@ -975,7 +967,7 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 		unknownBuf := make([]byte, 10)
 		binary.BigEndian.PutUint16(unknownBuf[0:2], 10)
 		unknownBuf[4] = 99 // unknown type
@@ -983,13 +975,13 @@ func TestConnectSubtests(t *testing.T) {
 		mock.recvPos = 0
 		// Simulate connect flow
 		err := ns.transportConnect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		if err != nil {
 			t.Errorf("Unexpected transportConnect error: %v", err)
 		}
 		connectPkt := &connectPacket{}
-		connectPkt.marshal([]byte(option.ConnectString), ns.sAtts, NO_HEADER_FLAGS)
+		connectPkt.marshal([]byte(connectDescriptor), ns.sAtts, NO_HEADER_FLAGS)
 		err = ns.sendConnect(context.Background(), connectPkt)
 		if err != nil {
 			t.Errorf("Unexpected sendConnect error: %v", err)
@@ -1004,16 +996,16 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{receiveErr: fmt.Errorf("recv error")}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 		// Simulate connect flow
 		err := ns.transportConnect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		if err != nil {
 			t.Errorf("Unexpected transportConnect error: %v", err)
 		}
 		connectPkt := &connectPacket{}
-		connectPkt.marshal([]byte(option.ConnectString), ns.sAtts, NO_HEADER_FLAGS)
+		connectPkt.marshal([]byte(connectDescriptor), ns.sAtts, NO_HEADER_FLAGS)
 		err = ns.sendConnect(context.Background(), connectPkt)
 		if err != nil {
 			t.Errorf("Unexpected sendConnect error: %v", err)
@@ -1029,16 +1021,16 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{sendErr: fmt.Errorf("send error")}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 		// Simulate connect flow
 		err := ns.transportConnect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		if err != nil {
 			t.Errorf("Unexpected transportConnect error: %v", err)
 		}
 		connectPkt := &connectPacket{}
-		connectPkt.marshal([]byte(option.ConnectString), ns.sAtts, NO_HEADER_FLAGS)
+		connectPkt.marshal([]byte(connectDescriptor), ns.sAtts, NO_HEADER_FLAGS)
 		err = ns.sendConnect(context.Background(), connectPkt)
 		if err == nil || !strings.Contains(err.Error(), "send error") {
 			t.Errorf("Expected send connect error, got %v", err)
@@ -1049,13 +1041,12 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))")
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 
-		ns.sndBuf = make([]byte, ns.sAtts.sdu)
+		ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.sndDatapkt = &dataPacket{}
 		ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
-		ns.rcvBuf = make([]byte, ns.sAtts.sdu)
+		ns.rcvBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.rcvDatapkt = &dataPacket{}
 		ns.rcvDatapkt.marshal(ns.rcvBuf, ns.sAtts, 0)
 
@@ -1067,8 +1058,8 @@ func TestConnectSubtests(t *testing.T) {
 		mock.recvPos = 0
 		mock.disconnectErr = nil
 
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+		err := connectForTest(ns, transport.Address{
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		expectOracleErrorCode(t, err, oracleErrors.InvalidNetworkContextExpectedValue)
 	})
@@ -1077,13 +1068,12 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))")
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 
-		ns.sndBuf = make([]byte, ns.sAtts.sdu)
+		ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.sndDatapkt = &dataPacket{}
 		ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
-		ns.rcvBuf = make([]byte, ns.sAtts.sdu)
+		ns.rcvBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.rcvDatapkt = &dataPacket{}
 		ns.rcvDatapkt.marshal(ns.rcvBuf, ns.sAtts, 0)
 
@@ -1092,8 +1082,8 @@ func TestConnectSubtests(t *testing.T) {
 		mock.recvPos = 0
 		mock.disconnectErr = nil
 
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+		err := connectForTest(ns, transport.Address{
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		expectOracleErrorCode(t, err, oracleErrors.InvalidServiceName)
 	})
@@ -1102,13 +1092,12 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))")
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 
-		ns.sndBuf = make([]byte, ns.sAtts.sdu)
+		ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.sndDatapkt = &dataPacket{}
 		ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
-		ns.rcvBuf = make([]byte, ns.sAtts.sdu)
+		ns.rcvBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.rcvDatapkt = &dataPacket{}
 		ns.rcvDatapkt.marshal(ns.rcvBuf, ns.sAtts, 0)
 
@@ -1119,8 +1108,8 @@ func TestConnectSubtests(t *testing.T) {
 		mock.recvPos = 0
 		mock.disconnectErr = nil
 
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+		err := connectForTest(ns, transport.Address{
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		if err == nil || !strings.Contains(err.Error(), "EOF") {
 			t.Errorf("Expected handleRedirect error, got %v", err)
@@ -1131,13 +1120,12 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{sendErr: fmt.Errorf("send error")}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))")
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 
-		ns.sndBuf = make([]byte, ns.sAtts.sdu)
+		ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.sndDatapkt = &dataPacket{}
 		ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
-		ns.rcvBuf = make([]byte, ns.sAtts.sdu)
+		ns.rcvBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.rcvDatapkt = &dataPacket{}
 		ns.rcvDatapkt.marshal(ns.rcvBuf, ns.sAtts, 0)
 
@@ -1148,8 +1136,8 @@ func TestConnectSubtests(t *testing.T) {
 		mock.recvPos = 0
 		mock.disconnectErr = nil
 
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+		err := connectForTest(ns, transport.Address{
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		if err == nil || !strings.Contains(err.Error(), "send error") {
 			t.Errorf("Expected handleResend error, got %v", err)
@@ -1159,8 +1147,7 @@ func TestConnectSubtests(t *testing.T) {
 		mock := &mockNTAdapter{}
 		ns := newNetworkSession()
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{}, version: TNS_VERSION_MINIMUM, sdu: 8192}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))")
+		ns.sAtts = &sessionAtts{version: TNS_VERSION_MINIMUM, negotiatedSDU: 8192}
 
 		resendBuf := make([]byte, 8)
 		binary.BigEndian.PutUint16(resendBuf[0:2], 8)
@@ -1170,8 +1157,8 @@ func TestConnectSubtests(t *testing.T) {
 		}
 		mock.recvPos = 0
 
-		err := ns.connect(context.Background(), transport.Address{
-			Address: naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "localhost", Port: 1521},
+		err := connectForTest(ns, transport.Address{
+			DialHost: "localhost", Protocol: driverCommon.ProtocolTCP, Port: 1521,
 		})
 		expectOracleErrorCode(t, err, oracleErrors.NetworkRetryLimitExceeded)
 		if ns.resendCount != maxResendCount+1 {
@@ -1187,7 +1174,7 @@ func TestSend(t *testing.T) {
 	ns.connected = true
 	mock := &mockNTAdapter{}
 	ns.ntAdapter = mock
-	ns.sAtts = &sessionAtts{sdu: 20, largeSDU: false}
+	ns.sAtts = &sessionAtts{negotiatedSDU: 20, largeSDU: false}
 	ns.sndBuf = make([]byte, 20)
 	ns.sndDatapkt = &dataPacket{hdr: &header{}}
 	ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
@@ -1245,9 +1232,9 @@ func TestReset(t *testing.T) {
 		ns.connected = true
 		mock := &mockNTAdapter{}
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{largeSDU: false, sdu: 8192}
-		ns.rcvBuf = make([]byte, ns.sAtts.sdu)
-		ns.sndBuf = make([]byte, ns.sAtts.sdu)
+		ns.sAtts = &sessionAtts{largeSDU: false, negotiatedSDU: 8192}
+		ns.rcvBuf = make([]byte, ns.sAtts.sessionSDU())
+		ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.sndDatapkt = &dataPacket{}
 		ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
 		ns.rcvDatapkt = &dataPacket{offset: NSPDADAT, len: NSPDADAT}
@@ -1538,8 +1525,8 @@ func TestSendConnect(t *testing.T) {
 	ns := newNetworkSession()
 	mock := &mockNTAdapter{}
 	ns.ntAdapter = mock
-	ns.sAtts = &sessionAtts{sdu: 8192}
-	ns.sndBuf = make([]byte, ns.sAtts.sdu)
+	ns.sAtts = &sessionAtts{negotiatedSDU: 8192}
+	ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
 	ns.sndDatapkt = &dataPacket{}
 	ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
 	connectPkt := &connectPacket{overflow: false, buf: make([]byte, 100)}
@@ -2003,9 +1990,9 @@ func TestRecvPacket(t *testing.T) {
 		ns := newNetworkSession()
 		mock := &mockNTAdapter{}
 		ns.ntAdapter = mock
-		ns.sAtts = &sessionAtts{largeSDU: largeSDU, sdu: 8192}
-		ns.rcvBuf = make([]byte, ns.sAtts.sdu)
-		ns.sndBuf = make([]byte, ns.sAtts.sdu)
+		ns.sAtts = &sessionAtts{largeSDU: largeSDU, negotiatedSDU: 8192}
+		ns.rcvBuf = make([]byte, ns.sAtts.sessionSDU())
+		ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
 		return ns, mock
 	}
@@ -2102,34 +2089,31 @@ func TestRecvPacket(t *testing.T) {
 func TestRefuseArgs(t *testing.T) {
 	t.Parallel()
 	ns := newNetworkSession()
-	address := transport.Address{Address: naming.Address{Host: "host", Port: 1521}, Hostname: "hostname"}
-	ns.sAtts = &sessionAtts{nt: transport.NTattributes{Connectionid: "connid"}}
+	address := transport.Address{DialHost: "host", Port: 1521, TLSHostname: "hostname"}
 
 	tests := []struct {
 		name      string
-		cData     []byte
+		data      connectErrorData
 		errCode   string
 		wantLen   int
 		expectErr bool
 	}{
-		{"12514 Normal", []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))"), "12514", 4, false},
-		{"12514 Missing ServiceName", []byte("(DESCRIPTION=(CONNECT_DATA=()))"), "12514", 0, true},
-		{"12520 Normal", []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)(SERVER=dedicated)))"), "12520", 5, false},
-		{"12520 Missing Server", []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))"), "12520", 0, true},
-		{"12520 Missing ServiceName", []byte("(DESCRIPTION=(CONNECT_DATA=(SERVER=dedicated)))"), "12520", 0, true},
-		{"12521 Normal", []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)(INSTANCE_NAME=inst)))"), "12521", 5, false},
-		{"12521 Missing InstanceName", []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))"), "12521", 0, true},
-		{"12521 Missing ServiceName", []byte("(DESCRIPTION=(CONNECT_DATA=(INSTANCE_NAME=inst)))"), "12521", 0, true},
-		{"12505 Normal", []byte("(DESCRIPTION=(CONNECT_DATA=(SID=sid)))"), "12505", 4, false},
-		{"12505 Missing SID", []byte("(DESCRIPTION=(CONNECT_DATA=()))"), "12505", 0, true},
-		{"Unknown", []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))"), "unknown", 0, false},
-		{"Parse Error", []byte("invalid"), "12514", 0, true},
+		{name: "12514 Normal", data: connectErrorData{serviceName: "orcl"}, errCode: "12514", wantLen: 4},
+		{name: "12514 Missing ServiceName", errCode: "12514", expectErr: true},
+		{name: "12520 Normal", data: connectErrorData{serviceName: "orcl", serverType: "dedicated"}, errCode: "12520", wantLen: 5},
+		{name: "12520 Missing Server", data: connectErrorData{serviceName: "orcl"}, errCode: "12520", expectErr: true},
+		{name: "12520 Missing ServiceName", data: connectErrorData{serverType: "dedicated"}, errCode: "12520", expectErr: true},
+		{name: "12521 Normal", data: connectErrorData{serviceName: "orcl", instanceName: "inst"}, errCode: "12521", wantLen: 5},
+		{name: "12521 Missing InstanceName", data: connectErrorData{serviceName: "orcl"}, errCode: "12521", expectErr: true},
+		{name: "12521 Missing ServiceName", data: connectErrorData{instanceName: "inst"}, errCode: "12521", expectErr: true},
+		{name: "12505 Normal", data: connectErrorData{sid: "sid"}, errCode: "12505", wantLen: 4},
+		{name: "12505 Missing SID", errCode: "12505", expectErr: true},
+		{name: "Unknown", errCode: "unknown"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ns.cData = tt.cData
-			args, err := ns.refuseArgs(tt.errCode, address)
+			args, err := ns.refuseArgs(tt.errCode, address, "connid", tt.data)
 			if tt.expectErr {
 				if err == nil {
 					t.Errorf("Expected error but got nil")
@@ -2151,7 +2135,7 @@ func TestHandleRefuse(t *testing.T) {
 	t.Parallel()
 	setup := func() (*networkSession, *mockNTAdapter) {
 		ns := newNetworkSession()
-		ns.sAtts = &sessionAtts{nt: transport.NTattributes{Connectionid: "testconnid"}}
+		ns.sAtts = newSessionAtts()
 		mock := &mockNTAdapter{}
 		ns.ntAdapter = mock
 		ns.rcvBuf = make([]byte, 8192)
@@ -2160,29 +2144,26 @@ func TestHandleRefuse(t *testing.T) {
 	}
 	t.Run("UnknownCode", func(t *testing.T) {
 		ns, _ := setup()
-		address := transport.Address{Address: naming.Address{Host: "host", Port: 1521}}
+		address := transport.Address{DialHost: "host", Port: 1521}
 		p := &refusePacket{overflow: false, dataBuf: "(DESCRIPTION=(ERR=99999))"}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))")
-		err := ns.handleRefuse(context.Background(), p, address)
+		err := ns.handleRefuse(context.Background(), p, address, "connid", connectErrorData{serviceName: "orcl"})
 		expectOracleErrorCode(t, err, oracleErrors.ConnectionRefusedDetail)
 	})
 	t.Run("RecvErrorInOverflow", func(t *testing.T) {
 		ns, mock := setup()
 		mock.receiveErr = fmt.Errorf("recv error")
-		address := transport.Address{Address: naming.Address{Host: "host", Port: 1521}}
+		address := transport.Address{DialHost: "host", Port: 1521}
 		p := &refusePacket{overflow: true, dataBuf: "(DESCRIPTION=(ERR=12514))"}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))")
-		err := ns.handleRefuse(context.Background(), p, address)
+		err := ns.handleRefuse(context.Background(), p, address, "connid", connectErrorData{serviceName: "orcl"})
 		if err == nil || !strings.Contains(err.Error(), "recv error") {
 			t.Errorf("Expected recv error in overflow, got %v", err)
 		}
 	})
 	t.Run("ParseError", func(t *testing.T) {
 		ns, _ := setup()
-		address := transport.Address{Address: naming.Address{Host: "host", Port: 1521}}
+		address := transport.Address{DialHost: "host", Port: 1521}
 		p := &refusePacket{overflow: false, dataBuf: "invalid"}
-		ns.cData = []byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))")
-		err := ns.handleRefuse(context.Background(), p, address)
+		err := ns.handleRefuse(context.Background(), p, address, "connid", connectErrorData{serviceName: "orcl"})
 		expectOracleErrorCode(t, err, oracleErrors.RefuseDataParseFailed)
 	})
 }
@@ -2192,7 +2173,7 @@ func TestHandleResend(t *testing.T) {
 	t.Parallel()
 	t.Run("No SRN", func(t *testing.T) {
 		ns := newNetworkSession()
-		ns.sAtts = &sessionAtts{sdu: 8192}
+		ns.sAtts = &sessionAtts{negotiatedSDU: 8192}
 		ns.ntAdapter = &mockNTAdapter{}
 		connectPkt := &connectPacket{buf: make([]byte, 100)}
 		connectPkt.marshal([]byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))"), ns.sAtts, NO_HEADER_FLAGS)
@@ -2206,8 +2187,8 @@ func TestHandleResend(t *testing.T) {
 	t.Run("SendConnect Error", func(t *testing.T) {
 		ns := newNetworkSession()
 		ns.connected = true
-		ns.sAtts = &sessionAtts{sdu: 8192}
-		ns.sndBuf = make([]byte, ns.sAtts.sdu)
+		ns.sAtts = &sessionAtts{negotiatedSDU: 8192}
+		ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.sndDatapkt = &dataPacket{}
 		ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
 		mock := &mockNTAdapter{sendErr: fmt.Errorf("send error")}
@@ -2223,7 +2204,7 @@ func TestHandleResend(t *testing.T) {
 
 	t.Run("SRNOnNonTCPS", func(t *testing.T) {
 		ns := newNetworkSession()
-		ns.sAtts = &sessionAtts{sdu: 8192}
+		ns.sAtts = &sessionAtts{negotiatedSDU: 8192}
 		ns.ntAdapter = &mockNTAdapter{}
 		connectPkt := &connectPacket{buf: make([]byte, 100)}
 		if err := connectPkt.marshal([]byte("(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=orcl)))"), ns.sAtts, NO_HEADER_FLAGS); err != nil {
@@ -2236,7 +2217,7 @@ func TestHandleResend(t *testing.T) {
 
 	t.Run("SRNOnTCPS", func(t *testing.T) {
 		ns := newNetworkSession()
-		ns.sAtts = &sessionAtts{sdu: 8192}
+		ns.sAtts = &sessionAtts{negotiatedSDU: 8192}
 		mockTCPS := &mockNTTCPS{}
 		ns.ntAdapter = mockTCPS
 		connectPkt := &connectPacket{buf: make([]byte, 100)}
@@ -2271,8 +2252,8 @@ func TestCheckInbandNotification(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ns := newNetworkSession()
 			ns.controlPkt = &controlPacket{}
-			ns.sAtts = &sessionAtts{largeSDU: false, sdu: 8192}
-			ns.rcvBuf = make([]byte, ns.sAtts.sdu)
+			ns.sAtts = &sessionAtts{largeSDU: false, negotiatedSDU: 8192}
+			ns.rcvBuf = make([]byte, ns.sAtts.sessionSDU())
 			mock := &mockNTAdapter{receivedData: tt.mockData}
 			ns.ntAdapter = mock
 
@@ -2287,5 +2268,30 @@ func TestCheckInbandNotification(t *testing.T) {
 				t.Errorf("controlPkt not reset, Errno = %d", ns.controlPkt.errno)
 			}
 		})
+	}
+}
+
+func TestResolveRedirectAttempt(t *testing.T) {
+	config := oracleconfig.NewOracleDriverConfig()
+	config.ConnectionProperties.SendBufSize = 4096
+	ns := newNetworkSession()
+	ns.effectiveConfig = config
+
+	attempt, err := ns.resolveRedirectAttempt(context.Background(),
+		"(DESCRIPTION=(ADDRESS=(PROTOCOL=tcps)(HOST=192.0.2.88)(PORT=2484)))",
+		"redirect-test-id")
+	if err != nil {
+		t.Fatalf("resolveRedirectAttempt failed: %v", err)
+	}
+
+	options := attempt.GetTransportOptions()
+	if options.Protocol != driverCommon.ProtocolTCPS {
+		t.Errorf("protocol = %v, want %v", options.Protocol, driverCommon.ProtocolTCPS)
+	}
+	if options.Host != "192.0.2.88" || options.Port != 2484 {
+		t.Errorf("redirect target = %s:%d, want 192.0.2.88:2484", options.Host, options.Port)
+	}
+	if got := attempt.GetEffectiveConfig().ConnectionProperties.SendBufSize; got != 4096 {
+		t.Errorf("inherited send buffer size = %d, want 4096", got)
 	}
 }

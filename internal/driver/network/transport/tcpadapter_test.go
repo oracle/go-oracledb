@@ -50,7 +50,6 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
-	"github.com/oracle/go-oracledb/v26/internal/driver/network/naming"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -108,7 +107,7 @@ func TestNormalizeDialError_PreservesDNSTimeout(t *testing.T) {
 	dnsErr := &net.DNSError{Err: "i/o timeout", Name: "db.example.com", IsTimeout: true}
 	err := &net.OpError{Op: "dial", Net: "tcp", Err: dnsErr}
 
-	got := normalizeDialError(context.Background(), err, Address{}, "test-id")
+	got := normalizeDialError(context.Background(), err, Address{})
 	var gotDNSErr *net.DNSError
 	if !errors.As(got, &gotDNSErr) {
 		t.Fatalf("normalized error = %T, want an error wrapping *net.DNSError", got)
@@ -289,11 +288,9 @@ func TestNTTCPConnectThroughHTTPSProxyDialFailure(t *testing.T) {
 
 	nt := NewNTTCP(NTattributes{}, 1522)
 	err = nt.nTConnect(context.Background(), Address{
-		Address: naming.Address{
-			Protocol: driverCommon.ProtocolTCPS,
-			Host:     "dbhost",
-			Port:     1522,
-		},
+		Protocol:       driverCommon.ProtocolTCPS,
+		DialHost:       "dbhost",
+		Port:           1522,
 		HTTPSProxy:     "127.0.0.1",
 		HTTPSProxyPort: port,
 	})
@@ -324,11 +321,10 @@ func startTestProxy(t *testing.T, handler func(net.Conn) error) (Address, <-chan
 	t.Cleanup(func() { _ = listener.Close() })
 
 	return Address{
-		Address: naming.Address{
-			Protocol: driverCommon.ProtocolTCPS,
-			Host:     "dbhost",
-			Port:     1522,
-		},
+		Protocol:       driverCommon.ProtocolTCPS,
+		DialHost:       "dbhost",
+		TLSHostname:    "dbhost",
+		Port:           1522,
 		HTTPSProxy:     "127.0.0.1",
 		HTTPSProxyPort: listener.Addr().(*net.TCPAddr).Port,
 	}, result

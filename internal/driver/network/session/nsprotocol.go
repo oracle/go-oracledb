@@ -55,8 +55,8 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
-	"github.com/oracle/go-oracledb/v26/internal/driver/network/naming"
 	"github.com/oracle/go-oracledb/v26/internal/driver/network/transport"
+	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -86,22 +86,78 @@ type networkSession struct {
 	supportsFastAuth    bool
 	redirectCount       int
 	resendCount         int
-	sAtts               *sessionAtts
-	ntAdapter           transport.NTAdapter
-	cData               []byte
-	cDataNVPair         interface{}
-	sndDatapkt          *dataPacket
-	rcvDatapkt          *dataPacket
-	controlPkt          *controlPacket
-	byteOrder           driverCommon.ByteOrder
-	rcvBuf              []byte
-	sndBuf              []byte
-	pendingPacket       []byte // to store pushed back packet from CheckinbandNotification
-	resetInProgress     bool
-	cancelMu            sync.Mutex
-	inRead              bool
-	cancelState         cancellationState
-	cancelCtx           context.Context
+	// effectiveConfig is the resolved configuration of the attempt that opened
+	// this session. Listener redirects inherit it before applying redirect
+	// DESCRIPTION and ADDRESS settings.
+	effectiveConfig *oracleconfig.OracleDriverConfig
+	// attempt lets a successful ACCEPT publish the negotiated SDU to the
+	// attempt config that the connector later passes to the driver.
+	attempt         *oracleconfig.ConnectionAttempt
+	sAtts           *sessionAtts
+	ntAdapter       transport.NTAdapter
+	cDataNVPair     interface{}
+	sndDatapkt      *dataPacket
+	rcvDatapkt      *dataPacket
+	controlPkt      *controlPacket
+	byteOrder       driverCommon.ByteOrder
+	rcvBuf          []byte
+	sndBuf          []byte
+	pendingPacket   []byte // to store pushed back packet from CheckinbandNotification
+	resetInProgress bool
+	cancelMu        sync.Mutex
+	inRead          bool
+	cancelState     cancellationState
+	cancelCtx       context.Context
+}
+
+// connectRequest carries CONNECT packet data for one handshake. It remains
+// local to connect and is never retained by networkSession.
+type connectRequest struct {
+	// descriptor is the serialized TNS DESCRIPTION sent in the CONNECT packet.
+	// It is also used as the connect-data fallback when a redirect omits one.
+	descriptor []byte
+	// connectionID is the resolved Oracle connection identifier for this
+	// handshake. It is used in CONNECT_DATA and listener refusal messages.
+	connectionID string
+	// errorData contains resolved CONNECT_DATA values used only to format Oracle
+	// listener refusal errors. These values are not transmitted in the packet.
+	errorData connectErrorData
+}
+
+func (cr connectRequest) String() string {
+	return fmt.Sprintf("connectRequest {descriptor:%s, connectionID: %s}",
+		string(cr.descriptor), cr.connectionID)
+}
+
+// connectErrorData contains CONNECT_DATA values needed in localized listener
+// refusal messages.
+type connectErrorData struct {
+	// serviceName is the requested Oracle service name, when one is set.
+	serviceName string
+	// serverType is the requested server mode, such as DEDICATED or POOLED.
+	serverType string
+	// instanceName is the requested Oracle instance name, when one is set.
+	instanceName string
+	// sid is the requested Oracle system identifier, when one is set.
+	sid string
+}
+
+// refusalDataFromAttempt extracts the resolved CONNECT_DATA values used by
+// localized listener refusal messages.
+//
+// Input:
+//   - attempt: fully resolved connection attempt containing effective CONNECT_DATA.
+//
+// Output:
+//   - connectErrorData: the service, server mode, instance, and SID values.
+func refusalDataFromAttempt(attempt *oracleconfig.ConnectionAttempt) connectErrorData {
+	data := attempt.GetConnectData()
+	return connectErrorData{
+		serviceName:  data.ServiceName,
+		serverType:   data.Server,
+		instanceName: data.InstanceName,
+		sid:          data.SID,
+	}
 }
 
 // cidSanitizer prevents OS-provided CID values from changing the naming structure.
@@ -117,21 +173,16 @@ func sanitizeCIDValue(v string) string {
 }
 
 // buildCIDNode creates the Oracle Net client identifier nested under CONNECT_DATA.
-func buildCIDNode() naming.Node {
-	return naming.Node{
+func buildCIDNode() oracleconfig.Node {
+	return oracleconfig.Node{
 		Name: "CID",
-		Children: []naming.Node{
+		Children: []oracleconfig.Node{
 			{Name: "PROGRAM", Value: sanitizeCIDValue(common.ProgramName)},
 			{Name: "HOST", Value: sanitizeCIDValue(common.HostName)},
 			{Name: "USER", Value: sanitizeCIDValue(common.UserName)},
 		},
 	}
 }
-
-// cachedCIDNode is initialized once when this package is loaded from the
-// process metadata initialized by common. Connection attempts reuse this
-// immutable process-level CID node.
-var cachedCIDNode = buildCIDNode()
 
 const (
 	maxRedirectCount = 4
@@ -196,14 +247,14 @@ func remoteTCPAddrFromConn(remoteAddr net.Addr) *net.TCPAddr {
 
 // transportConnect establishes the transport-level connection
 func (ns *networkSession) transportConnect(ctx context.Context, address transport.Address) error {
-	if address.Protocol == driverCommon.ProtocolTCP && (address.HTTPSProxy != "" || ns.sAtts.nt.HttpsProxy != "") {
+	if address.Protocol == driverCommon.ProtocolTCP && address.HTTPSProxy != "" {
 		return common.NewOracleError(oracleErrors.HTTPSProxyRequiresTCPS, nil)
 	}
 	if ns.ntAdapter == nil {
 		if address.Protocol == driverCommon.ProtocolTCP {
-			ns.ntAdapter = transport.NewNTTCP(ns.sAtts.nt, TCP_DEFAULT_PORT)
+			ns.ntAdapter = transport.NewNTTCP(transport.NTattributes{}, TCP_DEFAULT_PORT)
 		} else if address.Protocol == driverCommon.ProtocolTCPS {
-			ns.ntAdapter = transport.NewNTTCPS(ns.sAtts.nt)
+			ns.ntAdapter = transport.NewNTTCPS(transport.NTattributes{})
 		}
 	}
 	err := ns.ntAdapter.Connect(ctx, address)
@@ -213,19 +264,14 @@ func (ns *networkSession) transportConnect(ctx context.Context, address transpor
 		// reach this point. When a proxy is configured, the failure may belong
 		// to the proxy rather than the database endpoint, so do not cache the
 		// database address as down.
-		proxyConfigured := address.HTTPSProxy != "" || ns.sAtts.nt.HttpsProxy != ""
-		if !proxyConfigured && isDownHostError(ctx, err) {
-			key := address.ResolvedIP
-			if key == "" {
-				key = address.Host
-			}
-			naming.MarkDownHost(key)
+		if address.HTTPSProxy == "" && isDownHostError(ctx, err) {
+			driverCommon.MarkDownHost(address.DialHost)
 		}
 		return err
 	}
 	//initializes sndDatapkt with SDU size
-	ns.sndBuf = make([]byte, ns.sAtts.sdu)
-	ns.rcvBuf = make([]byte, ns.sAtts.sdu)
+	ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
+	ns.rcvBuf = make([]byte, ns.sAtts.sessionSDU())
 
 	err = ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
 	if err != nil {
@@ -304,9 +350,8 @@ func (ns *networkSession) handleAccept(ctx context.Context, p *acceptPacket) err
 		tlsadapter.Clear()
 	}
 	ns.connected = true
-	ns.cData = nil
-	ns.sndBuf = make([]byte, ns.sAtts.sdu)
-	ns.rcvBuf = make([]byte, ns.sAtts.sdu)
+	ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
+	ns.rcvBuf = make([]byte, ns.sAtts.sessionSDU())
 	ns.controlPkt = &controlPacket{}
 	err := ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
 	if err != nil {
@@ -318,56 +363,50 @@ func (ns *networkSession) handleAccept(ctx context.Context, p *acceptPacket) err
 		return common.NewOracleError(oracleErrors.UnsupportedFeature, nil,
 			"Native Network Encryption and Data Integrity")
 	}
+	if ns.attempt != nil {
+		ns.attempt.SetNegotiatedSDU(ns.sAtts.negotiatedSDU)
+	}
 	return nil
 }
 
 // refuseArgs collects the placeholder values needed to format the
 // localized message for a specific ORA code.
-func (ns *networkSession) refuseArgs(errCode string, address transport.Address) ([]any, error) {
-	// Parse ns.cData to extract service_name, host, port
-	cDataStr := string(ns.cData)
-	cDataNode, err := naming.Parse(cDataStr)
-	if err != nil {
-		return nil, err
+func (ns *networkSession) refuseArgs(errCode string, address transport.Address, connectionID string, data connectErrorData) ([]any, error) {
+	missingValue := func(name string) error {
+		return fmt.Errorf("resolved CONNECT_DATA is missing %s", name)
 	}
 	switch errCode {
 	case "12514":
-		serviceName, err := cDataNode.GetValue("DESCRIPTION/CONNECT_DATA/SERVICE_NAME")
-		if err != nil {
-			return nil, err
+		if data.serviceName == "" {
+			return nil, missingValue("SERVICE_NAME")
 		}
-		return []any{serviceName, address.Host, address.Port, ns.sAtts.nt.Connectionid}, nil
+		return []any{data.serviceName, address.DialHost, address.Port, connectionID}, nil
 	case "12520":
-		serverType, err := cDataNode.GetValue("DESCRIPTION/CONNECT_DATA/SERVER")
-		if err != nil {
-			return nil, err
+		if data.serverType == "" {
+			return nil, missingValue("SERVER")
 		}
-		serviceName, err := cDataNode.GetValue("DESCRIPTION/CONNECT_DATA/SERVICE_NAME")
-		if err != nil {
-			return nil, err
+		if data.serviceName == "" {
+			return nil, missingValue("SERVICE_NAME")
 		}
-		return []any{serverType, serviceName, address.Host, address.Port, ns.sAtts.nt.Connectionid}, nil
+		return []any{data.serverType, data.serviceName, address.DialHost, address.Port, connectionID}, nil
 	case "12521":
-		instanceName, err := cDataNode.GetValue("DESCRIPTION/CONNECT_DATA/INSTANCE_NAME")
-		if err != nil {
-			return nil, err
+		if data.instanceName == "" {
+			return nil, missingValue("INSTANCE_NAME")
 		}
-		serviceName, err := cDataNode.GetValue("DESCRIPTION/CONNECT_DATA/SERVICE_NAME")
-		if err != nil {
-			return nil, err
+		if data.serviceName == "" {
+			return nil, missingValue("SERVICE_NAME")
 		}
-		return []any{instanceName, serviceName, address.Host, address.Port, ns.sAtts.nt.Connectionid}, nil
+		return []any{data.instanceName, data.serviceName, address.DialHost, address.Port, connectionID}, nil
 	case "12505":
-		sid, err := cDataNode.GetValue("DESCRIPTION/CONNECT_DATA/SID")
-		if err != nil {
-			return nil, err
+		if data.sid == "" {
+			return nil, missingValue("SID")
 		}
-		return []any{sid, address.Host, address.Port, ns.sAtts.nt.Connectionid}, nil
+		return []any{data.sid, address.DialHost, address.Port, connectionID}, nil
 	default:
 		return nil, nil
 	}
 }
-func (ns *networkSession) handleRefuse(ctx context.Context, p *refusePacket, address transport.Address) error {
+func (ns *networkSession) handleRefuse(ctx context.Context, p *refusePacket, address transport.Address, connectionID string, errorData connectErrorData) error {
 	if p.overflow {
 		_, err := ns.recvPacket(ctx)
 		if err != nil {
@@ -376,7 +415,7 @@ func (ns *networkSession) handleRefuse(ctx context.Context, p *refusePacket, add
 		}
 		p.dataBuf = string(ns.rcvDatapkt.buf[ns.rcvDatapkt.offset:ns.rcvDatapkt.len])
 	}
-	refuseNode, err := naming.Parse(p.dataBuf)
+	refuseNode, err := oracleconfig.ParseConnectorDescriptor(string(p.dataBuf))
 	if err != nil {
 		return common.NewOracleError(oracleErrors.RefuseDataParseFailed, err)
 	}
@@ -389,14 +428,14 @@ func (ns *networkSession) handleRefuse(ctx context.Context, p *refusePacket, add
 		return common.NewOracleError(oracleErrors.ConnectionRefusedDetail, nil, errCode, p.userReason, p.systemReason)
 	}
 
-	args, err := ns.refuseArgs(errCode, address)
+	args, err := ns.refuseArgs(errCode, address, connectionID, errorData)
 	if err != nil {
 		return err
 	}
 	return common.NewOracleError(mappedCode, nil, args...)
 }
 
-func (ns *networkSession) handleRedirect(ctx context.Context, p *redirectPacket, address transport.Address) error {
+func (ns *networkSession) handleRedirect(ctx context.Context, p *redirectPacket, address transport.Address, connectionID string, originalConnectData []byte) error {
 	ns.redirectCount++
 	if ns.redirectCount > maxRedirectCount {
 		return common.NewOracleError(oracleErrors.NetworkRetryLimitExceeded, nil, "redirects", maxRedirectCount)
@@ -419,42 +458,40 @@ func (ns *networkSession) handleRedirect(ctx context.Context, p *redirectPacket,
 		}
 	} else {
 		addrStr = string(p.dataBuf)
-		redirectConnectData = ns.cData
+		redirectConnectData = originalConnectData
 	}
-	redirAddressNode, err := naming.Parse(addrStr)
+	redirectAttempt, err := ns.resolveRedirectAttempt(ctx, addrStr, connectionID)
 	if err != nil {
 		return err
 	}
-	oldhostname := address.Hostname
-	redirCtx, err := naming.ExtractConnectionContext(redirAddressNode)
-	if err != nil {
-		return err
-	}
-	iter := naming.NewConnectionIterator(ctx, redirAddressNode, redirCtx)
-
-	if iter.HasNext() {
-		redirOption := iter.Next()
-		redirOption.Address.OriginHost = oldhostname
-		hostToBeUsed := redirOption.Address.Host
-		if redirOption.Address.ResolvedIP != "" {
-			hostToBeUsed = redirOption.Address.ResolvedIP
-		}
+	oldHostname := address.TLSHostname
+	if redirectAttempt != nil {
+		redirectOptions := redirectAttempt.GetTransportOptions()
+		redirectAccessPoint := redirectAttempt.GetAccessPoint()
 		newAddress := transport.Address{
-			Address: naming.Address{
-				Host:           hostToBeUsed,
-				Port:           redirOption.Address.Port,
-				Protocol:       redirOption.Address.Protocol,
-				HTTPSProxy:     address.HTTPSProxy,
-				HTTPSProxyPort: address.HTTPSProxyPort,
-				OriginHost:     oldhostname,
-				ResolvedIP:     redirOption.Address.ResolvedIP,
-			},
-			Hostname:       redirOption.Address.Host,
-			HTTPSProxy:     address.HTTPSProxy,
-			HTTPSProxyPort: address.HTTPSProxyPort,
+			DialHost:         redirectOptions.Host,
+			Port:             redirectOptions.Port,
+			Protocol:         redirectOptions.Protocol,
+			TLSHostname:      redirectAccessPoint.Host,
+			PreviousHostname: oldHostname,
+			HTTPSProxy:       address.HTTPSProxy,
+			HTTPSProxyPort:   address.HTTPSProxyPort,
 		}
 		ns.ntAdapter.Disconnect()
 		ns.connected = false
+		// The redirect DESCRIPTION can override transport settings such as TLS,
+		// timeouts, and socket buffers. Keep negotiated Oracle Net state, but
+		// rebuild the adapter from this selected redirect attempt.
+		ns.sAtts.setFrom(redirectOptions)
+		attributes, err := ns.sAtts.prepare(redirectOptions.Protocol)
+		if err != nil {
+			return err
+		}
+		if redirectOptions.Protocol != driverCommon.ProtocolTCP && redirectOptions.Protocol != driverCommon.ProtocolTCPS {
+			return common.NewOracleError(oracleErrors.InvalidNetworkContextExpectedValue, nil, "protocol", "TCP or TCPS", redirectOptions.Protocol)
+		}
+		ns.ntAdapter = transport.ReconfigureAdapter(ns.ntAdapter, redirectOptions.Protocol, attributes, TCP_DEFAULT_PORT)
+		ns.effectiveConfig = redirectAttempt.GetEffectiveConfig()
 		err = ns.transportConnect(ctx, newAddress)
 		if err != nil {
 			return err
@@ -462,7 +499,7 @@ func (ns *networkSession) handleRedirect(ctx context.Context, p *redirectPacket,
 		ns.connected = true
 		connectPkt := &connectPacket{}
 		//initializes sndDatapkt with SDU size
-		ns.sndBuf = make([]byte, ns.sAtts.sdu)
+		ns.sndBuf = make([]byte, ns.sAtts.sessionSDU())
 		ns.sndDatapkt.marshal(ns.sndBuf, ns.sAtts, 0)
 		connectPkt.marshal(redirectConnectData, ns.sAtts, NSPFRDR)
 		err = ns.sendConnect(ctx, connectPkt)
@@ -472,6 +509,28 @@ func (ns *networkSession) handleRedirect(ctx context.Context, p *redirectPacket,
 		return nil // continue the loop
 	}
 	return common.NewOracleError(oracleErrors.RedirectAddressMissing, nil)
+}
+
+// resolveRedirectAttempt turns the listener's redirect descriptor into the
+// first resolved attempt. The redirect packet's CONNECT_DATA is handled by
+// handleRedirect separately because it may be carried outside the descriptor.
+func (ns *networkSession) resolveRedirectAttempt(ctx context.Context, descriptor, connectionID string) (*oracleconfig.ConnectionAttempt, error) {
+	strategy, err := oracleconfig.HandleRedirectDsn(descriptor, ns.effectiveConfig)
+	if err != nil {
+		return nil, err
+	}
+	iterator, err := strategy.NewConnectionAttemptIterator(ctx, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	attempt, err := iterator.Next()
+	if err == io.EOF {
+		return nil, common.NewOracleError(oracleErrors.RedirectAddressMissing, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return attempt, nil
 }
 
 func (ns *networkSession) handleResend(ctx context.Context, p *resendPacket, connectPkt *connectPacket) error {
@@ -497,15 +556,17 @@ func (ns *networkSession) handleResend(ctx context.Context, p *resendPacket, con
 	}
 	return nil // continue the loop
 }
-
-func (ns *networkSession) connect(ctx context.Context, address transport.Address) error {
+func (ns *networkSession) connect(ctx context.Context, address transport.Address, request connectRequest) error {
 	var err error
+
+	common.OdlT("NS").Info("connect", "address", address.String(), "request", request.String())
+
 	err = ns.transportConnect(ctx, address)
 	if err != nil {
 		return err
 	}
 	connectPkt := &connectPacket{}
-	connectPkt.marshal(ns.cData, ns.sAtts, NO_HEADER_FLAGS)
+	connectPkt.marshal(request.descriptor, ns.sAtts, NO_HEADER_FLAGS)
 	err = ns.sendConnect(ctx, connectPkt)
 	if err != nil {
 		if disconnectErr := ns.Disconnect(ctx, 0); disconnectErr != nil {
@@ -532,13 +593,13 @@ func (ns *networkSession) connect(ctx context.Context, address transport.Address
 			}
 			return nil
 		case *refusePacket:
-			err = ns.handleRefuse(ctx, p, address)
+			err = ns.handleRefuse(ctx, p, address, request.connectionID, request.errorData)
 			if disconnectErr := ns.Disconnect(ctx, 0); disconnectErr != nil {
 				return disconnectErr
 			}
 			return err
 		case *redirectPacket:
-			err = ns.handleRedirect(ctx, p, address)
+			err = ns.handleRedirect(ctx, p, address, request.connectionID, request.descriptor)
 			if err != nil {
 				if disconnectErr := ns.Disconnect(ctx, 0); disconnectErr != nil {
 					return disconnectErr
@@ -568,68 +629,73 @@ func (ns *networkSession) connect(ctx context.Context, address transport.Address
 		}
 	}
 }
-func ConnectToOption(ctx context.Context, option *naming.ConnectionOption) (driverCommon.NetworkSession, error) {
-	return ConnectToOptionWithConnectionID(ctx, option, "")
-}
-func ConnectToOptionWithConnectionID(ctx context.Context, option *naming.ConnectionOption, connectionID string) (driverCommon.NetworkSession, error) {
+
+// ConnectToAttempt opens the transport and sends the Oracle Net CONNECT packet
+// for one fully resolved connection attempt.
+//
+// Input:
+//   - ctx: context controlling transport establishment and cancellation.
+//   - attempt: resolved endpoint, connection identifier, effective transport
+//     settings, and connect data selected by ConnectionAttemptIterator.
+//
+// Output:
+//   - driverCommon.NetworkSession: open network session ready for the Oracle Net
+//     handshake to continue.
+//   - error: invalid attempt data, TLS preparation, or transport establishment error.
+func ConnectToAttempt(ctx context.Context, attempt *oracleconfig.ConnectionAttempt) (driverCommon.NetworkSession, error) {
+
+	// Step 1: initialize network attributes from the resolved attempt so TLS,
+	// timeouts, buffers, compression, and proxy settings match the chosen target.
+	options := attempt.GetTransportOptions()
 	ns := newNetworkSession()
-	addressOption := option.Address
-	description := option.Description
-
-	portToBeUsed := addressOption.Port
-	if addressOption.Port == 0 {
-		common.Odl.Fine("no port specified, fall-back to default", "port", TCP_DEFAULT_PORT)
-		portToBeUsed = TCP_DEFAULT_PORT
-	}
-
-	ns.sAtts = newSessionAtts(connectionID)
-	if description != nil {
-		ns.sAtts.setFrom(description)
-	}
-	err := ns.sAtts.prepare(addressOption.Protocol)
+	ns.effectiveConfig = attempt.GetEffectiveConfig()
+	ns.attempt = attempt
+	ns.sAtts = newSessionAtts()
+	ns.sAtts.setFrom(options)
+	attributes, err := ns.sAtts.prepare(options.Protocol)
 	if err != nil {
 		return nil, err
 	}
-	connectStr := option.ConnectString
-	root, err := naming.Parse(connectStr)
-	if err != nil {
-		return nil, err
+	if options.Protocol == driverCommon.ProtocolTCP {
+		ns.ntAdapter = transport.NewNTTCP(attributes, TCP_DEFAULT_PORT)
+	} else if options.Protocol == driverCommon.ProtocolTCPS {
+		ns.ntAdapter = transport.NewNTTCPS(attributes)
 	}
-	connectData, err := root.GetNode("DESCRIPTION/CONNECT_DATA")
-	if err != nil {
-		root.Children = append(root.Children, naming.Node{Name: "CONNECT_DATA"})
-		connectData = &root.Children[len(root.Children)-1]
-	}
-	connectData.Children = append(connectData.Children, cachedCIDNode)
-	connIDNode := naming.Node{Name: "CONNECTION_ID", Value: ns.sAtts.nt.Connectionid}
-	connectData.Children = append(connectData.Children, connIDNode)
-	newConnectStr := root.ToString()
-	ns.cData = []byte(newConnectStr)
 
-	hostToBeUsed := addressOption.Host
-	if addressOption.ResolvedIP != "" {
-		hostToBeUsed = addressOption.ResolvedIP
+	// Step 2: serialize CONNECT_DATA from this resolved attempt and add the
+	// generated client and connection identifiers without reparsing its descriptor.
+	request := connectRequest{
+		descriptor: []byte(attempt.GetConnectDescriptorWithClientInfo(
+			sanitizeCIDValue(common.ProgramName),
+			sanitizeCIDValue(common.HostName),
+			sanitizeCIDValue(common.UserName),
+		)),
+		connectionID: attempt.GetConnectionID(),
+		errorData:    refusalDataFromAttempt(attempt),
+	}
+
+	// Step 3: construct the socket destination from the same attempt and open
+	// the transport. The descriptor and socket therefore refer to one target.
+	accessPoint := attempt.GetAccessPoint()
+	port := options.Port
+	if port == 0 {
+		port = TCP_DEFAULT_PORT
 	}
 	address := transport.Address{
-		Address: naming.Address{
-			Host:           hostToBeUsed,
-			Port:           portToBeUsed,
-			Protocol:       addressOption.Protocol,
-			ResolvedIP:     addressOption.ResolvedIP,
-			HTTPSProxy:     addressOption.HTTPSProxy,
-			HTTPSProxyPort: addressOption.HTTPSProxyPort,
-		},
-		Hostname:       addressOption.Host,
-		HTTPSProxy:     addressOption.HTTPSProxy,
-		HTTPSProxyPort: addressOption.HTTPSProxyPort,
+		DialHost:       options.Host,
+		Port:           port,
+		Protocol:       options.Protocol,
+		TLSHostname:    accessPoint.Host,
+		HTTPSProxy:     options.HTTPSProxy,
+		HTTPSProxyPort: options.HTTPSProxyPort,
 	}
 
-	err = ns.connect(ctx, address)
-	if err != nil {
+	common.OdlT("NSPROTOCOL").Debug("connecting", "address", address)
+
+	if err := ns.connect(ctx, address, request); err != nil {
 		return nil, err
 	}
 	return ns, nil
-
 }
 
 // SendConnect sends the NSPTCN connect packet

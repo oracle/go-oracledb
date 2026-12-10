@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.branch }}
       - uses: ./.github/actions/setup-go-env
       - uses: ./.github/actions/list-go-packages
         id: go-packages
@@ -70,6 +72,8 @@ jobs:
       timeout-minutes: 10
       steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          with:
+            ref: ${{ github.event.inputs.branch }}
         - uses: ./.github/actions/setup-go-env
         - uses: ./.github/actions/list-go-packages
           id: go-packages
@@ -90,7 +94,7 @@ jobs:
             database-protocol: ${{ steps.create_database.outputs.database_protocol }}
             database-user: ${{ steps.create_database.outputs.database_user }}
             database-password: ${{ steps.create_database.outputs.database_password }}
-        - run: go test -parallel=10  -shuffle=on -v ${{ steps.go-packages.outputs.packages }}  -run TestCategoryExecutor  -driver.config.filename=${{ github.workspace }}/go-driver-config.json -driver.config.name=pipeline_test  -test.category="robustness" -test.category="stress"
+        - run: go test -parallel=10  -shuffle=on -v ${{ steps.go-packages.outputs.packages }}  -run TestCategoryExecutor  -driver.config.filename=${{ github.workspace }}/go-driver-config.json -driver.config.name=pipeline_test  -test.category="robustness,stress"
         - uses: oracle-actions/setup-testpilot@ad55a0d7294112c44a9cc9a38f4b3d293da8fcf0 # 1.0.31
           if: always()
           with:
