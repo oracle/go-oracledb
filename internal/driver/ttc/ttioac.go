@@ -280,6 +280,10 @@ func newTTIOacRefCursor(maxLength driverCommon.UB4) driverCommon.Marshallable {
 
 // newTTIOacBoolV17 creates an OAC descriptor for pre-native-boolean representations that are sent as NUMBER values.
 func newTTIOacBoolV17(maxLength driverCommon.UB4) driverCommon.Marshallable {
+	if maxLength == 0 {
+		// A typed NULL has no payload but still needs a NUMBER bind buffer.
+		maxLength = converters.MaxBoolLength
+	}
 	return newTTIoac(DtyNum, maxLength)
 }
 

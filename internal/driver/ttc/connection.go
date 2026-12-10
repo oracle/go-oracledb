@@ -472,13 +472,21 @@ func checkNamedValue(nv *driver.NamedValue) error {
 		_, err := driver.DefaultParameterConverter.ConvertValue(out.Dest)
 		return err
 	}
-	// Keep unsigned values that database/sql cannot fit in int64.
+	// Retain type information that database/sql would discard for nil pointers
+	// and preserve unsigned values that cannot fit in int64.
 	for value := reflect.ValueOf(nv.Value); value.IsValid(); value = value.Elem() {
 		if _, ok := value.Interface().(driver.Valuer); ok {
 			return driver.ErrSkip
 		}
 		switch value.Kind() {
 		case reflect.Pointer:
+			if value.IsNil() {
+				if t := nullInputType(value.Type()); t != nil {
+					nv.Value = typedNull{goType: t}
+					return nil
+				}
+				return driver.ErrSkip
+			}
 			continue
 		case reflect.Uint, reflect.Uint64:
 			if u := value.Uint(); u > math.MaxInt64 {

@@ -173,6 +173,52 @@ type bindValueMetadata struct {
 	isOutOnly bool
 }
 
+// typedNull carries an input datatype across database/sql argument conversion.
+type typedNull struct {
+	goType reflect.Type
+}
+
+// nullInputType resolves a nil pointer to an input codec.
+func nullInputType(t reflect.Type) reflect.Type {
+	var seen map[reflect.Type]bool
+	for t.Kind() == reflect.Pointer {
+		if t.Implements(reflect.TypeFor[driver.Valuer]()) {
+			return nil
+		}
+		if t.Name() != "" {
+			// A defined pointer type can point back to itself.
+			if seen[t] {
+				return nil
+			}
+			if seen == nil {
+				seen = make(map[reflect.Type]bool)
+			}
+			seen[t] = true
+		}
+		t = t.Elem()
+	}
+	// Preserve native bind types such as LONG RAW and VECTOR before the kind fallback.
+	if len(EncoderRegistry.getCandidates(encoderKey{goType: t})) != 0 {
+		return t
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return reflect.TypeFor[int64]()
+	case reflect.Float32, reflect.Float64:
+		return reflect.TypeFor[float64]()
+	case reflect.String:
+		return reflect.TypeFor[string]()
+	case reflect.Bool:
+		return reflect.TypeFor[bool]()
+	case reflect.Slice:
+		if t.Elem().Kind() == reflect.Uint8 {
+			return reflect.TypeFor[[]byte]()
+		}
+	}
+	return nil
+}
+
 // isLongBindType reports whether a normalized bind type is LONG or LONG RAW.
 // The classification is based only on the declared Go type.
 func isLongBindType(goType reflect.Type) bool {
@@ -188,8 +234,7 @@ Description:
     whether the bind is OUT-only or IN/OUT.
   - Dereferences pointer values so encoder and bind OAC registries can match on the
     underlying concrete Go type instead of the pointer type.
-  - Converts nil pointers into a nil value with no Go type so downstream lookup logic
-    can handle null binds consistently.
+  - Retains the input datatype of typed NULL binds for descriptor lookup.
 
 Parameters:
   - bindValue: the raw bind value supplied by statement execution code.
@@ -206,6 +251,9 @@ func extractBindValueMetadata(bindValue driver.Value) bindValueMetadata {
 // that an encoder receives. The metadata is retained by outgoing RXD messages;
 // the value is used only while encoding their payloads.
 func normalizeBindValue(bindValue driver.Value) (bindValueMetadata, driver.Value) {
+	if null, ok := bindValue.(typedNull); ok {
+		return bindValueMetadata{goType: null.goType, isNull: true}, nil
+	}
 	n := bindValueMetadata{
 		goType: reflect.TypeOf(bindValue),
 	}

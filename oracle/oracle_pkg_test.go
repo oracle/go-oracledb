@@ -291,6 +291,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_TRIGGER_GormTest", Categories: "functional", Exclusive: false, Fn: TestDriver_TRIGGER_GormTest},
 
 	{Name: "TestDriver_SQLNullTypes_BindInputs", Categories: "functional", Exclusive: false, Fn: TestDriver_SQLNullTypes_BindInputs},
+	{Name: "TestDriver_SQLNullTypes_TypedNilPointerUnionAll", Categories: "functional", Exclusive: false, Fn: TestDriver_SQLNullTypes_TypedNilPointerUnionAll},
 	{Name: "TestDriver_SQLNullTypes_DMLReturning_OutDest", Categories: "functional", Exclusive: false, Fn: TestDriver_SQLNullTypes_DMLReturning_OutDest},
 	{Name: "TestDriver_SQLNullTypes_PLSQL_InOut", Categories: "functional", Exclusive: false, Fn: TestDriver_SQLNullTypes_PLSQL_InOut},
 	{Name: "TestDriver_SQLNullTypes_PLSQL_InOut_UsingSetupObjects", Categories: "functional", Exclusive: false, Fn: TestDriver_SQLNullTypes_PLSQL_InOut_UsingSetupObjects},
