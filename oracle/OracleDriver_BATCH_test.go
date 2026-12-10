@@ -8,9 +8,12 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
 // openBatchTestDB passes credentials separately so passwords containing '@'
@@ -226,6 +229,63 @@ func TestBatchRowErrors(t *testing.T) {
 	var count int
 	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("connection reuse: count=%d err=%v", count, err)
+	}
+}
+
+// TestBatchReturningMixedReuse checks ordinary and batch RETURNING on one prepared statement,
+// including reuse after a batch row error.
+func TestBatchReturningMixedReuse(t *testing.T) {
+	db := openBatchTestDB(t)
+	ctx := context.Background()
+	table := createObjectName("batch_return_reuse")
+	if _, err := db.ExecContext(ctx, "CREATE TABLE "+table+" (id NUMBER PRIMARY KEY, name VARCHAR2(50))"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.ExecContext(context.Background(), "DROP TABLE "+table+" PURGE"); err != nil {
+			t.Errorf("drop test table: %v", err)
+		}
+	})
+	stmt, err := db.PrepareContext(ctx, "INSERT INTO "+table+" (id, name) VALUES (:1, :2) RETURNING id INTO :3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stmt.Close()
+	insertOne := func(id int64, name string) {
+		t.Helper()
+		var returned int64
+		if _, err := stmt.ExecContext(ctx, id, name, sql.Out{Dest: &returned}); err != nil {
+			t.Fatalf("ordinary insert %d: %v", id, err)
+		}
+		if returned != id {
+			t.Fatalf("ordinary insert %d returned %d", id, returned)
+		}
+	}
+	insertBatch := func(values [][]any, want string) {
+		t.Helper()
+		var ids []int64
+		batch := &Batch{Values: values, Returning: []sql.Out{{Dest: &ids}}}
+		if _, err := stmt.ExecContext(ctx, batch); err != nil {
+			t.Fatalf("batch insert: %v", err)
+		}
+		if got := fmt.Sprint(ids); got != want {
+			t.Fatalf("batch returned %s, want %s", got, want)
+		}
+	}
+	insertOne(1, "Ada")
+	insertBatch([][]any{{int64(2), "Grace"}, {int64(3), "Edsger"}}, "[2 3]")
+	insertOne(4, "Barbara")
+	var failed []int64
+	_, err = stmt.ExecContext(ctx, &Batch{Values: [][]any{{int64(4), "duplicate"}}, Returning: []sql.Out{{Dest: &failed}}})
+	var sqlErr oracleErrors.SQLError
+	if !errors.As(err, &sqlErr) || sqlErr.ErrorCode() != "ORA-00001" {
+		t.Fatalf("duplicate-key batch error = %v, want ORA-00001", err)
+	}
+	insertOne(5, "Frances")
+	insertBatch([][]any{{int64(6), "Margaret"}}, "[6]")
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 6 {
+		t.Fatalf("row count = %d, error = %v; want 6", count, err)
 	}
 }
 

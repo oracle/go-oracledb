@@ -56,8 +56,6 @@ func (e *statementExecutorDML) execBatch(ctx context.Context, query *qualifiedSQ
 	e.al8i4 = append([]driverCommon.UB4(nil), previousAl8...)
 	defer func() { e.al8i4 = previousAl8 }()
 	e.al8i4[1] = driverCommon.UB4(len(plan.rows))
-	previousReturningOptions := e.opts & (noPLSQLMode | returnIOVVector)
-	defer func() { e.opts = (e.opts &^ (noPLSQLMode | returnIOVVector)) | previousReturningOptions }()
 	e.initExecRunner(plan.rows[0])
 	if len(plan.returning) != 0 {
 		e.batchReturning = make([]reflect.Value, len(plan.returning))
