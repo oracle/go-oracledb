@@ -460,7 +460,8 @@ func TestColumnUnwrapExecutors(t *testing.T) {
 			t.Fatal("RXD did not retain its injected codec factory")
 		}
 	}
-	shelf.RegisterMessageFactory(&SimpleFactory{msgregistry: NewRegistry[driverCommon.MessageType](), logger: &common.Odl})
+
+	shelf.RegisterMessageFactory(createTestFactory(-1, NewRegistry[driverCommon.MessageType](), nil))
 	for _, makeRXD := range create {
 		if _, err := makeRXD(nil); err == nil {
 			t.Fatal("expected message factory error")

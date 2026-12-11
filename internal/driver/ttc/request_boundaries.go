@@ -87,19 +87,19 @@ func addBeginEndRequestCallbacks(callbacks *requestCallbacks, conn *connection) 
 	}, true)
 
 	// End request is sent when the connection is returned to the pool.
-	callbacks.appendRequestEndCallback(&requestBoundaryCallback{
-		function: func(ctx context.Context) error {
-			var finalErr error = nil
-			if conn._drcpState == _drcpEnabled {
-				// When DRCP is enabled we have to clears open cursors if any.
-				// The way the sql.DB pool works, there is no guaranty for a prepared
-				// statement to be always executed within the same connection. That's by design.
-				// In case of DRCP, the remote session may change from one execution to another.
-				// The opened cursors  within this connection (remote session) may become invalid
-				// for the next execution as we might be attached to a different session. There
-				// is no way to track this. As such we must make sure that cursors are
-				// closed when we return to the pool.
-				//
+	if conn._drcpState == _drcpEnabled {
+		// When DRCP is enabled we have to clears open cursors if any.
+		// The way the sql.DB pool works, there is no guaranty for a prepared
+		// statement to be always executed within the same connection. That's by design.
+		// In case of DRCP, the remote session may change from one execution to another.
+		// The opened cursors  within this connection (remote session) may become invalid
+		// for the next execution as we might be attached to a different session. There
+		// is no way to track this. As such we must make sure that cursors are
+		// closed when we return to the pool.
+		//
+		callbacks.appendRequestEndCallback(&requestBoundaryCallback{
+			function: func(ctx context.Context) error {
+				var finalErr error = nil
 				for _, statement := range conn.shelf.GetStatements() {
 					// recent optimization in the database allow us to not close
 					// the cursors, the server will do that for us when we detach from the DRCP pool
@@ -116,11 +116,11 @@ func addBeginEndRequestCallbacks(callbacks *requestCallbacks, conn *connection) 
 						conn._logger.Debug("Failed to detach from the DRCP pool", "error", finalErr)
 					}
 				}
-			}
-			return finalErr
-		},
-		description: "DRCP detach",
-	})
+				return finalErr
+			},
+			description: "DRCP detach",
+		})
+	}
 	callbacks.appendRequestEndCallback(&requestBoundaryCallback{
 		function: func(ctx context.Context) error {
 			// Queue the end-request boundary.

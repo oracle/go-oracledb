@@ -213,7 +213,10 @@ func TestCallBeginTxTwice(t *testing.T) {
 	functionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: rollback}, 1, newRollback)
 	functionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oAll8}, 1, newOall18)
 	functionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: oTxSe}, 18, newOTxSePfn18)
-	messageFactory := &SimpleFactory{ttcVersion: 18, msgregistry: messageRegistry, funcregistry: functionRegistry}
+	messageFactory := NewMessageFactoryForProtocol(18, nil)
+	var mf = messageFactory.(*SimpleFactory)
+	mf.msgregistry = messageRegistry
+	mf.funcregistry = functionRegistry
 	mockStr := &mockStreamer{pullMsg: &mockOer{err: nil}}
 	shelf := newShelf[common.MessageType]()
 	shelf.RegisterMessageFactory(messageFactory).RegisterMessageStreamer(mockStr)
@@ -251,7 +254,10 @@ func newTransactionTestConnection(streamer *mockStreamer) *connection {
 	functionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oTxEn}, 18, newOTxEn18)
 	functionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oTxEn}, 1, newOTxEnRPA)
 	functionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: oTxSe}, 18, newOTxSePfn18)
-	messageFactory := &SimpleFactory{ttcVersion: 18, msgregistry: messageRegistry, funcregistry: functionRegistry}
+	messageFactory := NewMessageFactoryForProtocol(18, nil)
+	var mf = messageFactory.(*SimpleFactory)
+	mf.msgregistry = messageRegistry
+	mf.funcregistry = functionRegistry
 	shelf := newShelf[common.MessageType]()
 	shelf.RegisterMessageFactory(messageFactory).RegisterMessageStreamer(streamer)
 	return newTestConnection(shelf, nil, nil)

@@ -41,7 +41,6 @@ package ttc
 import (
 	"testing"
 
-	common2 "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
 
@@ -103,19 +102,6 @@ func newTestDummyMessage3() common.Message[common.MessageType] {
 //	OneWayFunctionRegistry = NewRegistry[common.FunctionType]()
 //	FunctionResponseRegistry = NewRegistry[common.FunctionType]()
 //}
-
-func _createTestFactory(pv int8,
-	mr *Registry[common.MessageType],
-	fr *Registry[functionRegistryKey]) Factory {
-	var factory = &SimpleFactory{
-		ttcVersion:   pv,
-		codecFactory: NewCodecFactoryForProtocol(pv),
-		msgregistry:  mr,
-		funcregistry: fr,
-	}
-	factory.logger = &common2.Odl
-	return factory
-}
 
 // TestFactoryRegistries verifies the correct registration and retrieval of
 // messages and functions in all registry types, including special behavior
@@ -304,7 +290,7 @@ func TestFactoryGetMessage(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			factory := _createTestFactory(tc.protocol, reg, nil)
+			factory := createTestFactory(tc.protocol, reg, nil)
 			msg, err := factory.GetMessage(tc.msgType)
 			if tc.expectErr {
 				if err == nil {
@@ -348,7 +334,7 @@ func TestFactoryGetMessageFromFunction(t *testing.T) {
 				reg := NewRegistry[functionRegistryKey]()
 				reg.Register(functionRegistryKey{messageType: 1, functionType: 123}, 1, newTestFunction1)
 				reg.Register(functionRegistryKey{messageType: 1, functionType: 123}, 3, newTestFunction2)
-				return _createTestFactory(2, nil, reg)
+				return createTestFactory(2, nil, reg)
 			},
 		},
 		{
@@ -361,7 +347,7 @@ func TestFactoryGetMessageFromFunction(t *testing.T) {
 				reg := NewRegistry[functionRegistryKey]()
 				reg.Register(functionRegistryKey{messageType: 1, functionType: 123}, 1, newTestFunction1)
 				reg.Register(functionRegistryKey{messageType: 1, functionType: 123}, 4, newTestFunction2)
-				return _createTestFactory(9, nil, reg)
+				return createTestFactory(9, nil, reg)
 			},
 		},
 		{
@@ -374,7 +360,7 @@ func TestFactoryGetMessageFromFunction(t *testing.T) {
 				reg := NewRegistry[functionRegistryKey]()
 				reg.Register(functionRegistryKey{messageType: 1, functionType: 123}, 1, newTestFunction1)
 				reg.Register(functionRegistryKey{messageType: 1, functionType: 123}, 4, newTestFunction2)
-				return _createTestFactory(3, nil, reg)
+				return createTestFactory(3, nil, reg)
 			},
 		},
 		{
@@ -387,7 +373,7 @@ func TestFactoryGetMessageFromFunction(t *testing.T) {
 				reg := NewRegistry[functionRegistryKey]()
 				reg.Register(functionRegistryKey{messageType: 1, functionType: 123}, 1, newTestFunction1)
 				reg.Register(functionRegistryKey{messageType: 1, functionType: 123}, 4, newTestFunction2)
-				return _createTestFactory(1, nil, reg)
+				return createTestFactory(1, nil, reg)
 			},
 		},
 	}

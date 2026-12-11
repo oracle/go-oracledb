@@ -90,14 +90,9 @@ func newFaultyExecShelf(buf []byte, failOn FailOn, callN int) (*ttiShelf[common.
 	_ = msgReg.Register(TTIRXD, 0, newTTIrxd)
 	_ = msgReg.Register(TTIBVC, 0, newTTIbvc)
 	_ = msgReg.Register(TTIFOB, 0, newTTIfob)
-
-	factory := &SimpleFactory{
-		ttcVersion:   24,
-		codecFactory: NewCodecFactoryForProtocol(24),
-		msgregistry:  msgReg,
-		funcregistry: funcReg,
-	}
-	factory.logger = &intlCommon.Odl
+	factory := createTestFactory(24, msgReg, funcReg)
+	ff := factory.(*SimpleFactory)
+	ff.codecFactory = NewCodecFactoryForProtocol(24)
 
 	shelf.RegisterMessageFactory(factory)
 
@@ -148,13 +143,10 @@ func newExecTestShelf(bufSize int) (*ttiShelf[common.MessageType], *MessageStrea
 	_ = msgReg.Register(TTIFOB, 0, newTTIfob)
 
 	// Simple factory over local registries
-	factory := &SimpleFactory{
-		ttcVersion:   24,
-		codecFactory: NewCodecFactoryForProtocol(24),
-		msgregistry:  msgReg,
-		funcregistry: funcReg,
-		logger:       &intlCommon.Odl,
-	}
+	factory := createTestFactory(24, msgReg, funcReg)
+	cf := factory.(*SimpleFactory)
+	cf.codecFactory = NewCodecFactoryForProtocol(24)
+
 	shelf.RegisterMessageFactory(factory)
 
 	// Real streamer bound to this shelf
@@ -800,13 +792,10 @@ func TestStatementExecutor_Select_Callback_GetMessage_RXD_Error_Integration(t *t
 	// Intentionally omit TTIRXD registration
 	_ = msgReg.Register(TTIBVC, 0, newTTIbvc)
 
-	shelf.RegisterMessageFactory(&SimpleFactory{
-		ttcVersion:   24,
-		codecFactory: NewCodecFactoryForProtocol(24),
-		msgregistry:  msgReg,
-		funcregistry: funcReg,
-		logger:       &intlCommon.Odl,
-	})
+	f := createTestFactory(24, msgReg, funcReg)
+	cf := f.(*SimpleFactory)
+	cf.codecFactory = NewCodecFactoryForProtocol(24)
+	shelf.RegisterMessageFactory(f)
 
 	exec := &statementExecutorSelect{}
 	exec.logger = &intlCommon.Odl
@@ -857,14 +846,10 @@ func TestStatementExecutor_Select_Callback_GetMessage_BVC_Error_Integration(t *t
 	_ = msgReg.Register(TTIRXH, 0, newTTIrxh)
 	_ = msgReg.Register(TTIRXD, 0, newTTIrxd)
 	// Intentionally omit TTIBVC registration
-
-	shelf.RegisterMessageFactory(&SimpleFactory{
-		ttcVersion:   24,
-		codecFactory: NewCodecFactoryForProtocol(24),
-		msgregistry:  msgReg,
-		funcregistry: funcReg,
-		logger:       &intlCommon.Odl,
-	})
+	f := createTestFactory(24, msgReg, funcReg)
+	cf := f.(*SimpleFactory)
+	cf.codecFactory = NewCodecFactoryForProtocol(24)
+	shelf.RegisterMessageFactory(f)
 	shelf.UpdateDriverConfig(config.NewOracleDriverConfig())
 	exec := &statementExecutorSelect{}
 	exec.logger = &intlCommon.Odl
@@ -1198,6 +1183,7 @@ func TestStatementExecutor_Select_DoesNotReuseStaleBVCStateAcrossExecutions(t *t
 		statementProcessor: statementProcessor{
 			shelf:   firstShelf,
 			sessCtx: common.NewSessionContext(),
+			logger:  &intlCommon.Odl,
 		},
 	}
 	q, _ := newQualifiedSQLStatement("select * from t where id = :1")

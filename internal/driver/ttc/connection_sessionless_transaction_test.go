@@ -70,12 +70,8 @@ func newSessionlessTransactionTestConnection() (*connection, *mockStreamer) {
 	_ = functionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oTxSe}, 1, newOTxSeRPA)
 	_ = functionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oTxEn}, 1, newOTxEnRPA)
 
-	messageFactory := &SimpleFactory{
-		ttcVersion:   18,
-		msgregistry:  messageRegistry,
-		funcregistry: functionRegistry,
-	}
-	messageFactory.logger = &internalCommon.Odl
+	messageFactory := createTestFactory(18, messageRegistry, functionRegistry)
+
 	streamer := &mockStreamer{}
 	shelf := newShelf[driverCommon.MessageType]()
 	shelf.RegisterMessageFactory(messageFactory).

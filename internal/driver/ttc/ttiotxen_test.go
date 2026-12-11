@@ -67,11 +67,7 @@ func TestOTxEnFactoryRegistration(t *testing.T) {
 		t.Fatalf("register legacy OTXEN failed: %v", err)
 	}
 
-	factory := &SimpleFactory{
-		ttcVersion:   18,
-		msgregistry:  NewRegistry[driverCommon.MessageType](),
-		funcregistry: functionRegistry,
-	}
+	factory := createTestFactory(18, NewRegistry[driverCommon.MessageType](), functionRegistry)
 	msg, err := factory.GetMessageForFunction(TTIFUN, oTxEn)
 	if err != nil {
 		t.Fatalf("GetMessageForFunction(TTIFUN, oTxEn) failed: %v", err)
@@ -319,11 +315,7 @@ func TestOTxEnRPAFactoryRegistration(t *testing.T) {
 	if err := functionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oTxEn}, MinTTCProtocolVersion, newOTxEnRPA); err != nil {
 		t.Fatalf("register OTXEN RPA failed: %v", err)
 	}
-	factory := &SimpleFactory{
-		ttcVersion:   18,
-		msgregistry:  NewRegistry[driverCommon.MessageType](),
-		funcregistry: functionRegistry,
-	}
+	factory := createTestFactory(18, NewRegistry[driverCommon.MessageType](), functionRegistry)
 
 	msg, err := factory.GetMessageForFunction(TTIRPA, oTxEn)
 	if err != nil {

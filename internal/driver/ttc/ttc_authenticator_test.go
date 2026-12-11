@@ -43,7 +43,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
@@ -123,13 +122,7 @@ func newAuthTestShelf(bufSize int) (*ttiShelf[driverCommon.MessageType], *Messag
 	_ = msgReg.Register(TTIWRN, -1, newTTIwrn)
 
 	// Simple factory over our function registry.
-	factory := &SimpleFactory{
-		ttcVersion:   -1,
-		msgregistry:  msgReg,
-		funcregistry: funcReg,
-	}
-	factory.logger = &common.Odl
-	shelf.RegisterMessageFactory(factory)
+	shelf.RegisterMessageFactory(createTestFactory(-1, msgReg, funcReg))
 
 	// Streamer bound to this shelf.
 	streamer := NewMessageStreamer(shelf)

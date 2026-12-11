@@ -653,7 +653,7 @@ func TestPrepareBindsAndOAC_LargeBindOrderPreservesOACPositions(t *testing.T) {
 			shelf, _, _ := newExecTestShelf(1024)
 			registerTestCodecs(shelf, 20)
 			shelf.RegisterCapabilities(map[string]drvCommon.Capability{kpccapRtbTtc32k: tc.cap})
-			sp := &statementProcessor{shelf: shelf}
+			sp := &statementProcessor{shelf: shelf, logger: &common.Odl}
 			largeString := strings.Repeat("x", tc.length)
 			largeBytes := make([]byte, tc.length)
 			args := []sqldriver.Value{largeString, "marker", largeBytes}

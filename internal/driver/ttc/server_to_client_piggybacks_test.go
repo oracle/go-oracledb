@@ -43,7 +43,7 @@ import (
 	"errors"
 	"testing"
 
-	common "github.com/oracle/go-oracledb/v26/internal/common"
+	"github.com/oracle/go-oracledb/v26/internal/common"
 	drvCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
@@ -86,7 +86,7 @@ func TestRegisterServerToClientPiggybacks(t *testing.T) {
 	messageRegistry.Register(TTIPRO, -1, NewMockTTIpro)
 	functionRegistry := NewRegistry[functionRegistryKey]()
 	functionRegistry.Register(functionRegistryKey{messageType: TTISPF, functionType: drvCommon.FunctionType(ocssync)}, -1, newttiSPFOCSSync)
-	messageFactory := &SimpleFactory{msgregistry: messageRegistry, funcregistry: functionRegistry, ttcVersion: 25, logger: &common.Odl}
+	messageFactory := createTestFactory(25, messageRegistry, functionRegistry)
 
 	shelf := newShelf[drvCommon.MessageType]()
 	sessionCtx := drvCommon.NewSessionContext()
@@ -121,6 +121,7 @@ func TestHandleServerToClientPiggyback_ValidOCSSYNC(t *testing.T) {
 	updater := serverToClientPiggybackUpdater{
 		shelf:      shelf,
 		sessionCtx: sessionCtx,
+		logger:     &common.Odl,
 	}
 	listener := &testEventListener{}
 	shelf.getEventService().register(listener, sessionPropertiesUpdateEvent)
@@ -157,7 +158,7 @@ func TestHandleServerToClientPiggyback_ValidOCSSYNC(t *testing.T) {
 // implement the function interface
 func TestHandleServerToClientPiggyback_NotFunction(t *testing.T) {
 	t.Parallel()
-	updater := serverToClientPiggybackUpdater{}
+	updater := serverToClientPiggybackUpdater{logger: &common.Odl}
 
 	mockMsg := &dummyMsg{} // Not implementing Function
 
@@ -183,7 +184,7 @@ func TestHandleServerToClientPiggyback_NotFunction(t *testing.T) {
 // unknown function type
 func TestHandleServerToClientPiggyback_UnknownFunction(t *testing.T) {
 	t.Parallel()
-	updater := serverToClientPiggybackUpdater{}
+	updater := serverToClientPiggybackUpdater{logger: &common.Odl}
 
 	mockMsg := &mockFunction{funcCode: drvCommon.FunctionType(0xFF)} // Unknown, assuming FunctionType is uint8
 
@@ -209,7 +210,7 @@ func TestHandleServerToClientPiggyback_UnknownFunction(t *testing.T) {
 // call back
 func TestHandleServerToClientPiggyback_ErrorInMessage(t *testing.T) {
 	t.Parallel()
-	updater := serverToClientPiggybackUpdater{}
+	updater := serverToClientPiggybackUpdater{logger: &common.Odl}
 
 	mockMsg := &mockFunction{funcCode: drvCommon.FunctionType(ocssync)}
 

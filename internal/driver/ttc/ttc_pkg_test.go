@@ -52,7 +52,7 @@ import (
 	"testing"
 	"time"
 
-	common2 "github.com/oracle/go-oracledb/v26/internal/common"
+	internalCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleTest "github.com/oracle/go-oracledb/v26/internal/tests"
 )
@@ -1005,7 +1005,7 @@ type mockFactory struct {
 	funcType            common.FunctionType
 	returnMsg           common.Message[common.MessageType]
 	returnErr           error
-	logger              *common2.OracleLogger
+	logger              *internalCommon.OracleLogger
 }
 
 func (m *mockFactory) GetMessage(msgType common.MessageType) (common.Message[common.MessageType], error) {
@@ -1274,7 +1274,7 @@ func newTestConnection(
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
 	shelf.registerCancelExecution(conn.cancelCurrentExecution)
-	conn._logger = &common2.Odl
+	conn._logger = &internalCommon.Odl
 	return conn
 }
 
@@ -1329,4 +1329,17 @@ type mockAuthenticator struct {
 func (m *mockAuthenticator) Authenticate(ctx context.Context) error {
 	m.authenticateCalled = true
 	return m.err
+}
+
+func createTestFactory(pv int8,
+	mr *Registry[common.MessageType],
+	fr *Registry[functionRegistryKey]) Factory {
+	var factory = &SimpleFactory{
+		ttcVersion:   pv,
+		codecFactory: NewCodecFactoryForProtocol(pv),
+		msgregistry:  mr,
+		funcregistry: fr,
+	}
+	factory.logger = internalCommon.OdlT("testFactory")
+	return factory
 }

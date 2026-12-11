@@ -47,7 +47,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
@@ -88,12 +87,8 @@ func newLobTestShelf(bufSize int) (*driverCommon.Shelf[driverCommon.MessageType]
 	_ = msgReg.Register(TTILOBD, 1, newTTIlobd)
 	_ = msgReg.Register(TTIOER, 14, newTTIoer14WithEndOfCallStatusSupport)
 
-	factory := &SimpleFactory{
-		ttcVersion:   24,
-		msgregistry:  msgReg,
-		funcregistry: funcReg,
-		logger:       &common.Odl,
-	}
+	factory := createTestFactory(24, msgReg, funcReg)
+
 	ttiShelf.RegisterMessageFactory(factory)
 
 	streamer := NewMessageStreamer(ttiShelf)
