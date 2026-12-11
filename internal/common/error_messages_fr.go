@@ -70,6 +70,7 @@ func initMessagesFr() {
 		{oracleErrors.ListenerRequestTimeout, "l'écouteur n'a pas reçu la requête du client dans le délai autorisé"},
 		{oracleErrors.ConnectionClosed, "connexion fermée"},
 		{oracleErrors.ConnectionInvalid, "la connexion est invalide"},
+		{oracleErrors.ConnectionUnavailable, "connexion indisponible"},
 		{oracleErrors.CtxTimeout, "délai d'attente du contexte dépassé pendant %s pour %s (CONNECTION_ID=%s)"},
 		{oracleErrors.ConnCloseTimeout, "un délai d'attente s'est produit pendant la fermeture de la session réseau"},
 		{oracleErrors.UnknownSPFFunction, "code de fonction inconnu reçu du serveur vers le client : %d"},
