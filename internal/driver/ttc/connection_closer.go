@@ -68,11 +68,11 @@ func (c *connection) close(graceful bool) error {
 	if c._isClosed {
 		return nil
 	}
-	// Invalidate local LOB handles and drop pending temporary-LOB frees before
-	// teardown. The LOGOFF push removes any free piggybacks already queued.
-	invalidateAndDiscardLobSession(c.shelf)
-	// Wait for active LOB operations to release their pins before teardown.
-	c.shelf.lobState.revokeLeases()
+	// Invalidate LOB handles and wait for pinned operations before using the
+	// stream. Keep pending frees available for graceful LOGOFF.
+	lobState := c.shelf.lobState
+	lobState.markInvalid()
+	lobState.revokeLeases()
 
 	var nsDisconnectErr, ttcCloseErr error
 	disconnectFlag := _disconnectFlag
@@ -91,6 +91,8 @@ func (c *connection) close(graceful bool) error {
 		// network layer to disconnect immediately instead.
 		disconnectFlag = driverCommon.NSFIMM
 	}
+	// Discard any remaining local frees after the last possible TTC exchange.
+	lobState.lobReferenceRegistry.Discard()
 
 	// Disconnect network connection, since the network layer call does not take
 	// the context, we are checking it here.

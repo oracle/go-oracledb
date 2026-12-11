@@ -153,14 +153,6 @@ func (ms *MessageStreamer) Push(ctx context.Context, msg driverCommon.Message[dr
 
 	common.Odl.Fine("New push of message", "message", msg)
 
-	isLogoff := isLogoffMessage(msg)
-	if isLogoff {
-		// Teardown reclaims session-duration LOBs. Remove previously queued
-		// frees before the overflow path can flush them.
-		ms.removeQueuedLobFrees(false)
-		invalidateAndDiscardLobSession(ms.shelf)
-	}
-
 	if ms.outgoingMessages.Len() > outgoingMessagesListMaxLength {
 		common.Odl.Warn("MessageStreamer: outgoing message queue overflow, forcing flush")
 		if err := ms.Flush(ctx); err != nil {
@@ -172,7 +164,7 @@ func (ms *MessageStreamer) Push(ctx context.Context, msg driverCommon.Message[dr
 
 	// Reserve cleanup after the overflow check so the piggyback and its
 	// ordinary function stay in the same transport flush.
-	if !isLogoff && msg.GetMsgCode() == TTIFUN {
+	if msg.GetMsgCode() == TTIFUN {
 		if err := ms.queueLobFreePiggyback(); err != nil {
 			return err
 		}
@@ -412,7 +404,10 @@ func (ms *MessageStreamer) Drain(ctx context.Context, direction driverCommon.Str
 	if direction == driverCommon.OUT || direction == driverCommon.INOUT {
 		oRes = ms.outgoingMessages.Len()
 		// Restore frees whose piggybacks are still queued and have not been marshaled.
-		ms.removeQueuedLobFrees(true)
+		for _, batch := range ms.lobFreeBatches {
+			ms.shelf.lobState.lobReferenceRegistry.RestoreFrees(batch)
+		}
+		clear(ms.lobFreeBatches)
 		ms.outgoingMessages.Init()
 	}
 
@@ -438,12 +433,6 @@ func (ms *MessageStreamer) isValid(ctx context.Context) bool {
 		"remaining messageCount", msgIn)
 	ms.shelf.getEventService().post(streamerStaleEvent, nil)
 	return false
-}
-
-// isLogoffMessage reports whether msg is a TTIFUN request with the LOGOFF
-// function code. TTIFUN requests implement driverCommon.Function.
-func isLogoffMessage(msg driverCommon.Message[driverCommon.MessageType]) bool {
-	return msg.GetMsgCode() == TTIFUN && msg.(driverCommon.Function).GetFuncCode() == logOff
 }
 
 // queueLobFreePiggyback reserves pending frees and queues them immediately
@@ -473,21 +462,6 @@ func (ms *MessageStreamer) queueLobFreePiggyback() error {
 	queued := ms.outgoingMessages.PushBack(piggyback)
 	ms.lobFreeBatches[queued] = batch
 	return nil
-}
-
-// removeQueuedLobFrees removes tracked LOB-free piggybacks from the outgoing
-// queue and clears their tracking entries.
-//
-// Parameters:
-//   - restore: whether to make the reserved frees pending again in the registry.
-func (ms *MessageStreamer) removeQueuedLobFrees(restore bool) {
-	for queued, batch := range ms.lobFreeBatches {
-		ms.outgoingMessages.Remove(queued)
-		if restore {
-			ms.shelf.lobState.lobReferenceRegistry.RestoreFrees(batch)
-		}
-		delete(ms.lobFreeBatches, queued)
-	}
 }
 
 // abortFlushWithLobFrees invalidates the session when a marshalling error

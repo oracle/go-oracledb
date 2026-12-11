@@ -768,7 +768,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestLobReferenceRegistry_FlushFailureDiscardsFrees", Categories: "unitary", Exclusive: false, Fn: TestLobReferenceRegistry_FlushFailureDiscardsFrees},
 	{Name: "TestLobReferenceRegistry_PiggybackIsNotRestoredAfterMainResponseFailure", Categories: "unitary", Exclusive: false, Fn: TestLobReferenceRegistry_PiggybackIsNotRestoredAfterMainResponseFailure},
 	{Name: "TestLobReferenceRegistry_PiggybackPreservesExistingPiggybackOrdering", Categories: "unitary", Exclusive: false, Fn: TestLobReferenceRegistry_PiggybackPreservesExistingPiggybackOrdering},
-	{Name: "TestLobReferenceRegistry_LogoffDiscardsFrees", Categories: "unitary", Exclusive: false, Fn: TestLobReferenceRegistry_LogoffDiscardsFrees},
 	{Name: "TestLobSessionState_InitializesAndCachesExecutors", Categories: "unitary", Exclusive: false, Fn: TestLobSessionState_InitializesAndCachesExecutors},
 	{Name: "TestLobSessionState_ConcurrentExecutorInitialization", Categories: "unitary", Exclusive: false, Fn: TestLobSessionState_ConcurrentExecutorInitialization},
 	{Name: "TestLobManager_QueuesTemporaryFree", Categories: "unitary", Exclusive: false, Fn: TestLobManager_QueuesTemporaryFree},
