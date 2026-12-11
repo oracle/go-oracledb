@@ -43,6 +43,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
@@ -129,6 +130,70 @@ func TestConnectionPinger_IsValid(t *testing.T) {
 		t.Errorf("pushed message count = %d, want 0 when session-state operations are unsupported", got)
 	}
 
+}
+
+// TestConnectionPinger_IsValidWaitsForCancellation verifies that IsValid waits
+// for statement cancellation to finish before running request-end callbacks.
+func TestConnectionPinger_IsValidWaitsForCancellation(t *testing.T) {
+	t.Parallel()
+	const completionDelay = 10 * time.Millisecond
+	shelf := newShelf[common.MessageType]()
+	shelf.RegisterMessageStreamer(&mockStreamer{})
+	connection := newTestConnection(shelf, nil, &mockNetworkSession{})
+	done := make(chan struct{})
+	connection._cancelDone = done
+	go func() {
+		time.Sleep(completionDelay)
+		close(done)
+	}()
+
+	connection._requestEndCallbacks = []*requestBoundaryCallback{{
+		description: "verify cancellation has completed",
+		function: func(context.Context) error {
+			select {
+			case <-done:
+				return nil
+			default:
+				return errors.New("request-end callback ran before cancellation completed")
+			}
+		},
+	}}
+	if !connection.IsValid() {
+		t.Fatal("IsValid() = false, want true after cancellation completes")
+	}
+}
+
+// TestConnectionPinger_IsValidTimesOutWaitingForCancellation verifies that
+// IsValid returns false without running callbacks if cancellation never ends.
+func TestConnectionPinger_IsValidTimesOutWaitingForCancellation(t *testing.T) {
+	t.Parallel()
+	done := make(chan struct{})
+	defer close(done)
+	conn := &connection{_state: free, _cancelDone: done}
+	callbackCalled := false
+	conn._requestEndCallbacks = []*requestBoundaryCallback{{
+		description: "must not run after cancellation timeout",
+		function: func(context.Context) error {
+			callbackCalled = true
+			return nil
+		},
+	}}
+
+	result := make(chan bool, 1)
+	go func() {
+		result <- conn.isValidWithTimeout(10 * time.Millisecond)
+	}()
+	select {
+	case valid := <-result:
+		if valid {
+			t.Fatal("IsValid() = true while cancellation is still active, want false")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("IsValid() did not return after its timeout")
+	}
+	if callbackCalled {
+		t.Fatal("request-end callback ran even though cancellation timed out")
+	}
 }
 
 // TestConnectionPinger_IsValidPushesRequestEnd verifies that IsValid queues the

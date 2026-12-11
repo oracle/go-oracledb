@@ -700,5 +700,6 @@ func initMessagesEn() {
 	// Action:   Return connection to the pool so that it can be recovered
 	// Comment:  N/A
 	message.SetString(language.English, string(oracleErrors.ConnectionUnavailable), "connection unavailable")
+	message.SetString(language.English, string(oracleErrors.ConnectionInvalid), "connection is invalid")
 
 }

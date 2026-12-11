@@ -175,7 +175,7 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 			// A cancellation that reaches the configured timeout returns to the
 			// caller while its cleanup continues in the background. Wait for that
 			// cleanup before inspecting mock calls and connection validity.
-			conn.waitForCancellation()
+			conn.waitForCancellation(common.BackgroundContext)
 
 			if got := ns.cancelCalls.Load(); got != tt.wantCancelCalls {
 				t.Errorf("CancelOperation calls = %d, want %d", got, tt.wantCancelCalls)
@@ -216,6 +216,43 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 			}
 			if got := conn.currentState() == free; got != !tt.wantInvalid {
 				t.Errorf("connection state = %v, want valid = %v", conn.currentState(), !tt.wantInvalid)
+			}
+		})
+	}
+}
+
+// TestStatementCheckConnectionState verifies statements report the matching
+// Oracle error for busy, invalid, and closed connection states.
+func TestStatementCheckConnectionState(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf[driverCommon.MessageType]()
+	shelf.RegisterLocalizationService(common.NewLocalizationService(language.English))
+	tests := []struct {
+		name     string
+		state    connectionState
+		wantCode string
+	}{
+		{name: "free", state: free},
+		{name: "busy", state: busy, wantCode: string(oracleErrors.ConnectionUnavailable)},
+		{name: "invalid", state: invalid, wantCode: string(oracleErrors.ConnectionInvalid)},
+		{name: "closed", state: closed, wantCode: string(oracleErrors.ConnectionClosed)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stmt := &Statement{shelf: shelf, _connectionState: tt.state}
+			err := stmt.checkConnectionState()
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("checkConnectionState() = %v, want nil", err)
+				}
+				return
+			}
+			var sqlErr oracleErrors.SQLError
+			if !errors.As(err, &sqlErr) {
+				t.Fatalf("checkConnectionState() = %T (%v), want an Oracle SQL error", err, err)
+			}
+			if got := sqlErr.ErrorCode(); got != tt.wantCode {
+				t.Errorf("error code = %s, want %s", got, tt.wantCode)
 			}
 		})
 	}

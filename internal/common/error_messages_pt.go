@@ -69,6 +69,7 @@ func initMessagesPt() {
 		{oracleErrors.InvalidSID, "não foi possível conectar ao banco de dados. O SID %s não está registrado no listener do host %s, porta %d. (CONNECTION_ID=%s)"},
 		{oracleErrors.ListenerRequestTimeout, "o listener não recebeu a solicitação do cliente dentro do tempo permitido"},
 		{oracleErrors.ConnectionClosed, "conexão encerrada"},
+		{oracleErrors.ConnectionInvalid, "a conexão é inválida"},
 		{oracleErrors.CtxTimeout, "o contexto expirou durante %s para %s (CONNECTION_ID=%s)"},
 		{oracleErrors.ConnCloseTimeout, "ocorreu um tempo limite ao encerrar a sessão de rede"},
 		{oracleErrors.UnknownSPFFunction, "código de função servidor-cliente desconhecido recebido: %d"},

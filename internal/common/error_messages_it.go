@@ -69,6 +69,7 @@ func initMessagesIt() {
 		{oracleErrors.InvalidSID, "impossibile connettersi al database. Il SID %s non è registrato presso il listener sull'host %s, porta %d. (CONNECTION_ID=%s)"},
 		{oracleErrors.ListenerRequestTimeout, "il listener non ha ricevuto la richiesta del client entro il tempo consentito"},
 		{oracleErrors.ConnectionClosed, "connessione chiusa"},
+		{oracleErrors.ConnectionInvalid, "la connessione non è valida"},
 		{oracleErrors.CtxTimeout, "timeout del contesto durante %s per %s (CONNECTION_ID=%s)"},
 		{oracleErrors.ConnCloseTimeout, "si è verificato un timeout durante la chiusura della sessione di rete"},
 		{oracleErrors.UnknownSPFFunction, "ricevuto codice di funzione sconosciuto dal server al client: %d"},

@@ -250,6 +250,8 @@ const (
 
 	// The connection cannot be used
 	ConnectionUnavailable ErrorCode = "OGD-00150"
+	// The connection has been invalidated
+	ConnectionInvalid ErrorCode = "OGD-00151"
 
 	// Specific parsing failures
 	StatementParsingDanglingColon            ErrorCode = "OGD-00155"

@@ -117,15 +117,20 @@ func (c *connection) cancellationInProgress() bool {
 }
 
 // waitForCancellation blocks until the current cancellation has completed.
-func (c *connection) waitForCancellation() {
+func (c *connection) waitForCancellation(ctx context.Context) error {
 	c._connectionStateMu.Lock()
 	done := c._cancelDone
 	if done == nil {
 		c._connectionStateMu.Unlock()
-		return
+		return nil
 	}
 	c._connectionStateMu.Unlock()
-	<-done
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // currentState returns the connection's current lifecycle state.
@@ -135,16 +140,28 @@ func (c *connection) currentState() connectionState {
 	return c._state
 }
 
+func (c *connection) stateError() error {
+	err := stateError(c.currentState())
+	if err != nil {
+		return c.shelf.LocalizeError(err)
+	}
+	return nil
+}
+
 // stateError returns the error appropriate for using the connection in its
 // current state.
-func (c *connection) stateError() error {
-	switch c.currentState() {
+func stateError(state connectionState) error {
+	switch state {
 	case free:
 		return nil
 	case busy:
-		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ConnectionUnavailable, nil))
+		return common.NewOracleError(oracleErrors.ConnectionUnavailable, nil)
+	case invalid:
+		return common.NewOracleError(oracleErrors.ConnectionInvalid, driver.ErrBadConn)
+	case closed:
+		return common.NewOracleError(oracleErrors.ConnectionClosed, driver.ErrBadConn)
 	default:
-		return driver.ErrBadConn
+		return common.NewOracleError(oracleErrors.InternalError, nil)
 	}
 }
 
@@ -359,7 +376,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 		// return the error returned by background cancellation
 		return cancelErr
 	case <-cancelContext.Done():
-		common.Odl.Debug("cancellation context tileout, connection is busy and cancellation is still running on the background")
+		common.Odl.Debug("cancellation context timeout, connection is busy and cancellation is still running on the background")
 		// return original context error and leave cancellation running on the
 		// background
 		return ctx.Err()

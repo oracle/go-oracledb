@@ -127,10 +127,11 @@ func (s *Statement) notify(event eventType, data eventData) {
 // checkConnectionState returns an error when the statement's connection is not
 // available for use.
 func (s *Statement) checkConnectionState() error {
-	if s._connectionState == free {
-		return nil
+	err := stateError(s._connectionState)
+	if err != nil {
+		return s.shelf.LocalizeError(err)
 	}
-	return s.shelf.LocalizeError(common.NewOracleError(oracleErrors.ConnectionUnavailable, nil))
+	return nil
 }
 
 /*

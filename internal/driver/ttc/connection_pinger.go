@@ -91,13 +91,25 @@ const (
 // It returns false if the connection is invalid or a callback returns
 // driver.ErrBadConn.
 func (c *connection) IsValid() bool {
+	return c.isValidWithTimeout(_isValidTimeout)
+}
+
+// isValidWithTimeout checks connection validity using the supplied timeout.
+func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
 	// if the connection is already not valid return
 	if state := c.currentState(); state == closed || state == invalid {
 		return false
 	}
 
+	// Use one timeout context for all request-end callbacks.
+	ctx, cancel := context.WithTimeout(common.BackgroundContext, timeout)
+	defer cancel()
+
 	// if a statement cancellation is running, wait for it to complete
-	c.waitForCancellation()
+	err := c.waitForCancellation(ctx)
+	if err != nil {
+		return false
+	}
 	if c.currentState() != free {
 		return false
 	}
@@ -108,9 +120,6 @@ func (c *connection) IsValid() bool {
 		return false
 	}
 
-	// Use one timeout context for all request-end callbacks.
-	ctx, cancel := context.WithTimeout(common.BackgroundContext, _isValidTimeout)
-	defer cancel()
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
 	common.Odl.Finest("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
