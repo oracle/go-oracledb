@@ -69,6 +69,9 @@ type OracleDriverProperties struct {
 	//
 	// The default is 32 MiB.
 	DefaultLobPrefetchSize int `default:"33554432" validator:"validateZeroOrPositive"  help:"default prefetch size"`
+	// TTIInitOptimizationEnabled combines TTC negotiation and the first authentication
+	// request when the server supports it; enabled by default.
+	TTIInitOptimizationEnabled bool `default:"true" validator:"validateBoolean" help:"enables TTIINIT optimization"`
 	// StatementCancellationTimeout sets the timeout, in seconds, for cancelling
 	// a statement after its context is cancelled.
 	StatementCancellationTimeout int `propertyName:"statementCancellationTimeout" default:"10" validator:"validateZeroOrPositive" help:"sets the timeout duration in seconds for statement cancellation"`
@@ -84,6 +87,11 @@ func (config OracleDriverProperties) IsStrictNullValueHandling() bool {
 
 func (config OracleDriverProperties) GetDefaultLobPrefetchSize() int {
 	return config.DefaultLobPrefetchSize
+}
+
+// IsTTIInitOptimizationEnabled reports whether TTIINIT optimization is enabled.
+func (config OracleDriverProperties) IsTTIInitOptimizationEnabled() bool {
+	return config.TTIInitOptimizationEnabled
 }
 
 func (config OracleDriverProperties) GetStatementCancellationTimeout() int {
