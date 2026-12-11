@@ -145,6 +145,9 @@ func TestDateDecode(t *testing.T) {
 		+--------------------+--------------------------------+---------------------------------------+
 	*/
 
+	const serverOffset = -(3*time.Hour + 30*time.Minute)
+	serverZone := time.FixedZone("", int(serverOffset/time.Second))
+
 	tests := []struct {
 		name    string
 		payload []int
@@ -153,17 +156,22 @@ func TestDateDecode(t *testing.T) {
 		{
 			name:    "mid-range reference",
 			payload: signedDate,
-			want:    time.Date(2024, time.January, 15, 0, 0, 0, 0, time.Local),
+			want:    time.Date(2024, time.January, 15, 0, 0, 0, 0, serverZone),
 		},
 		{
 			name:    "end-of-day",
 			payload: signedDateEndOfDay,
-			want:    time.Date(1999, time.December, 31, 23, 59, 59, 0, time.Local),
+			want:    time.Date(1999, time.December, 31, 23, 59, 59, 0, serverZone),
 		},
 		{
 			name:    "year-one",
 			payload: signedDateYearOne,
-			want:    time.Date(1, time.January, 1, 0, 0, 0, 0, time.Local),
+			want:    time.Date(1, time.January, 1, 0, 0, 0, 0, serverZone),
+		},
+		{
+			name:    "bc-year-one",
+			payload: []int{100, 99, 1, 1, 1, 1, 1},
+			want:    time.Date(-1, time.January, 1, 0, 0, 0, 0, serverZone),
 		},
 		{
 			name:    "bc-year-one",
@@ -176,11 +184,11 @@ func TestDateDecode(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := DecodeDate(b1(tt.payload))
+			got, err := DecodeDate(b1(tt.payload), serverOffset)
 			if err != nil {
 				t.Fatalf("DATE decode error: %v", err)
 			}
-			assertLocalDateTime(t, got, tt.want)
+			assertDateTimeWithOffset(t, got, tt.want, int(serverOffset/time.Second))
 		})
 	}
 }

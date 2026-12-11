@@ -54,8 +54,7 @@ type TestConfig struct {
 	ConfigName string `json:"config_name"`
 	Enabled    bool
 	UROWID     *UROWIDTestConfig `json:"urowid,omitempty"`
-
-	Driver struct {
+	Driver     struct {
 		Name string
 	}
 

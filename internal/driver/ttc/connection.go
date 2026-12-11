@@ -178,7 +178,12 @@ func (c *connection) ExecContext(ctx context.Context, query string, args []drive
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
-	defer stmt.Close()
+	defer func() {
+		err := stmt.Close()
+		if err != nil {
+			common.Odl.Warn("Connection.ExecContext: failed to close statement", "error", err)
+		}
+	}()
 	result, execErr := stmt.ExecContext(ctx, args)
 	return result, c.shelf.LocalizeError(execErr)
 }
@@ -190,9 +195,14 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
+	defer func() {
+		err := stmt.Close()
+		if err != nil {
+			common.Odl.Warn("Connection.ExecContext: failed to close statement", "error", err)
+		}
+	}()
 	result, err := stmt.QueryContext(ctx, args)
 	if err != nil {
-		_ = stmt.Close()
 		return nil, c.shelf.LocalizeError(err)
 	}
 	return result, nil
@@ -223,14 +233,61 @@ func (c *connection) GetRows(ctx context.Context, rows driver.Rows) error {
 // cancelCurrentExecution sends a request to the database to cancel the current
 // operation
 func (c *connection) cancelCurrentExecution(ctx context.Context) error {
-	if err := c.ns.CancelOperation(ctx); err != nil {
-		// If an error occurs during cancellation, mark the connection as invalid so that
-		// it will be dropped form the pool
-		c._isValid = false
-		e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
-		return c.shelf.LocalizeError(e)
+	properties := c.shelf.GetConnectionProperties()
+	// If a statement cancellation timeout has been set, try to cancel the
+	// current operation
+	if properties.GetStatementCancellationTimeout() > 0 {
+		common.Odl.Debug("context cancelled, start statement cancellation")
+
+		statementCancellationTimeout := time.Duration(properties.GetStatementCancellationTimeout()) * time.Second
+		cancelContext, cancel := context.WithTimeout(context.Background(), statementCancellationTimeout)
+		defer cancel()
+
+		if err := c.ns.CancelOperation(cancelContext); err != nil {
+			// If an error occurs during cancellation, mark the connection as
+			// invalid so that it will be dropped form the pool
+			common.Odl.Debug("Statement cancellation failed, invalidate conection")
+			c._isValid = false
+			e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
+			return c.shelf.LocalizeError(e)
+		}
+
+		msg, err := c.shelf.GetMessageStreamer().Pull(cancelContext, TTIOER)
+		if err != nil {
+			// If an error occurs while retrieving the response, mark the
+			// connection as invalid so that it will be dropped form the pool
+			c._isValid = false
+			if errors.Is(err, cancelContext.Err()) {
+				common.Odl.Debug("The cancellation timed out before the result was received, connection invalidated")
+				// if the context was cancelled, return the original context
+				// cancellation error
+				return ctx.Err()
+			} else {
+				// return the error
+				common.Odl.Debug("An error occurred while reading the results of statement cancellation, connection invalidated")
+				return c.shelf.LocalizeError(err)
+			}
+		}
+		// get the operation cancelled by user error and return it
+		err = msg.(tTIOerIface).getError()
+		if err == nil {
+			common.Odl.Debug("TTIOER message received after statement cancellation was not an error, connection invalidated")
+			// after a cancel execution the TTIOER message should be an errror
+			// if it is not, return a protocol violation and invalidate the
+			// connection
+			c._isValid = false
+			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, ctx.Err()))
+		}
+		// Return the error to the calling statement
+		common.Odl.Debug("TTIOER message received after statement cancellation, return the message to the statement so that it can be handled")
+		return c.shelf.LocalizeError(err)
 	}
-	return nil
+	// cancellation was not attempted, force disconnect
+	common.Odl.Debug("Statement cancellation timeout is 0, do not try to cancel just invalidate the connection")
+	c._isValid = false
+	// ungracefully close the connection
+	c.close(false)
+	return ctx.Err()
 }
 
 // connectionStatusProvider is implemented by messages that may receive
@@ -368,20 +425,17 @@ func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
 	return c.shelf.LocalizeError(checkNamedValue(nv))
 }
 
-// checkNamedValue validates sql.Out destinations and returns shelf-localized
-// Oracle errors for binding problems.
+// checkNamedValue preserves driver-native bind values, validates sql.Out
+// destinations, and returns Oracle errors for invalid output binds.
 func checkNamedValue(nv *driver.NamedValue) error {
-	// Keep the named types intact: database/sql's default converter would turn
-	// them into string or []byte, losing the type TTC uses to select the
-	// LONG/LONG RAW OAC and encoder.
-	switch nv.Value.(type) {
-	case datatype.Long, datatype.LongRaw:
-		return nil
+	if nv == nil {
+		return driver.ErrSkip
 	}
-
-	// connectionWrapper.Fetch passes an already-decoded driver.Rows to the internal
-	// REF CURSOR statement executor. This is not a REF CURSOR OUT-bind destination.
-	if _, ok := nv.Value.(driver.Rows); ok {
+	// Preserve named driver values that require a registered encoder. Add future
+	// native bind types here instead of giving each type its own checker.
+	switch nv.Value.(type) {
+	case datatype.VectorFloat64, datatype.VectorFloat32,
+		datatype.VectorInt8, datatype.VectorBinary, datatype.Long, datatype.LongRaw, driver.Rows:
 		return nil
 	}
 	if out, ok := nv.Value.(sql.Out); ok {
