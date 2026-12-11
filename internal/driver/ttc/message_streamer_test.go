@@ -126,10 +126,6 @@ func (m *mockMarshalOnlyMessage) GetMsgCode() common.MessageType {
 	return m.msgType
 }
 
-func (m *mockMarshalOnlyMessage) GetFuncCode() common.FunctionType {
-	return m.funcType
-}
-
 func (m *mockMarshalOnlyMessage) MarshalTo(ctx context.Context, engine common.Marshaller) error {
 	return engine.MarshalUB1(ctx, common.UB1(m.funcType))
 }

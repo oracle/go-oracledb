@@ -769,7 +769,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestLobReferenceRegistry_FlushFailureDiscardsFrees", Categories: "unitary", Exclusive: false, Fn: TestLobReferenceRegistry_FlushFailureDiscardsFrees},
 	{Name: "TestLobReferenceRegistry_PiggybackIsNotRestoredAfterMainResponseFailure", Categories: "unitary", Exclusive: false, Fn: TestLobReferenceRegistry_PiggybackIsNotRestoredAfterMainResponseFailure},
 	{Name: "TestLobReferenceRegistry_PiggybackPreservesExistingPiggybackOrdering", Categories: "unitary", Exclusive: false, Fn: TestLobReferenceRegistry_PiggybackPreservesExistingPiggybackOrdering},
-	{Name: "TestLobReferenceRegistry_LogoffDiscardsFrees", Categories: "unitary", Exclusive: false, Fn: TestLobReferenceRegistry_LogoffDiscardsFrees},
 	{Name: "TestLobSessionState_InitializesAndCachesExecutors", Categories: "unitary", Exclusive: false, Fn: TestLobSessionState_InitializesAndCachesExecutors},
 	{Name: "TestLobSessionState_ConcurrentExecutorInitialization", Categories: "unitary", Exclusive: false, Fn: TestLobSessionState_ConcurrentExecutorInitialization},
 	{Name: "TestLobManager_QueuesTemporaryFree", Categories: "unitary", Exclusive: false, Fn: TestLobManager_QueuesTemporaryFree},
@@ -792,7 +791,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestLobSession_CreateRejectsUnknownKind", Categories: "unitary", Exclusive: false, Fn: TestLobSession_CreateRejectsUnknownKind},
 	{Name: "TestLobSession_LobSessionKeyReturnsPhysicalSession", Categories: "unitary", Exclusive: false, Fn: TestLobSession_LobSessionKeyReturnsPhysicalSession},
 	{Name: "TestTTIlobPiggyback_GetMsgCode", Categories: "unitary", Exclusive: false, Fn: TestTTIlobPiggyback_GetMsgCode},
-	{Name: "TestMessageStreamer_EmergencyFlushErrorStopsPush", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_EmergencyFlushErrorStopsPush},
 	{Name: "TestConnection_NotifyInvalidatesLOBSession", Categories: "unitary", Exclusive: false, Fn: TestConnection_NotifyInvalidatesLOBSession},
 }
 

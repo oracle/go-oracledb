@@ -78,7 +78,7 @@ func newLobSession(
 		return nil, common.NewOracleError(oracleErrors.LobValueInvalidated, nil, "typed LOB connection")
 	}
 	return &lobSession{
-		manager:         lobManager{shelf: shelf, sessionCtx: sessionCtx},
+		manager:     lobManager{shelf: shelf, sessionCtx: sessionCtx},
 		leaseNumber: shelf.lobState.currentLeaseGeneration(),
 	}, nil
 }
