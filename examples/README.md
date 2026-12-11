@@ -13,10 +13,9 @@ This folder contains code samples for the Oracle Database Driver for Go.
 
 ## Feature-specific examples
 
-- [Deep Data Security](deep_data_security/README.md) — Runs one employee query as
-  different end users. Set the context explicitly or have a
-  [provider supply it for each query](deep_data_security/provider/README.md).
-  See the [OCI IAM and Autonomous Database setup](deep_data_security/SETUP.md).
+- [Deep Data Security](deep_data_security/README.md) — Demonstrates how an
+  end-user security context applies data grants for local end users. See the
+  [example setup](deep_data_security/SETUP.md) and [driver guide](../documentation/deep_data_security.md).
 - [Oracle VECTOR](vector/main.go) — Binds a dense FLOAT32 vector and fetches
   its values. See the [example notes](vector/README.md).
 - [Oracle JSON](json/main.go) — Creates a table with a native JSON column,
