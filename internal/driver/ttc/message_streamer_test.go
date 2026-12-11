@@ -306,6 +306,35 @@ func TestMessageStreamer_PullUsesMessageSpecificMarshallers(t *testing.T) {
 
 }
 
+// TestMessageStreamer_QueueOverflow verifies that making room in the queue preserves
+// message order and leaves the underlying buffer open until the caller flushes.
+func TestMessageStreamer_QueueOverflow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	buffer := NewArrayDataBuffer(2048)
+	shelf := newShelf[common.MessageType]()
+	factory := NewMarshallerFactory(NewNativeMarshalEngine(buffer, common.LITTLE_ENDIAN))
+	streamer := NewMessageStreamer(shelf, factory)
+
+	var want []byte
+	for i := 0; i < outgoingMessagesListMaxLength+2; i++ {
+		msg := &mockMarshalOnlyMessage{msgType: TTIFUN, funcType: common.FunctionType(i)}
+		if err := streamer.Push(ctx, msg); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, byte(TTIFUN), byte(i))
+	}
+	if buffer.currentWritePosition == 0 || buffer.hasBeenFlushed {
+		t.Fatal("queue overflow should encode buffered messages without flushing")
+	}
+	if err := streamer.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !buffer.hasBeenFlushed || !reflect.DeepEqual(buffer.bytes[:buffer.currentWritePosition], want) {
+		t.Fatal("explicit flush should send all messages in order")
+	}
+}
+
 // Simple push null test
 // 1 - push a null message
 // expectations:
