@@ -149,4 +149,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDecodeBoolean_FromKnownWires", Categories: "unitary", Exclusive: false, Fn: TestDecodeBoolean_FromKnownWires},
 	{Name: "TestEncodeBinary_ReturnsSameBytes", Categories: "unitary", Exclusive: false, Fn: TestEncodeBinary_ReturnsSameBytes},
 	{Name: "TestIntervalDayToSecond_DecodeRegionID", Categories: "unitary", Exclusive: false, Fn: TestIntervalDayToSecond_DecodeRegionID},
+	{Name: "TestDecodeUrowid", Categories: "unitary", Exclusive: false, Fn: TestDecodeUrowid},
+	{Name: "TestDecodeUrowidNegative", Categories: "unitary", Exclusive: false, Fn: TestDecodeUrowidNegative},
 }

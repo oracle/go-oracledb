@@ -127,6 +127,8 @@ func TestColumnDecoderRegistrations(t *testing.T) {
 		DtyBlob: {MinTTCProtocolVersion: unwrapBlobColumn},
 		DtyJSON: {MinTTCProtocolVersion: unwrapJSONColumn},
 		DtyVec:  {MinTTCProtocolVersion: unwrapVectorColumn},
+		DtyBuri: {MinTTCProtocolVersion: unwrapUrowidColumn},
+		DtyRiD:  {MinTTCProtocolVersion: unwrapRowidDefColumn},
 		DtyCur: {
 			MinTTCProtocolVersion: unwrapRefCursorColumn12,
 			17:                    unwrapRefCursorColumn17,

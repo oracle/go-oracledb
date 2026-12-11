@@ -1008,7 +1008,15 @@ func init() {
 		DecodeVectorColumn, GetScanTypeForVectorColumn, unwrapVectorColumn)); err != nil {
 		common.Odl.Warn("Failed to register VECTOR decoder", "error", err)
 	}
+	if err := DecoderRegistry.Register(DtyBuri, MinTTCProtocolVersion, newTypeDecoder(
+		DecodeUrowidColumn, GetScanTypeForVarcharColumn, unwrapUrowidColumn)); err != nil {
+		common.Odl.Warn("Failed to register UROWID decoder", "error", err)
+	}
 
+	if err := DecoderRegistry.Register(DtyRiD, MinTTCProtocolVersion, newTypeDecoder(
+		DecodeRowidDefColumn, GetScanTypeForVarcharColumn, unwrapRowidDefColumn)); err != nil {
+		common.Odl.Warn("Failed to register rowid def decoder", "error", err)
+	}
 	// LONG and LONG RAW decoder entry
 	if err := DecoderRegistry.Register(DtyLng, MinTTCProtocolVersion, newTypeDecoder(DecodeVarcharColumn,
 		GetScanTypeForVarcharColumn, unwrapLongColumn)); err != nil {

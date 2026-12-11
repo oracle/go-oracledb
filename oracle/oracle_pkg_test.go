@@ -343,7 +343,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_OSON_NullDistinction", Categories: "functional", Exclusive: false, Fn: TestDriver_OSON_NullDistinction},
 	{Name: "TestDriver_OpenConnectorPreservesQuotedInParameters", Categories: "unitary", Exclusive: false, Fn: TestDriver_OpenConnectorPreservesQuotedInParameters},
 	{Name: "TestDriver_Select_BLOB_Type", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BLOB_Type},
-
 	{Name: "TestDriver_LongSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongSelect},
 	{Name: "TestDriver_LongClobNclobSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongClobNclobSelect},
 	{Name: "TestDriver_LongRawSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongRawSelect},
@@ -356,6 +355,21 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_Select_EmptySlice", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_EmptySlice},
 	{Name: "TestDriver_Table_Insert_LargeNumber", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_LargeNumber},
 	{Name: "TestDriver_implementDriverContext", Categories: "unitary", Exclusive: false, Fn: TestDriver_implementDriverContext},
+	{Name: "TestDriver_Select_BLOB_Type", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BLOB_Type},
+	{Name: "TestDriver_Select_UROWID", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_UROWID},
+	{Name: "TestDriver_Select_ROWID", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_ROWID},
+	{Name: "TestDriver_UROWID_001_NativeFetchAndMetadata", Categories: "functional", Exclusive: true, Fn: TestDriver_UROWID_001_NativeFetchAndMetadata},
+	{Name: "TestDriver_UROWID_002_BindBackAndPreparedReuse", Categories: "functional", Exclusive: true, Fn: TestDriver_UROWID_002_BindBackAndPreparedReuse},
+	{Name: "TestDriver_UROWID_003_StoredLocatorRoundTrip", Categories: "functional", Exclusive: true, Fn: TestDriver_UROWID_003_StoredLocatorRoundTrip},
+	{Name: "TestDriver_UROWID_004_PLSQLOutAndInOutBinds", Categories: "functional", Exclusive: true, Fn: TestDriver_UROWID_004_PLSQLOutAndInOutBinds},
+	{Name: "TestDriver_UROWID_005_VariableLengthLocatorRoundTrip", Categories: "functional", Exclusive: true, Fn: TestDriver_UROWID_005_VariableLengthLocatorRoundTrip},
+
+	{Name: "TestDriver_LongSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongSelect},
+	{Name: "TestDriver_LongClobNclobSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongClobNclobSelect},
+	{Name: "TestDriver_LongRawSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongRawSelect},
+	{Name: "TestDriver_LongPLSQLInsertSQLSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLInsertSQLSelect},
+	{Name: "TestDriver_LongPLSQLSelectOut", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLSelectOut},
+	{Name: "TestDriver_LongBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_LongBindOrdering},
 }
 
 func TestCategoryExecutor(t *testing.T) {
