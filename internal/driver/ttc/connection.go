@@ -66,7 +66,8 @@ type connectionState uint8
 const (
 	// valid indicates that the connection can be used.
 	valid connectionState = iota
-	// cancellingExecution indicates that the connection is completing a cancellation.
+	// cancellingExecution indicates that the connection is completing a
+	// cancellation.
 	cancellingExecution
 	// invalid indicates that the connection cannot be reused.
 	invalid
@@ -90,7 +91,8 @@ type connection struct {
 	// through setState so interested listeners receive the corresponding event.
 	_state connectionState
 	// _cancelDone is closed when statement cancellation has completed. The
-	// cancellation result is kept in a local variable in cancelCurrentExecution.
+	// cancellation result is stored in a local variable inside
+	// cancelCurrentExecution.
 	_cancelDone chan struct{}
 	// _connectionStateMu protects the connection state and cancellation
 	// completion channel.
@@ -329,42 +331,42 @@ func (c *connection) GetRows(ctx context.Context, rows driver.Rows) error {
 // cancelCurrentExecution sends a request to the database to cancel the current
 // operation
 func (c *connection) cancelCurrentExecution(ctx context.Context) error {
-	common.Odl.Debug("context cancelled, start statement cancellation")
+	common.Odl.Debug("context canceled; starting statement cancellation")
 
 	properties := c.shelf.GetConnectionProperties()
 	statementCancellationTimeout := time.Duration(properties.GetStatementCancellationTimeout()) * time.Second
-	// if the context was cancelled because the deadline was met (timeout),
-	// return and cancel on background
+	// If the context was canceled because its deadline expired, continue
+	// cancellation in the background.
 	if ctx.Err() == context.DeadlineExceeded {
 		statementCancellationTimeout = 0 * time.Second
 	}
-	// this context is used so that the user does not wait forever for
-	// statement cancellation to happen
+	// This context ensures the caller does not wait indefinitely for statement
+	// cancellation.
 	cancelContext, cancel := context.WithTimeout(context.Background(), statementCancellationTimeout)
 	defer cancel()
 
-	// create the channel that will be used to synchronize context cancellation
+	// Create a completion channel to synchronize statement cancellation.
 	c._connectionStateMu.Lock()
 	c._cancelDone = make(chan struct{})
 	done := c._cancelDone
 	c._connectionStateMu.Unlock()
 
-	// set the state to cancellingExecution so that the connection cannot be
-	// used until the cancellation has completed
+	// Set the state to cancellingExecution so the connection cannot be used
+	// until cancellation completes.
 	c.setState(cancellingExecution)
 
 	var cancelErr error
-	// Start a goroutine that will cancell the statement in the background
+	// Start a goroutine to cancel the statement in the background.
 	go func() {
-		// call background cancellation function
+		// Run the background statement cancellation.
 		cancelErr = backgroundStatementCancellation(c, cancelContext, ctx.Err())
 		// Publish the result before closing the completion channel. Closing the
 		// channel provides a broadcast notification to all waiters.
 		c._connectionStateMu.Lock()
 		close(done)
 		c._connectionStateMu.Unlock()
-		// if the cancellation did not fail and the connection was not
-		// invalidated, set status to valid
+		// If cancellation succeeds and the connection has not been invalidated,
+		// restore its state to valid.
 		if c.currentState() == cancellingExecution {
 			c.setState(valid)
 		}
@@ -372,13 +374,13 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 
 	select {
 	case <-done:
-		common.Odl.Debug("statement cancellation finished before cancellation context tileout")
-		// return the error returned by background cancellation
+		common.Odl.Debug("statement cancellation finished before cancellation context timeout")
+		// Return the error from background cancellation.
 		return cancelErr
 	case <-cancelContext.Done():
-		common.Odl.Debug("cancellation context timeout, cancellation is still running on the background")
-		// return original context error and leave cancellation running on the
-		// background
+		common.Odl.Debug("cancellation context timed out; cancellation is still running in the background")
+		// Return the original context error and let cancellation continue in
+		// the background.
 		return ctx.Err()
 	}
 
@@ -387,8 +389,8 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 func backgroundStatementCancellation(c *connection, cancelContext context.Context, originalError error) error {
 	if err := c.ns.CancelOperation(cancelContext); err != nil {
 		// If an error occurs during cancellation, mark the connection as
-		// invalid so that it will be dropped form the pool
-		common.Odl.Debug("Statement cancellation failed, invalidate conection")
+		// invalid so that it will be dropped from the pool.
+		common.Odl.Debug("Statement cancellation failed; invalidating connection")
 		c.setState(invalid)
 		e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
 		return c.shelf.LocalizeError(e)
@@ -397,31 +399,30 @@ func backgroundStatementCancellation(c *connection, cancelContext context.Contex
 	msg, err := c.shelf.GetMessageStreamer().Pull(cancelContext, TTIOER)
 	if err != nil {
 		// If an error occurs while retrieving the response, mark the
-		// connection as invalid so that it will be dropped form the pool
+		// connection as invalid so that it will be dropped from the pool.
 		c.setState(invalid)
 		if errors.Is(err, cancelContext.Err()) {
-			common.Odl.Debug("The cancellation timed out before the result was received, connection invalidated")
-			// if the context was cancelled, return the original context
-			// cancellation error
+			common.Odl.Debug("The cancellation timed out before a result was received; the connection was invalidated")
+			// If the context was canceled, return the original context
+			// cancellation error.
 			return originalError
 		} else {
-			// return the error
-			common.Odl.Debug("An error occurred while reading the results of statement cancellation, connection invalidated")
+			// Return the error.
+			common.Odl.Debug("An error occurred while reading the statement cancellation result; the connection was invalidated")
 			return c.shelf.LocalizeError(err)
 		}
 	}
-	// get the operation cancelled by user error and return it
+	// Extract and return the error produced by the canceled operation.
 	err = msg.(tTIOerIface).getError()
 	if err == nil {
-		common.Odl.Debug("TTIOER message received after statement cancellation was not an error, connection invalidated")
-		// after a cancel execution the TTIOER message should be an errror
-		// if it is not, return a protocol violation and invalidate the
-		// connection
+		common.Odl.Debug("TTIOER message received after statement cancellation was not an error; the connection was invalidated")
+		// A TTIOER message after statement cancellation should contain an error.
+		// Otherwise, return a protocol violation and invalidate the connection.
 		c.setState(invalid)
 		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, originalError))
 	}
 	// Return the error to the calling statement
-	common.Odl.Debug("TTIOER message received after statement cancellation, return the message to the statement so that it can be handled")
+	common.Odl.Debug("TTIOER message received after statement cancellation; returning it to the statement for handling")
 	return c.shelf.LocalizeError(err)
 }
 

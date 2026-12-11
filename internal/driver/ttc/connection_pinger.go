@@ -53,18 +53,18 @@ import (
 // the connection is invalid before or after the request, the ping error if the
 // request fails, or nil if it succeeds.
 func (c *connection) Ping(ctx context.Context) error {
-	// check for inband notification before ping
+	// Check for an in-band notification before pinging.
 	c.checkForInbandNotification()
-	// check connection state
+	// Check the connection state.
 	if err := c.stateError(); err != nil {
 		return err
 	}
 
 	pingErr := c.runFunctionWithFunHeader(ctx, ping)
 
-	// check for inband notification after ping
+	// Check for an in-band notification after pinging.
 	c.checkForInbandNotification()
-	// check connection state
+	// Check the connection state.
 	if err := c.stateError(); err != nil {
 		return err
 	}
@@ -96,7 +96,7 @@ func (c *connection) IsValid() bool {
 
 // isValidWithTimeout checks connection validity using the supplied timeout.
 func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
-	// if the connection is already not valid return
+	// If the connection is already invalid, return.
 	if state := c.currentState(); state == closed || state == invalid {
 		return false
 	}
@@ -105,7 +105,7 @@ func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
 	ctx, cancel := context.WithTimeout(common.BackgroundContext, timeout)
 	defer cancel()
 
-	// if a statement cancellation is running, wait for it to complete
+	// If statement cancellation is in progress, wait for it to finish.
 	err := c.waitForCancellation(ctx)
 	if err != nil {
 		return false
@@ -114,7 +114,7 @@ func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
 		return false
 	}
 
-	// check for inband notification
+	// Check for an in-band notification.
 	c.checkForInbandNotification()
 	if c.currentState() != valid {
 		return false
@@ -130,9 +130,10 @@ func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
 	return c.currentState() == valid
 }
 
-// isValid checks connection status without ending active transactions
+// checkForInbandNotification invalidates the connection if the server has sent
+// an in-band notification.
 func (c *connection) checkForInbandNotification() {
-	// Check if inband notification has been received.
+	// Check whether an in-band notification has been received.
 	if c.ns.CheckInbandNotification() {
 		c.setState(invalid)
 	}

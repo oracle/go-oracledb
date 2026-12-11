@@ -58,7 +58,7 @@ const (
 // method from blocking indefinitely
 func (c *connection) Close() error {
 	if c.cancellationInProgress() {
-		// if cancellation is in progress, force close
+		// If cancellation is in progress, force-close the connection.
 		c.close(false)
 	}
 
@@ -115,7 +115,7 @@ func (c *connection) close(graceful bool) error {
 		return c.shelf.LocalizeError(nsDisconnectErr)
 	}
 
-	// the connection is closed, return.
+	// The connection is closed, so return.
 	common.Odl.Info("Connection closed")
 	return nil
 }

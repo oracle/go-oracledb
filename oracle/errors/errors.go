@@ -248,9 +248,9 @@ const (
 	// HTTPSProxyConnectFailed indicates that the proxy rejected or could not establish a CONNECT tunnel.
 	HTTPSProxyConnectFailed ErrorCode = "OGD-00130"
 
-	// The connection cannot be used
+	// ConnectionUnavailable indicates that the connection cannot be used.
 	ConnectionUnavailable ErrorCode = "OGD-00150"
-	// The connection has been invalidated
+	// ConnectionInvalid indicates that the connection has been invalidated.
 	ConnectionInvalid ErrorCode = "OGD-00151"
 
 	// Specific parsing failures
