@@ -115,6 +115,8 @@ func newConnection(
 			return nil, err
 		}
 	}
+	conn.shelf._endUserSecCtxManager = newEndUserSecCtxManager(conn)
+
 	return conn, nil
 }
 

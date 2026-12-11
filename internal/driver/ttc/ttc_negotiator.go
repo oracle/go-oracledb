@@ -265,8 +265,8 @@ func _createShelfAndSessionContext() (*ttiShelf[driverCommon.MessageType], *driv
 // _createAndRegisterMessageStreamer creates a new message streamer and registers it to the shelf.
 func _createAndRegisterMessageStreamer(
 	shelf *ttiShelf[driverCommon.MessageType],
-) *MessageStreamer {
-	msgStmr := NewMessageStreamer(shelf)
+) *piggybackStreamer {
+	msgStmr := &piggybackStreamer{MessageStreamer: NewMessageStreamer(shelf)}
 	shelf.RegisterMessageStreamer(msgStmr)
 	common.Odl.Fine("connectionNegotiator: MessageStreamer created and registered")
 	return msgStmr

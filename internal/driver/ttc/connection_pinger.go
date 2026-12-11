@@ -83,6 +83,7 @@ const (
 // It returns false if the connection is invalid or a callback returns
 // driver.ErrBadConn.
 func (c *connection) IsValid() bool {
+	defer c.clearEndUserSecurityContext()
 
 	if !c.isValid() {
 		return false

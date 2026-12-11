@@ -52,8 +52,9 @@ import (
 // driver.Rows), with its optional LOB metadata. Byte payloads still use the type
 // decoder; constructed values pass through unchanged. Handlers normalize NULL to nil.
 type columnPayload struct {
-	data any               // Raw B1Array bytes or a constructed value; nil represents SQL NULL.
-	lob  *lobColumnContext // Optional LOB metadata, shared unchanged when the payload is cloned.
+	data     any               // Raw B1Array bytes or a constructed value; nil represents SQL NULL.
+	lob      *lobColumnContext // Optional LOB metadata, shared unchanged when the payload is cloned.
+	metadata byte              // Raw per-cell authorization metadata.
 }
 
 /*

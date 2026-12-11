@@ -79,6 +79,15 @@ var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestDDSHashNegotiation", Categories: "unitary", Exclusive: false, Fn: TestDDSHashNegotiation},
+	{Name: "TestDDSHashVectors", Categories: "unitary", Exclusive: false, Fn: TestDDSHashVectors},
+	{Name: "TestDDSHashRoundTrips", Categories: "unitary", Exclusive: false, Fn: TestDDSHashRoundTrips},
+	{Name: "TestDDSSecurityContextValidation", Categories: "unitary", Exclusive: false, Fn: TestDDSSecurityContextValidation},
+	{Name: "TestDDSProviderAndReset", Categories: "unitary", Exclusive: false, Fn: TestDDSProviderAndReset},
+	{Name: "TestDDSOrdering", Categories: "unitary", Exclusive: false, Fn: TestDDSOrdering},
+	{Name: "TestDDSExecution", Categories: "unitary", Exclusive: false, Fn: TestDDSExecution},
+	{Name: "TestDDSPayload", Categories: "unitary", Exclusive: false, Fn: TestDDSPayload},
+	{Name: "TestDDSOXSCTXWire", Categories: "unitary", Exclusive: false, Fn: TestDDSOXSCTXWire},
 	{Name: "TestCheckNamedValueAcceptsNativeTypes", Categories: "unitary", Exclusive: false, Fn: TestCheckNamedValueAcceptsNativeTypes},
 	{Name: "TestUnmarshalVectorColumn", Categories: "unitary", Exclusive: false, Fn: TestUnmarshalVectorColumn},
 	{Name: "TestPrepareVectorBinds", Categories: "unitary", Exclusive: false, Fn: TestPrepareVectorBinds},
@@ -110,6 +119,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestCapability_toMap", Categories: "unitary", Exclusive: false, Fn: TestCapability_toMap},
 	{Name: "TestConnectionCloser_Close", Categories: "unitary", Exclusive: false, Fn: TestConnectionCloser_Close},
 	{Name: "TestConnectionCloser_CloseWithTimeout", Categories: "unitary", Exclusive: false, Fn: TestConnectionCloser_CloseWithTimeout},
+	{Name: "TestConnectionCloser_CloseUngracefully", Categories: "unitary", Exclusive: false, Fn: TestConnectionCloser_CloseUngracefully},
 	{Name: "TestEventServiceRegisterAndPost", Categories: "unitary", Exclusive: false, Fn: TestEventServiceRegisterAndPost},
 	{Name: "TestEventServicePostPreservesData", Categories: "unitary", Exclusive: false, Fn: TestEventServicePostPreservesData},
 	{Name: "TestAuthenticationFactoryWithNilParameters", Categories: "unitary", Exclusive: false, Fn: TestAuthenticationFactoryWithNilParameters},
@@ -184,6 +194,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestMarshalSequenceNumber", Categories: "unitary", Exclusive: false, Fn: TestMarshalSequenceNumber},
 	{Name: "TestMarshalSequenceNumberRotation", Categories: "unitary", Exclusive: false, Fn: TestMarshalSequenceNumberRotation},
 	{Name: "TestMarshalTokenNumber", Categories: "unitary", Exclusive: false, Fn: TestMarshalTokenNumber},
+	{Name: "TestPiggybackStreamer", Categories: "unitary", Exclusive: false, Fn: TestPiggybackStreamer},
 	{Name: "TestMessageStreamer_Flush", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_Flush},
 	{Name: "TestMessageStreamer_QueueOverflow", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_QueueOverflow},
 	{Name: "TestMessageStreamer_NullPull", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_NullPull},
@@ -1107,6 +1118,7 @@ type mockStreamer struct {
 	pushedMsg   list.List
 	pushErr     error
 	flushErr    error
+	flushCalls  int
 	flushCalled bool
 	pullCalled  bool
 	pullTypes   []common.MessageType
@@ -1208,6 +1220,7 @@ func (m *mockStreamer) Pull(_ context.Context, types ...common.MessageType) (com
 }
 
 func (m *mockStreamer) Flush(_ context.Context) error {
+	m.flushCalls++
 	m.flushCalled = true
 	return m.flushErr
 }
@@ -1243,6 +1256,7 @@ func (m *mockOer) getError() error                { return m.err }
 func (m *mockOer) GetMsgCode() common.MessageType { return TTIOER }
 
 type mockNetworkSession struct {
+	tls             bool
 	cancelCalls     atomic.Int32 // needed by -race
 	disconnectCalls atomic.Int32 // needed by -race
 	disconnectFlags atomic.Int32
@@ -1273,6 +1287,9 @@ func newTestConnection(
 	shelf.registerCancelExecution(conn.cancelCurrentExecution)
 	return conn
 }
+
+// IsTLS reports whether the mock session uses TLS.
+func (m *mockNetworkSession) IsTLS() bool { return m.tls }
 
 // CheckInbandNotification implements [common.NetworkSession].
 func (m *mockNetworkSession) CheckInbandNotification() bool {
