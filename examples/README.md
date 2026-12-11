@@ -36,3 +36,8 @@ This folder contains code samples for the Oracle Database Driver for Go.
   an Autonomous Database. See the
   [OCI IAM section of the authentication guide](../documentation/authentication.md#4-oci-iam-signed-token-authentication)
   and [example setup](token_authentication/oci_token/README.md).
+
+- [Azure AD token authentication](token_authentication/azure_provider/main.go) --
+  Registers the Azure SDK-backed Microsoft Entra ID token provider and connects
+  using a database-scoped access token. See the
+  [example setup](token_authentication/azure_provider/README.md).
