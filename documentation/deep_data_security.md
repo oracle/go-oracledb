@@ -1,93 +1,91 @@
 # Deep Data Security
 
-Oracle Deep Data Security (DDS) lets you define application data access rules in Oracle AI Database. The database enforces those rules at the row, column, and cell levels. It uses an *end-user security context* to identify the user and evaluate their access. [Learn more about Oracle Deep Data Security](https://docs.oracle.com/en/database/oracle/oracle-database/26/ddscg/what-is-oracle-deep-data-security.html)
+Oracle Deep Data Security (Deep Sec) is a database-enforced data authorization framework. It enables application developers and security architects to define and enforce application-level security requirements directly at the database layer.
 
-The Oracle Database Driver for Go supports Oracle Deep Data Security by either setting the end-user security context on a dedicated connection or supply it through a provider.
+As a comprehensive, data-centric authorization platform, Deep Sec addresses the security needs of modern applications, including enterprise software, analytics, and agentic AI systems. It enforces fine-grained access control at the row, column, and cell levels, limiting users strictly to the data they are authorized to access. By securing data at its source, Deep Sec provides a unified security architecture across application and database tiers, protecting all access paths to sensitive data.
 
-## Set and clear the context on a connection
+The Oracle Database Driver for Go supports Oracle Deep Data Security through two APIs: set the end-user security context on a dedicated connection or supply it through a provider.
 
-Call `SetEndUserSecurityContext` before running the user's SQL. The setter selects the context locally, and Oracle Database validates it when SQL executes. Call `ClearEndUserSecurityContext` when the user's work is complete.
+## Set the context on a connection
 
-### Build the context
+The connection-based API lets an application establish an end-user security context for a dedicated `*sql.Conn`, which Oracle AI Database uses for subsequent SQL operations until the application replaces or clears the context.
 
-An `EndUserSecurityContext` carries the identity and authorization details for the SQL operation. Import the driver's SQL package to create it.
+### Create the context
 
-```go
-import osql "github.com/oracle/go-oracledb/v26/oracle/sql"
-```
+An end-user security context contains the identity and authorization details that Oracle AI Database uses to authorize database operations. The `EndUserSecurityContext` type in the `oracle/sql` package represents this context for IAM-managed identities and users managed locally in Oracle Database.
 
-| Field | Go type | What to supply |
-| --- | --- | --- |
-| `DatabaseAccessToken` | `string` | Required in every flow. An access token issued for the database resource. |
-| `EndUserToken` | `string` | The signed-in user's access token when an identity provider manages their identity. |
-| `NamedUser` | `osql.NamedEndUser` | The name of a database-defined end user and an optional lookup key. |
-| `DataRoles` | `[]string` | Optional. Additional data role names to request. Oracle Database determines which roles it can enable. |
-| `Attributes` | `map[string]json.JSONObject` | Optional. Map each fully qualified end-user context name, such as `HR.EMPLOYEE_CONTEXT`, to an initialized `JSONObject` from `oracle/datatype/json`. |
+The following table describes the fields of `EndUserSecurityContext`.
 
-The `NamedUser` field takes an `osql.NamedEndUser` with these fields.
+| Field | Go type | Description | Required or optional |
+| --- | --- | --- | --- |
+| `DatabaseAccessToken` | `string` | The token that authorizes the application to access Oracle Database. | Required |
+| `EndUserToken` | `string` | The access token issued by an identity and access management (IAM) system. | Optional |
+| `NamedUser` | `NamedEndUser` | Identifies a locally managed end user by username. | Optional |
+| `DataRoles` | `[]string` | Additional data roles to request. | Optional |
+| `Attributes` | `map[string]json.JSONObject` | Application-defined attribute values for an `END USER CONTEXT`. Keys use the `schema.context_name` form, and values conform to the context's JSON schema. | Optional |
 
-| Field | Go type | What to supply |
-| --- | --- | --- |
-| `Username` | `string` | The database-defined end-user name associated with the authenticated application user. |
-| `LookupKey` | `string` | Optional. Oracle Database uses this key to look up an existing end-user security context for the named user. A lookup key requires a username. |
+The `NamedUser` field is a `NamedEndUser` value with the following fields.
 
-Choose one of the following three combinations. Supply at most one of `EndUserToken` and `NamedUser`. [Learn more about End-User Security Context](https://docs.oracle.com/en/database/oracle/oracle-database/26/ddscg/end-user-security-context.html)
+| Field | Go type | Description | Required or optional |
+| --- | --- | --- | --- |
+| `Username` | `string` | The name of the locally managed end user created in the database. | Required |
+| `LookupKey` | `string` | A key associated with the end-user security context. | Optional |
 
-**Database-access token only.** Use this form when your database and authentication flow support deriving the identity from the database-access token. A token obtained through the client credentials flow represents the application. A token obtained through the on-behalf-of flow represents the end user.
+The following examples show the identity forms supported by an end-user security context.
+
+An end-user security context can be created by supplying only `DatabaseAccessToken`. This token, obtained from IAM, authorizes the application to access Oracle AI Database. When an end-user token is omitted, Oracle AI Database also uses the database-access token for authentication and authorization.
 
 ```go
 secCtx := osql.EndUserSecurityContext{
 	DatabaseAccessToken: databaseToken,
-	// ...
 }
 ```
 
-**Database-access token and end-user token.** Use this form when the user's access token supplies their identity.
+An IAM-managed end user can be identified with `EndUserToken` and a database-access token.
 
 ```go
 secCtx := osql.EndUserSecurityContext{
 	DatabaseAccessToken: databaseToken,
 	EndUserToken:        endUserToken,
-	// ...
 }
 ```
 
-**Database-access token and username.** Use this form when your authenticated application user maps to an end user defined in the database.
+For a locally managed end user, `NamedUser` provides the username.
 
 ```go
 secCtx := osql.EndUserSecurityContext{
 	DatabaseAccessToken: databaseToken,
-	NamedUser:           osql.NamedEndUser{Username: username},
-	// ...
+	NamedUser: osql.NamedEndUser{
+		Username:  username,
+	},
 }
 ```
 
 ### Use the context
 
-Obtain a dedicated `*sql.Conn` as `conn` and set the end-user security context of as `secCtx`.
+An end-user security context can be set on a dedicated `*sql.Conn` by creating its Oracle connection wrapper with `oracle.NewConnectionWrapper` and calling `SetEndUserSecurityContext`. `ClearEndUserSecurityContext` clears the selected context.
 
 ```go
-defer conn.Close()
-
-security, err := oracle.NewConnectionWrapper(conn)
+// wrapping the connection
+oraConn, err := oracle.NewConnectionWrapper(conn)
 if err != nil {
 	return err
 }
 
-if err := security.SetEndUserSecurityContext(secCtx); err != nil {
+// setting the end-user security context
+if err := oraConn.SetEndUserSecurityContext(secCtx); err != nil {
 	return err
 }
-// clear the end-user sec ctx before returning the conn to the pool
-defer security.ClearEndUserSecurityContext()
-
-// run the user's SQL through conn
+// clear the end-user security context
+defer oraConn.ClearEndUserSecurityContext()
 ```
 
-After setting the context, you can use `conn` or a transaction started on it to run multiple statements for the same user as long as the context remains valid. If a token expires, set a fresh context before continuing.
+The context applies to statements executed through `conn` and to statements in a transaction started on that connection. When a token expires, the application has to refresh the context.
 
 ## Supply the context through a provider
 
-Implement `providers.EndUserSecurityContextProvider` when the end-user identity varies by SQL operation. Register the provider on the connector before opening the pool. For example:
+An `EndUserSecurityContextProvider` can supply an end-user security context for database operations. To configure the provider, register it with an Oracle connector.
+The following example shows this registration.
 
 ```go
 connector, err := oracle.NewOracleConnector(cfg)
@@ -102,9 +100,9 @@ db := sql.OpenDB(connector)
 defer db.Close()
 ```
 
-The driver calls `EndUserSecurityContext` before database operations that use the provider, including statement execution, fetch, and ping. Return the authenticated user's security context with a current database-access token.
+With this connector, the driver obtains an end-user security context from the provider for each database operation.
 
-**Notes:**
+### Notes
 
 - The provider receives the same Go `context.Context` passed to the SQL operation, such as `QueryContext` or `ExecContext`.
 - An explicit context takes precedence on its connection. Clearing it lets the provider supply the context for the next execution.
@@ -115,13 +113,11 @@ The driver calls `EndUserSecurityContext` before database operations that use th
 | Code | Meaning |
 | --- | --- |
 | `OGD-00400` | The database service does not support Deep Data Security. |
-| `OGD-00401` | The connection does not use TLS. Connect using `TCPS`. |
+| `OGD-00401` | The connection does not use TLS. A `TCPS` connection is required. |
 | `OGD-00402` | The end-user security context is invalid. Check for a missing database-access token, an expired token, conflicting identity fields, a lookup key without a username, or an invalid attribute object. |
-
-Check errors when setting the context and when executing SQL.
 
 ## References
 
 - [Oracle Deep Data Security Guide](https://docs.oracle.com/en/database/oracle/oracle-database/26/ddscg/index.html)
 - [End-User Security Context](https://docs.oracle.com/en/database/oracle/oracle-database/26/ddscg/end-user-security-context.html)
-- [Fine-Grained Data Authorization](https://docs.oracle.com/en/database/oracle/oracle-database/26/ddscg/fine-grained-data-authorization.html)
+- [How the Database Server Manages an End-User Security Context](https://docs.oracle.com/en/database/oracle/oracle-database/26/ddscg/how-database-server-manages-end-user-security-context.html)

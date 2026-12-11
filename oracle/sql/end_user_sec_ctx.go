@@ -40,41 +40,39 @@ package sql
 
 import ojson "github.com/oracle/go-oracledb/v26/oracle/datatype/json"
 
-// NamedEndUser identifies an end user by username, optionally with a lookup key.
+// NamedEndUser identifies a locally managed end user by user name and optional
+// context lookup key.
 type NamedEndUser struct {
-	// Username is the optional end-user name.
+	// Username is the name of the locally managed end user created in the database.
 	Username string
-	// LookupKey is an optional identifier for end-user attributes.
-	// It requires a nonempty [NamedEndUser.Username].
+	// LookupKey is unique string provided by the application user. It enables different
+	// sessions for the same local database user with the same data roles, and does not need
+	//  to be tied to a single end user.
 	LookupKey string
 }
 
-// EndUserSecurityContext contains the identity and authorization data used for
-// database queries and statement execution. Only [EndUserSecurityContext.DatabaseAccessToken] is required.
+// EndUserSecurityContext supplies the identity, data roles, and end-user context
+// attributes for a database operation. It represents an IAM-managed identity or
+// a locally managed identity. A database-access token is required.
 type EndUserSecurityContext struct {
-	// DatabaseAccessToken is the required, nonempty database-access token.
+	// DatabaseAccessToken authorizes the application to access Oracle Database.
 	DatabaseAccessToken string
-	// EndUserToken optionally identifies the end user by a token.
-	// It cannot be combined with a nonempty [EndUserSecurityContext.NamedUser].
+	// EndUserToken is the optional IAM-issued access token for the end user.
 	EndUserToken string
-	// NamedUser optionally identifies the end user by username.
-	// It cannot be combined with a nonempty [EndUserSecurityContext.EndUserToken].
+	// NamedUser identifies a locally managed end user by user name.
 	NamedUser NamedEndUser
-	// DataRoles optionally lists additional application-managed data roles. Each
-	// name must be nonempty.
+	// DataRoles lists additional data roles to request.
 	DataRoles []string
-	// Attributes optionally maps fully qualified END USER CONTEXT names
-	// (SCHEMA.CONTEXT_NAME) to initialized JSON objects.
+	// Attributes associates each schema.context_name END USER CONTEXT
+	// with application-defined attribute values that conform to its JSON schema.
 	Attributes map[string]ojson.JSONObject
 }
 
-// DeepDataSecurity manages the end-user security context for a TLS connection.
+// DeepDataSecurity configures the end-user security context for database operations.
 type DeepDataSecurity interface {
-	// SetEndUserSecurityContext selects a context for subsequent queries and
-	// statement executions. It returns an error if the context is invalid or
-	// expired, or the connection cannot use Deep Data Security.
+	// SetEndUserSecurityContext sets the end-user security context.
 	SetEndUserSecurityContext(context EndUserSecurityContext) error
 
-	// ClearEndUserSecurityContext clears the explicit context.
+	// ClearEndUserSecurityContext clears the end-user security context.
 	ClearEndUserSecurityContext()
 }
