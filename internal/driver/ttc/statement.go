@@ -104,7 +104,7 @@ func newStatement(
 	}
 	stmt := &Statement{
 		shelf:                  shelf,
-		_connectionState:       free,
+		_connectionState:       valid,
 		qualifiedQuery:         classifiedQ,
 		queryStatementExecutor: queryExecutor,
 		execStatementExecutor:  execExecutor,

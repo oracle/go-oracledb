@@ -169,7 +169,7 @@ func TestConnectionPinger_IsValidTimesOutWaitingForCancellation(t *testing.T) {
 	t.Parallel()
 	done := make(chan struct{})
 	defer close(done)
-	conn := &connection{_state: free, _cancelDone: done}
+	conn := &connection{_state: valid, _cancelDone: done}
 	callbackCalled := false
 	conn._requestEndCallbacks = []*requestBoundaryCallback{{
 		description: "must not run after cancellation timeout",

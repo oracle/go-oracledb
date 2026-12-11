@@ -110,13 +110,13 @@ func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
 	if err != nil {
 		return false
 	}
-	if c.currentState() != free {
+	if c.currentState() != valid {
 		return false
 	}
 
 	// check for inband notification
 	c.checkForInbandNotification()
-	if c.currentState() != free {
+	if c.currentState() != valid {
 		return false
 	}
 
@@ -127,7 +127,7 @@ func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
 		return false
 	}
 
-	return c.currentState() == free
+	return c.currentState() == valid
 }
 
 // isValid checks connection status without ending active transactions

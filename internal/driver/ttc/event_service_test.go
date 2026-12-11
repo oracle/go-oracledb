@@ -82,12 +82,12 @@ func TestEventServiceRegisterAndPost(t *testing.T) {
 		t.Fatalf("listener received unregistered event: %v", listener.events)
 	}
 
-	service.post(connectionStateChangedEvent, busy)
+	service.post(connectionStateChangedEvent, cancellingExecution)
 	if len(listener.events) != 1 || listener.events[0] != connectionStateChangedEvent {
 		t.Fatalf("listener events = %v, want [%v]", listener.events, connectionStateChangedEvent)
 	}
-	if got, ok := listener.data[0].(connectionState); !ok || got != busy {
-		t.Fatalf("listener state = %v, want %v", listener.data[0], busy)
+	if got, ok := listener.data[0].(connectionState); !ok || got != cancellingExecution {
+		t.Fatalf("listener state = %v, want %v", listener.data[0], cancellingExecution)
 	}
 }
 

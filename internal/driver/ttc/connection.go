@@ -64,10 +64,10 @@ import (
 type connectionState uint8
 
 const (
-	// free indicates that the connection is available for use.
-	free connectionState = iota
-	// busy indicates that the connection is completing a cancellation.
-	busy
+	// valid indicates that the connection can be used.
+	valid connectionState = iota
+	// cancellingExecution indicates that the connection is completing a cancellation.
+	cancellingExecution
 	// invalid indicates that the connection cannot be reused.
 	invalid
 	// closed indicates that the connection has been closed.
@@ -102,7 +102,7 @@ type connection struct {
 func (c *connection) cancellationInProgress() bool {
 	c._connectionStateMu.Lock()
 	defer c._connectionStateMu.Unlock()
-	if c._state == busy {
+	if c._state == cancellingExecution {
 		return true
 	}
 	if c._cancelDone == nil {
@@ -152,9 +152,9 @@ func (c *connection) stateError() error {
 // current state.
 func stateError(state connectionState) error {
 	switch state {
-	case free:
+	case valid:
 		return nil
-	case busy:
+	case cancellingExecution:
 		return common.NewOracleError(oracleErrors.ConnectionUnavailable, nil)
 	case invalid:
 		return common.NewOracleError(oracleErrors.ConnectionInvalid, driver.ErrBadConn)
@@ -202,7 +202,7 @@ func newConnection(
 		shelf:   shelf,
 		sessCtx: sessCtx,
 		ns:      ns,
-		_state:  free,
+		_state:  valid,
 	}
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
@@ -349,9 +349,9 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	done := c._cancelDone
 	c._connectionStateMu.Unlock()
 
-	// set the state to busy so that the connection cannot be used until the
-	// cancellation has completed
-	c.setState(busy)
+	// set the state to cancellingExecution so that the connection cannot be
+	// used until the cancellation has completed
+	c.setState(cancellingExecution)
 
 	var cancelErr error
 	// Start a goroutine that will cancell the statement in the background
@@ -364,9 +364,9 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 		close(done)
 		c._connectionStateMu.Unlock()
 		// if the cancellation did not fail and the connection was not
-		// invalidated, set status to free
-		if c.currentState() == busy {
-			c.setState(free)
+		// invalidated, set status to valid
+		if c.currentState() == cancellingExecution {
+			c.setState(valid)
 		}
 	}()
 
@@ -376,7 +376,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 		// return the error returned by background cancellation
 		return cancelErr
 	case <-cancelContext.Done():
-		common.Odl.Debug("cancellation context timeout, connection is busy and cancellation is still running on the background")
+		common.Odl.Debug("cancellation context timeout, cancellation is still running on the background")
 		// return original context error and leave cancellation running on the
 		// background
 		return ctx.Err()

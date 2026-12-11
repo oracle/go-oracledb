@@ -67,8 +67,8 @@ func TestConnectionStateError(t *testing.T) {
 		wantCode    string
 		wantBadConn bool
 	}{
-		{name: "free", state: free},
-		{name: "busy", state: busy, wantCode: string(oracleErrors.ConnectionUnavailable)},
+		{name: "valid", state: valid},
+		{name: "cancellingExecution", state: cancellingExecution, wantCode: string(oracleErrors.ConnectionUnavailable)},
 		{name: "invalid", state: invalid, wantCode: string(oracleErrors.ConnectionInvalid), wantBadConn: true},
 		{name: "closed", state: closed, wantCode: string(oracleErrors.ConnectionClosed), wantBadConn: true},
 		{name: "unknown", state: connectionState(255), wantCode: string(oracleErrors.InternalError)},
@@ -381,7 +381,7 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 			if !ok {
 				t.Fatal("Message should implement connectionStatusReceiver")
 			}
-			isValid := connection.currentState() == free
+			isValid := connection.currentState() == valid
 			if isValid != !connectionStatus.isBeingDrained() {
 				t.Fatalf("isValid should be %t, but was %t", !connectionStatus.isBeingDrained(), isValid)
 			}
@@ -394,7 +394,7 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 func TestConnection_EndOfCallStatusUpdatesTransactionState(t *testing.T) {
 	t.Parallel()
 
-	connection := &connection{_state: free, shelf: newShelf[driverCommon.MessageType]()}
+	connection := &connection{_state: valid, shelf: newShelf[driverCommon.MessageType]()}
 	inactiveMessage := &tTIoer{
 		_supportsEndOfCallStatus: true,
 		eocStatus:                &endOfCallStatus{},

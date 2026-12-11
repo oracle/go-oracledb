@@ -214,7 +214,7 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 					t.Error("Expected cause to be cancelErr")
 				}
 			}
-			if got := conn.currentState() == free; got != !tt.wantInvalid {
+			if got := conn.currentState() == valid; got != !tt.wantInvalid {
 				t.Errorf("connection state = %v, want valid = %v", conn.currentState(), !tt.wantInvalid)
 			}
 		})
@@ -222,7 +222,7 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 }
 
 // TestStatementCheckConnectionState verifies statements report the matching
-// Oracle error for busy, invalid, and closed connection states.
+// Oracle error for cancellingExecution, invalid, and closed connection states.
 func TestStatementCheckConnectionState(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf[driverCommon.MessageType]()
@@ -232,8 +232,8 @@ func TestStatementCheckConnectionState(t *testing.T) {
 		state    connectionState
 		wantCode string
 	}{
-		{name: "free", state: free},
-		{name: "busy", state: busy, wantCode: string(oracleErrors.ConnectionUnavailable)},
+		{name: "valid", state: valid},
+		{name: "cancellingExecution", state: cancellingExecution, wantCode: string(oracleErrors.ConnectionUnavailable)},
 		{name: "invalid", state: invalid, wantCode: string(oracleErrors.ConnectionInvalid)},
 		{name: "closed", state: closed, wantCode: string(oracleErrors.ConnectionClosed)},
 	}

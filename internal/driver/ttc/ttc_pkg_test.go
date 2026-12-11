@@ -1269,7 +1269,7 @@ func newTestConnection(
 		shelf:   shelf,
 		sessCtx: sessCtx,
 		ns:      ns,
-		_state:  free,
+		_state:  valid,
 	}
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
