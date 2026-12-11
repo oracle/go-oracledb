@@ -92,36 +92,6 @@ func (c *connection) IsValid() bool {
 	ctx, cancel := context.WithTimeout(common.BackgroundContext, _isValidTimeout)
 	defer cancel()
 
-	if c._drcpState == _drcpEnabled {
-		// When DRCP is enabled we have to clears open cursors if any.
-		// The way the sql.DB pool works, there is no guaranty for a prepared
-		// statement to be always executed within the same connection. That's by design.
-		// In case of DRCP, the remote session may change from one execution to another.
-		// The opened cursors  within this connection (remote session) may become invalid
-		// for the next execution as we might be attached to a different session. There
-		// is no way to track this. As such we must make sure that cursors are
-		// closed when we return to the pool.
-		//
-		for _, statement := range c.shelf.GetStatements() {
-			// recent optimization in the database allow us to not close
-			// the cursors, the server will do that for us when we detach from the DRCP pool
-			//  we call _resetCursor and not _closeCursor
-			err := statement.resetCursor()
-			if err != nil {
-				c._logger.Debug("Failed to close statement cursor", "error", err)
-				c._isValid = false
-				return c._isValid
-			}
-		}
-
-		err := c.detachFromResidentPool(ctx)
-		if err != nil {
-			c._logger.Debug("Failed to detach from the DRCP pool", "error", err)
-			c._isValid = false
-			return c._isValid
-		}
-	}
-
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
 	common.Odl.Finest("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
