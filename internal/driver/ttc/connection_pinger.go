@@ -91,6 +91,7 @@ func (c *connection) IsValid() bool {
 	// Use one timeout context for all request-end callbacks.
 	ctx, cancel := context.WithTimeout(common.BackgroundContext, _isValidTimeout)
 	defer cancel()
+
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
 	common.Odl.Finest("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {

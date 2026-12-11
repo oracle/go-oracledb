@@ -87,11 +87,8 @@ func newLobTestShelf(bufSize int) (*driverCommon.Shelf[driverCommon.MessageType]
 	_ = msgReg.Register(TTILOBD, 1, newTTIlobd)
 	_ = msgReg.Register(TTIOER, 14, newTTIoer14WithEndOfCallStatusSupport)
 
-	factory := &SimpleFactory{
-		ttcVersion:   24,
-		msgregistry:  msgReg,
-		funcregistry: funcReg,
-	}
+	factory := createTestFactory(24, msgReg, funcReg)
+
 	ttiShelf.RegisterMessageFactory(factory)
 
 	streamer := NewMessageStreamer(ttiShelf)

@@ -258,7 +258,6 @@ func (v DatabaseVersion) String() string {
 }
 
 type DBInfo struct {
-	SessionID    string
 	ProductName  string
 	Version      DatabaseVersion
 	Name         string
@@ -269,30 +268,38 @@ type DBInfo struct {
 }
 
 func (bdi *DBInfo) String() string {
-	return fmt.Sprintf("DBInfo{sessionID=%s, ProductName=%s, Version=%s, Name=%s, User=%s, Schema=%s, Instance=%s, IsPrivileged=%v}",
-		bdi.SessionID, bdi.ProductName, bdi.Version, bdi.Name, bdi.User, bdi.Schema, bdi.Instance, bdi.IsPrivileged)
+	return fmt.Sprintf("DBInfo{ProductName=%s, Version=%s, Name=%s, User=%s, Schema=%s, Instance=%s, IsPrivileged=%v}",
+		bdi.ProductName, bdi.Version, bdi.Name, bdi.User, bdi.Schema, bdi.Instance, bdi.IsPrivileged)
 }
 
-var componentInfoSQL = "SELECT PRODUCT, VERSION_FULL FROM product_component_version"
-var userEnvSQL = "SELECT SYS_CONTEXT('USERENV', 'DB_NAME') AS db_name,  SYS_CONTEXT('USERENV', 'INSTANCE_NAME') AS instance_name,  SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS current_schema , SYS_CONTEXT('USERENV', 'SESSION_USER') AS username,  SYS_CONTEXT('USERENV', 'SID') AS sid FROM DUAL"
-var dbaSql = "SELECT SYS_CONTEXT('USERENV', 'ISDBA') AS is_sysdba FROM DUAL"
+type SessionInfo struct {
+	User string
+	Id   string
+}
+
+func (si *SessionInfo) String() string {
+	return fmt.Sprintf("SessionInfo{User=%s, SessionID=%s}", si.User, si.Id)
+}
+
+const componentInfoSQL = "SELECT PRODUCT, VERSION_FULL FROM product_component_version"
+const userEnvSQL = "SELECT SYS_CONTEXT('USERENV', 'DB_NAME') AS db_name,  SYS_CONTEXT('USERENV', 'INSTANCE_NAME') AS instance_name,  SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS current_schema , SYS_CONTEXT('USERENV', 'SESSION_USER') AS username FROM DUAL"
+const userSessionSQL = "SELECT SYS_CONTEXT('USERENV', 'SESSION_USER') AS username,  SYS_CONTEXT('USERENV', 'SID') AS sid FROM DUAL"
+const dbaSql = "SELECT SYS_CONTEXT('USERENV', 'ISDBA') AS is_sysdba FROM DUAL"
 
 // getRemoteDBDetails return information about the connected database
 func getRemoteDBDetails(db *sql.DB) (DBInfo, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 
 	var result = DBInfo{}
 
-	row := db.QueryRowContext(ctx, componentInfoSQL)
+	row := db.QueryRow(componentInfoSQL)
 	err := row.Err()
 	if err != nil {
-		return DBInfo{}, err
+		return result, err
 	}
 	var ver string
 	err = row.Scan(&result.ProductName, &ver)
 	if err != nil {
-		return DBInfo{}, err
+		return result, err
 	}
 
 	components := strings.Split(ver, ".")
@@ -303,24 +310,41 @@ func getRemoteDBDetails(db *sql.DB) (DBInfo, error) {
 	result.Version.Increment, err = strconv.Atoi(components[3])
 	result.Version.Extension, err = strconv.Atoi(components[4])
 
-	row = db.QueryRowContext(ctx, userEnvSQL)
+	row = db.QueryRow(userEnvSQL)
 	err = row.Err()
 	if err != nil {
-		return DBInfo{}, err
+		return result, err
 	}
-	err = row.Scan(&result.Name, &result.Instance, &result.Schema, &result.User, &result.SessionID)
+	err = row.Scan(&result.Name, &result.Instance, &result.Schema, &result.User)
 	if err != nil {
-		return DBInfo{}, err
+		return result, err
 	}
 
-	row = db.QueryRowContext(ctx, dbaSql)
+	row = db.QueryRow(dbaSql)
 	err = row.Err()
 	if err != nil {
-		return DBInfo{}, err
+		return result, err
 	}
 	err = row.Scan(&result.IsPrivileged)
 	if err != nil {
-		return DBInfo{}, err
+		return result, err
+	}
+
+	return result, nil
+}
+
+func getConnectionDetails(connection *sql.Conn) (SessionInfo, error) {
+	var result = SessionInfo{}
+
+	row := connection.QueryRowContext(context.Background(), userSessionSQL)
+	err := row.Err()
+	if err != nil {
+		return result, err
+	}
+
+	err = row.Scan(&result.User, &result.Id)
+	if err != nil {
+		return result, err
 	}
 
 	return result, nil

@@ -42,13 +42,15 @@ import (
 	"context"
 	"testing"
 
+	common2 "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
 
-func TestConnectionResetter_ResetPreservesStatements(t *testing.T) {
+func TestConnectionResetter_Reset(t *testing.T) {
 	t.Parallel()
 	mockFac := &mockFactory{
-		returnMsg: NewOall18(),
+		returnMsg: newOall18(),
+		logger:    &common2.Odl,
 	}
 	mockStr := &mockStreamer{
 		pullMsg: &mockOer{err: nil},
@@ -68,20 +70,10 @@ func TestConnectionResetter_ResetPreservesStatements(t *testing.T) {
 
 	connection := newTestConnection(shelf, sessionCtx, mockNs)
 
-	prepared, err := connection.PrepareContext(context.Background(), "SELECT * FROM DUAL")
-	if err != nil {
-		t.Fatalf("PrepareContext() error = %v", err)
-	}
-	statement := prepared.(*Statement)
-	statement.qualifiedQuery.cursorID = 1
-
 	sessionCtx.GetSessionProperties().SetProperty("pasta", "carbonara")
 
 	if err := connection.ResetSession(context.Background()); err != nil {
 		t.Fatalf("ResetSession() error = %v", err)
-	}
-	if statement.qualifiedQuery.cursorID != 1 {
-		t.Errorf("prepared statement cursor = %d, want 1", statement.qualifiedQuery.cursorID)
 	}
 
 	if v := sessionCtx.GetSessionProperties().GetProperty("pasta"); v != nil {

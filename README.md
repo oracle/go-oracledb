@@ -15,6 +15,7 @@ Oracle Database Driver for Go is a native Go driver for Go's [database/sql](http
   - Native dense VECTOR support using `github.com/oracle/go-oracledb/v26/oracle/datatype`
   - BLOB support using prefetch and returning `[]byte`
   - CLOB support using prefetch and returning `string`
+  - [DRCP](documentation/drcp.md)
   - Native Oracle [JSON support](documentation/json.md) via `github.com/oracle/go-oracledb/v26/oracle/datatype/json`
   - Return query results from PL/SQL [REF_CURSORS](documentation/refcursor.md)
   - [Authentication](documentation/authentication.md): 

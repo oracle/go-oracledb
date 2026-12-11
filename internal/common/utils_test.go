@@ -36,43 +36,16 @@
 ** SOFTWARE.
  */
 
-package config
+package common
 
-import (
-	"log/slog"
-	"reflect"
-	"testing"
-)
+import "testing"
 
-func TestValidateLoggingLevel(t *testing.T) {
+func TestStripSpacesOutsideQuotes(t *testing.T) {
 	t.Parallel()
+	input := ` host = "my host"  : 1521 `
+	expected := `host="my host":1521`
 
-	tests := []struct {
-		name    string
-		value   string
-		want    string
-		wantErr bool
-	}{
-		{name: "empty defaults to error", value: "", want: slog.LevelError.String()},
-		{name: "standard level", value: "INFO", want: slog.LevelInfo.String()},
-		{name: "fine", value: "fine", want: slog.Level(-8).String()},
-		{name: "finest", value: "finest", want: slog.Level(-16).String()},
-		{name: "mixed case finest", value: "FiNeSt", want: slog.Level(-16).String()},
-		{name: "invalid", value: "verbose", wantErr: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := validateLoggingLevel(reflect.ValueOf(tt.value), "Logging.Level")
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("error presence = %t, want %t; error = %v", err != nil, tt.wantErr, err)
-			}
-			if tt.wantErr {
-				return
-			}
-			if got != tt.want {
-				t.Fatalf("level = %v, want %v", got, tt.want)
-			}
-		})
+	if got := StripSpacesOutsideQuotes(input); got != expected {
+		t.Fatalf("StripSpacesOutsideQuotes(%q) = %q, want %q", input, got, expected)
 	}
 }

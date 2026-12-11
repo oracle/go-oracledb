@@ -43,7 +43,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/internal/common"
+	drvCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -69,7 +70,7 @@ func TestRegisterServerToClientPiggybacks(t *testing.T) {
 	data := NewArrayDataBuffer(len(buf) + 64)
 	// Add header for SPF message
 	data.WriteByteWithContext(context.Background(), byte(TTISPF))
-	data.WriteByteWithContext(context.Background(), ocssync)
+	data.WriteByteWithContext(context.Background(), byte(ocssync))
 	// Add Payload
 	if werr := data.WriteBytesWithContext(context.Background(), buf); werr != nil {
 		t.Fatalf("failed to seed buffer: %v", werr)
@@ -78,17 +79,17 @@ func TestRegisterServerToClientPiggybacks(t *testing.T) {
 	data.WriteByteWithContext(context.Background(), byte(TTIPRO))
 	data.WriteBytesWithContext(context.Background(), []byte{0x01, 0x0B, 0x01, 0x0C, 0x01, 0x0D})
 	// Register mock message for TTIRPRO
-	engine := NewMarshalEngine(data, common.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
+	engine := NewMarshalEngine(data, drvCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
 
 	// create factory and register messages
-	messageRegistry := NewRegistry[common.MessageType]()
+	messageRegistry := NewRegistry[drvCommon.MessageType]()
 	messageRegistry.Register(TTIPRO, -1, NewMockTTIpro)
 	functionRegistry := NewRegistry[functionRegistryKey]()
-	functionRegistry.Register(functionRegistryKey{messageType: TTISPF, functionType: common.FunctionType(ocssync)}, -1, newttiSPFOCSSync)
-	messageFactory := &SimpleFactory{msgregistry: messageRegistry, funcregistry: functionRegistry, ttcVersion: 25}
+	functionRegistry.Register(functionRegistryKey{messageType: TTISPF, functionType: drvCommon.FunctionType(ocssync)}, -1, newttiSPFOCSSync)
+	messageFactory := createTestFactory(25, messageRegistry, functionRegistry)
 
-	shelf := newShelf[common.MessageType]()
-	sessionCtx := common.NewSessionContext()
+	shelf := newShelf[drvCommon.MessageType]()
+	sessionCtx := drvCommon.NewSessionContext()
 	messageStreamer := NewMessageStreamer(shelf)
 	shelf.RegisterMessageStreamer(messageStreamer)
 	shelf.RegisterMarshaller(engine)
@@ -115,11 +116,12 @@ func TestRegisterServerToClientPiggybacks(t *testing.T) {
 // back and that the session is correctly updated
 func TestHandleServerToClientPiggyback_ValidOCSSYNC(t *testing.T) {
 	t.Parallel()
-	shelf := newShelf[common.MessageType]()
-	sessionCtx := common.NewSessionContext()
+	shelf := newShelf[drvCommon.MessageType]()
+	sessionCtx := drvCommon.NewSessionContext()
 	updater := serverToClientPiggybackUpdater{
 		shelf:      shelf,
 		sessionCtx: sessionCtx,
+		logger:     &common.Odl,
 	}
 	listener := &testEventListener{}
 	shelf.getEventService().register(listener, sessionPropertiesUpdateEvent)
@@ -156,7 +158,7 @@ func TestHandleServerToClientPiggyback_ValidOCSSYNC(t *testing.T) {
 // implement the function interface
 func TestHandleServerToClientPiggyback_NotFunction(t *testing.T) {
 	t.Parallel()
-	updater := serverToClientPiggybackUpdater{}
+	updater := serverToClientPiggybackUpdater{logger: &common.Odl}
 
 	mockMsg := &dummyMsg{} // Not implementing Function
 
@@ -182,9 +184,9 @@ func TestHandleServerToClientPiggyback_NotFunction(t *testing.T) {
 // unknown function type
 func TestHandleServerToClientPiggyback_UnknownFunction(t *testing.T) {
 	t.Parallel()
-	updater := serverToClientPiggybackUpdater{}
+	updater := serverToClientPiggybackUpdater{logger: &common.Odl}
 
-	mockMsg := &mockFunction{funcCode: common.FunctionType(0xFF)} // Unknown, assuming FunctionType is uint8
+	mockMsg := &mockFunction{funcCode: drvCommon.FunctionType(0xFF)} // Unknown, assuming FunctionType is uint8
 
 	handled, err := updater.handleServerToClientPiggyback(mockMsg, nil)
 	if handled {
@@ -208,9 +210,9 @@ func TestHandleServerToClientPiggyback_UnknownFunction(t *testing.T) {
 // call back
 func TestHandleServerToClientPiggyback_ErrorInMessage(t *testing.T) {
 	t.Parallel()
-	updater := serverToClientPiggybackUpdater{}
+	updater := serverToClientPiggybackUpdater{logger: &common.Odl}
 
-	mockMsg := &mockFunction{funcCode: common.FunctionType(ocssync)}
+	mockMsg := &mockFunction{funcCode: drvCommon.FunctionType(ocssync)}
 
 	handled, err := updater.handleServerToClientPiggyback(mockMsg, errors.New("test error"))
 	if handled {
@@ -223,10 +225,10 @@ func TestHandleServerToClientPiggyback_ErrorInMessage(t *testing.T) {
 
 // mockFunction implements common.Function for testing
 type mockFunction struct {
-	common.Message[common.MessageType]
-	funcCode common.FunctionType
+	drvCommon.Message[drvCommon.MessageType]
+	funcCode drvCommon.FunctionType
 }
 
-func (m *mockFunction) GetFuncCode() common.FunctionType {
+func (m *mockFunction) GetFuncCode() drvCommon.FunctionType {
 	return m.funcCode
 }

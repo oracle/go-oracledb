@@ -133,6 +133,17 @@ type statementProcessor struct {
 	opts         driverCommon.UB4                    // OALL8 option bitmask (parse/execute/commit/no-PLSQL/binds-present flags etc).
 	al8i4        []driverCommon.UB4                  // AL8I4 options vector attached to OALL8 (iterations, select flag, extra protocol flags).
 	previousOacs []driverCommon.Marshallable         // Cached OACs from previous execution of the statement.
+	logger       *common.OracleLogger
+}
+
+func (e *statementProcessor) notify(event eventType, data eventData) {
+	common.Odl.Fine("statementProcessor.notify", "evt", event)
+	if event == sessionChangedEvent {
+		// remote session have changed. all open cursors are now invalid
+		// next execution of this statement should start over.
+		common.Odl.Fine("adding statementParsedByServer flag")
+		e.opts |= statementParsedByServer
+	}
 }
 
 // SetShelf injects the message shelf used by the SELECT executor.
@@ -197,7 +208,7 @@ func (e *statementExecutorSelect) newQueryRunState() *queryRunState {
 // initializes AL8I4 for SELECT, and disables PL/SQL mode.
 func newStatementExecutorSelect() *statementExecutorSelect {
 	return &statementExecutorSelect{
-		statementProcessor: statementProcessor{},
+		statementProcessor: statementProcessor{logger: common.OdlT("ExecutorSelect")},
 	}
 }
 
@@ -375,8 +386,9 @@ func newStatementExecutorDML() *statementExecutorDML {
 	return &statementExecutorDML{
 		statementExecutorExec: statementExecutorExec{
 			statementProcessor: statementProcessor{
-				opts:  driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution | noPLSQLMode),
-				al8i4: buildAl8i4(1, false, _al8exImplResultsClient|_al8exGetPidmlrc, 1),
+				opts:   driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution | noPLSQLMode),
+				al8i4:  buildAl8i4(1, false, _al8exImplResultsClient|_al8exGetPidmlrc, 1),
+				logger: common.OdlT("ExecutorDML"),
 			},
 			_currentRank: 1,
 		},
@@ -394,8 +406,9 @@ func newStatementExecutorOthers() *statementExecutorOthers {
 	return &statementExecutorOthers{
 		statementExecutorExec: statementExecutorExec{
 			statementProcessor: statementProcessor{
-				opts:  driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution | noPLSQLMode),
-				al8i4: buildAl8i4(1, false, _al8exImplResultsClient, 1),
+				opts:   driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution | noPLSQLMode),
+				al8i4:  buildAl8i4(1, false, _al8exImplResultsClient, 1),
+				logger: common.OdlT("ExecutorOthers"),
 			},
 			_currentRank: 1,
 		},
@@ -412,8 +425,9 @@ func newStatementExecutorPlSql() *statementExecutorPlSql {
 	return &statementExecutorPlSql{
 		statementExecutorExec: statementExecutorExec{
 			statementProcessor: statementProcessor{
-				opts:  driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution),
-				al8i4: buildAl8i4(1, false, _al8exImplResultsClient, 1),
+				opts:   driverCommon.UB4(statementParsedByServer | executeStatement | commitAfterExecution),
+				al8i4:  buildAl8i4(1, false, _al8exImplResultsClient, 1),
+				logger: common.OdlT("ExecutorPlSql"),
 			},
 			_currentRank: 1,
 		},
@@ -547,7 +561,13 @@ func (e *statementProcessor) createMessages(query *qualifiedSQLStatement, args [
 			return nil, err
 		}
 	}
-	sendOACs := e.needToSendOACs(oacs)
+	// Executing without a cursor requires the SQL text for a fresh parse.
+	// no cursor ID can be for first execution or when DRCP is used (see IsValid()).
+	if query.cursorID == 0 && e.opts&executeStatement != 0 {
+		e.opts |= statementParsedByServer
+	}
+
+	sendOACs := query.cursorID == 0 || e.needToSendOACs(oacs)
 	functionType := config.functionType
 	if sendOACs {
 		functionType = oAll8
@@ -589,10 +609,10 @@ func (e *statementProcessor) createMessages(query *qualifiedSQLStatement, args [
 // createOAll8Message constructs an OALL8 request. It includes bind OACs only
 // when they must be sent and includes define OACs for a SELECT define/fetch.
 func (e *statementProcessor) createOAll8Message(query *qualifiedSQLStatement, oacs []driverCommon.Marshallable, sendOACs bool, config executionMessageConfig) (driverCommon.Message[driverCommon.MessageType], error) {
-	common.Odl.Fine("createOAll8Message: called", "stmt", query)
+	e.logger.Fine("createOAll8Message: called", "stmt", query)
 	message, err := e.shelf.GetMessageFactory().(Factory).GetMessageForFunction(TTIFUN, oAll8)
 	if err != nil {
-		common.Odl.Error("createOAll8Message: GetMessageForFunction failed", "error", err, "stage", "get-oall8")
+		e.logger.Error("createOAll8Message: GetMessageForFunction failed", "error", err, "stage", "get-oall8")
 		return nil, err
 	}
 
@@ -632,10 +652,10 @@ func (e *statementProcessor) createOAll8Message(query *qualifiedSQLStatement, oa
 // createOexfenMessage constructs an OEXFEN request that reuses the server
 // cursor and previously established bind metadata.
 func (e *statementProcessor) createOexfenMessage(query *qualifiedSQLStatement) (driverCommon.Message[driverCommon.MessageType], error) {
-	common.Odl.Fine("createOexfenMessage: called", "stmt", query)
+	e.logger.Fine("createOexfenMessage: called", "stmt", query)
 	message, err := e.shelf.GetMessageFactory().(Factory).GetMessageForFunction(TTIFUN, oExfen)
 	if err != nil {
-		common.Odl.Error("createOexfenMessage: GetMessageForFunction failed", "error", err, "stage", "get-oexfen")
+		e.logger.Error("createOexfenMessage: GetMessageForFunction failed", "error", err, "stage", "get-oexfen")
 		return nil, err
 	}
 	oexfen := message.(*tTIOexfen)
@@ -674,9 +694,9 @@ func (e *statementExecutorSelect) buildOAll8Options(isDefine bool) driverCommon.
 // properties provide the LOB prefetch size used by define builders.
 func (e *statementExecutorSelect) buildDefineOACs() []driverCommon.Marshallable {
 	defines := make([]driverCommon.Marshallable, len(e.resultMetadata.columns))
-	connectionProperties := e.shelf.GetConnectionProperties()
+	drvConfig := e.shelf.GetDriverConfig()
 	for i, colContext := range e.resultMetadata.columns {
-		defines[i] = e.shelf.GetCodecFactory().getDefineOac(colContext.DataType, colContext, connectionProperties)
+		defines[i] = e.shelf.GetCodecFactory().getDefineOac(colContext.DataType, colContext, drvConfig)
 	}
 	return defines
 }
@@ -688,6 +708,18 @@ func (e *statementExecutorDML) ExecContext(ctx context.Context, query *qualified
 	if err != nil {
 		return nil, err
 	}
+
+	if query.cursorID == 0 {
+		// A new cursor needs the SQL and its bind descriptors.
+		// entering that method with cursorID == 0 may denote two situation
+		//  - we are here for the first time
+		//  - we are preforming further execution with DRCP enabled. When DRCP is on, we have to clear
+		//    cursor IDs when the connection goest back to the pool (see IsValid() method).
+		//    When that's done we have to  ensure that statement execution (parsing etc.. )
+		//    will start over.
+		e._currentRank = 1
+	}
+
 	e.initExecRunner(args)
 	e.initForTransaction()
 	rank := e._currentRank
@@ -837,7 +869,7 @@ func (e *statementProcessor) pushBindRows(
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
 	for _, msg := range messages {
 		if err := stmr.Push(ctx, msg); err != nil {
-			common.Odl.Error(caller+": Push RXD failed", "error", err, "stage", "push", "msgCode", msg.GetMsgCode())
+			e.logger.Error(caller+": Push RXD failed", "error", err, "stage", "push", "msgCode", msg.GetMsgCode())
 			return common.NewOracleError(errCode, err, "push")
 		}
 	}
@@ -889,13 +921,13 @@ func (e *statementProcessor) getMaxLengthForOac(position int, currLength int) dr
 func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []driverCommon.Message[driverCommon.MessageType]) (*queryRunState, driverCommon.SB4, error) {
 	message := messages[0]
 	bindMessages := messages[1:]
-	common.Odl.Fine("runQuery: start", "msgCode", message.GetMsgCode())
+	e.logger.Fine("runQuery: start", "msgCode", message.GetMsgCode())
 	var err error
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
 
 	if err = stmr.Push(ctx, message); err != nil {
 		// map push failure -> OGD-00053 RunQueryError("push")
-		common.Odl.Error("runQuery: Push failed", "error", err, "stage", "push", "msgCode", message.GetMsgCode())
+		e.logger.Error("runQuery: Push failed", "error", err, "stage", "push", "msgCode", message.GetMsgCode())
 		return nil, -1, common.NewOracleError(oracleErrors.RunQueryError, err, "push")
 	}
 
@@ -906,13 +938,13 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 		}
 	}
 	// flush Streamer
-	common.Odl.Fine("runQuery: flushing streamer")
+	e.logger.Fine("runQuery: flushing streamer")
 	if err = stmr.Flush(ctx); err != nil {
 		// map flush failure -> OGD-00053 RunQueryError("flush")
-		common.Odl.Error("runQuery: Flush failed", "error", err, "stage", "flush", "msgCode", message.GetMsgCode())
+		e.logger.Error("runQuery: Flush failed", "error", err, "stage", "flush", "msgCode", message.GetMsgCode())
 		return nil, -1, common.NewOracleError(oracleErrors.RunQueryError, err, "flush")
 	}
-	common.Odl.Fine("runQuery: streamer flushed")
+	e.logger.Fine("runQuery: streamer flushed")
 
 	// Response state is only needed after the request has been submitted.
 	state := e.newQueryRunState()
@@ -928,7 +960,7 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 		)
 		// map pull failure -> OGD-00053 RunQueryError("pull")
 		if err != nil {
-			common.Odl.Error("runQuery: Pull failed", "error", err, "stage", "pull")
+			e.logger.Error("runQuery: Pull failed", "error", err, "stage", "pull")
 			if errors.Is(err, ctx.Err()) {
 				// The context has been cancelled, cancel current execution and return
 				// error
@@ -936,15 +968,15 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 			}
 			return nil, -1, common.NewOracleError(oracleErrors.RunQueryError, err, "pull")
 		}
-		common.Odl.Fine("runQuery: Pulled message", "msgCode", msg.GetMsgCode())
+		e.logger.Fine("runQuery: Pulled message", "msgCode", msg.GetMsgCode())
 		switch msg.GetMsgCode() {
 		case TTIDCB:
-			common.Odl.Fine("runQuery: TTIDCB (column metadata) received")
+			e.logger.Fine("runQuery: TTIDCB (column metadata) received")
 			if err := e.handleDCB(state, msg); err != nil {
 				return nil, -1, err
 			}
 		case TTIBVC:
-			common.Odl.Fine("runQuery: TTIBVC (column presence vector) received")
+			e.logger.Fine("runQuery: TTIBVC (column presence vector) received")
 			state.handleBVC(msg)
 		case TTIRXD:
 			common.Odl.Fine("runQuery: TTIRXD (row data) received", "rowNum", state.rowCount)
@@ -956,25 +988,25 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 			state.handleRXDRow(msg)
 		case TTIRPA:
 			returnedCursorID = msg.(*ttioallrpa).getCursorID()
-			common.Odl.Fine("runQuery: TTIRPA received", "cursorID", returnedCursorID)
+			e.logger.Fine("runQuery: TTIRPA received", "cursorID", returnedCursorID)
 		case TTIOER:
-			common.Odl.Fine("runQuery: TTIOER (error) received")
+			e.logger.Fine("runQuery: TTIOER (error) received")
 			err = msg.(tTIOerIface).getError()
 			if err == nil && state.rows == nil {
-				common.Odl.Fine("runQuery: successful TTIOER received before TTIDCB metadata")
+				e.logger.Fine("runQuery: successful TTIOER received before TTIDCB metadata")
 				return nil, -1, common.NewOracleError(oracleErrors.ProtocolViolation, nil)
 			}
 			oerFound = true
 		default:
-			common.Odl.Warn("Unexpected msg received", "message", msg)
+			e.logger.Warn("Unexpected msg received", "message", msg)
 			return nil, -1, common.NewOracleError(oracleErrors.InternalError, nil)
 		}
 		if oerFound {
-			common.Odl.Fine("runQuery: OER found, breaking")
+			e.logger.Fine("runQuery: OER found, breaking")
 			break
 		}
 	}
-	common.Odl.Fine("runQuery: End of function")
+	e.logger.Fine("runQuery: End of function")
 	if state.rows != nil {
 		state.rows.numOfRows = len(state.rows.rowData)
 	}
@@ -1074,7 +1106,7 @@ func (e *statementExecutorPlSql) registerPlSqlCallbacks(ctx context.Context, num
 // implicit cursor when the server advertised the required capability.
 func (e *statementExecutorPlSql) enableImplicitResultPrefetch() bool {
 	if capability, ok := e.shelf.GetCapabilities()[kpccapCtbImplresPrefetch]; ok && capability.IsSet {
-		common.Odl.Fine("Enabling implicit-result prefetch")
+		e.logger.Fine("Enabling implicit-result prefetch")
 		e.al8i4[9] |= _al8exPrefetchEachImplicitCursor
 		return true
 	}
@@ -1085,7 +1117,7 @@ func (e *statementExecutorPlSql) createRXD(t *messageHeader) (driverCommon.Messa
 	msg, err := e.shelf.GetMessageFactory().(Factory).GetMessage(TTIRXD)
 	// map factory failure -> OGD-00073 CallbackFactoryError("get-rxd")
 	if err != nil {
-		common.Odl.Error("createRXD: GetMessage(TTIRXD) failed", "error", err, "stage", "get-rxd")
+		e.logger.Error("createRXD: GetMessage(TTIRXD) failed", "error", err, "stage", "get-rxd")
 		return nil, common.NewOracleError(oracleErrors.CallbackFactoryError, err, "createRXD failed")
 	}
 	rxd := msg.(*tTIrxd)
@@ -1115,22 +1147,24 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 	bindMessages := messages[1:]
 	var rowsAffected int64
 	execResult := &runExecResult{}
-	common.Odl.Fine("runExec: start", "msgCode", message.GetMsgCode())
+	e.logger.Finest("runExec: start", "msg", message)
+	e.logger.Finest("runExec: start", "binds", bindMessages)
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
 
 	if err := stmr.Push(ctx, message); err != nil {
-		common.Odl.Error("runExec: Push failed", "error", err, "stage", "push", "msgCode", message.GetMsgCode())
+		e.logger.Error("runExec: Push failed", "error", err, "stage", "push", "msgCode", message.GetMsgCode())
 		return nil, common.NewOracleError(oracleErrors.RunExecError, err, "push")
 	}
 	// Push prebuilt RXD rows before flushing.
 	if len(bindMessages) > 0 {
+		e.logger.Finest("runExec: start", "binds", bindMessages)
 		if err := e.pushBindRows(ctx, bindMessages, "runExec", oracleErrors.RunExecError); err != nil {
 			return nil, err
 		}
 	}
 
 	if err := stmr.Flush(ctx); err != nil {
-		common.Odl.Error("runExec: Flush failed", "error", err, "stage", "flush", "msgCode", message.GetMsgCode())
+		e.logger.Error("runExec: Flush failed", "error", err, "stage", "flush", "msgCode", message.GetMsgCode())
 		return nil, common.NewOracleError(oracleErrors.RunExecError, err, "flush")
 	}
 
@@ -1144,7 +1178,7 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 			}
 			return nil, common.NewOracleError(oracleErrors.RunExecError, err, "pull")
 		}
-		common.Odl.Fine("runExec: Pulled message", "msgCode", msg.GetMsgCode())
+		e.logger.Fine("runExec: Pulled message", "msgCode", msg.GetMsgCode())
 
 		switch msg.GetMsgCode() {
 		case TTIIMPLRES:
@@ -1164,40 +1198,42 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 			ttioer := msg.(tTIOerIface)
 			err = ttioer.getError()
 			if err != nil {
-				common.Odl.Fine("runExec: TTIOER error", "error", err, "stage", ttioer)
+				e.logger.Fine("runExec: TTIOER error", "error", err, "stage", ttioer)
 				return nil, err
 			}
 			oerFound = true
-			e.opts &^= driverCommon.UB4(statementParsedByServer)
+			// If we are here it means that first execution of a statement has been done
+			//  We clear the flag to indicate that parsing should be skipped and the cursor be used.
+			e.opts &^= statementParsedByServer
 		case TTIRPA:
 			execResult.cursorID = msg.(*ttioallrpa).getCursorID()
-			common.Odl.Fine("runExec: TTIRPA received", "cursorID", execResult.cursorID)
+			e.logger.Fine("runExec: TTIRPA received", "cursorID", execResult.cursorID)
 			rowsAffected = int64(msg.(*ttioallrpa).getTotalAffectedRowsCount())
 		case TTIIOV:
 			// The registered post-unmarshal callback normally consumes IOV.
 		case TTIFOB:
 			if err := stmr.Push(ctx, msg); err != nil {
-				common.Odl.Error("StatementExecutorDML.ExecContext: TTIFOB push failed",
+				e.logger.Error("StatementExecutorDML.ExecContext: TTIFOB push failed",
 					"error", err, "stage", "ttifob-push")
 				return nil, common.NewOracleError(oracleErrors.RunExecError, err, "ttifob-push")
 			}
 			if err := stmr.Flush(ctx); err != nil {
-				common.Odl.Error("StatementExecutorDML.ExecContext: TTIFOB flush failed",
+				e.logger.Error("StatementExecutorDML.ExecContext: TTIFOB flush failed",
 					"error", err, "stage", "ttifob-flush")
 				return nil, common.NewOracleError(oracleErrors.RunExecError, err, "ttifob-flush")
 			}
 		default:
-			common.Odl.Warn("Unexpected msg received", "message", msg)
+			e.logger.Warn("Unexpected msg received", "message", msg)
 			return nil, common.NewOracleError(oracleErrors.InternalError, nil)
 		}
 		if oerFound {
-			common.Odl.Fine("runExec: OER found, breaking")
+			e.logger.Fine("runExec: OER found, breaking")
 			break
 		}
 
 	}
 
-	common.Odl.Fine("runExec: End of function", "rowsAffected", rowsAffected)
+	e.logger.Fine("runExec: End of function", "rowsAffected", rowsAffected)
 	execResult.result = &ttcResult{rowsAffected: rowsAffected, shelf: e.shelf}
 	return execResult, nil
 }
@@ -1210,7 +1246,7 @@ func (e *statementExecutorSelect) handleDCB(state *queryRunState, msg driverComm
 	columns, err := dcb.getColumnContexts()
 	// column metadata extraction failure -> OGD-00053 RunQueryError("column-meta")
 	if err != nil {
-		common.Odl.Error("runQuery: populateColumnMetaData failed", "error", err, "stage", "column-meta")
+		e.logger.Error("runQuery: populateColumnMetaData failed", "error", err, "stage", "column-meta")
 		return common.NewOracleError(oracleErrors.RunQueryError, err, "column-meta")
 	}
 	e.resultMetadata.replace(columns)
@@ -1226,7 +1262,7 @@ func (e *statementExecutorSelect) createBVC(t *messageHeader) (driverCommon.Mess
 	msg, err := e.shelf.GetMessageFactory().(Factory).GetMessage(TTIBVC)
 	// map factory failure -> OGD-00073 CallbackFactoryError("get-bvc")
 	if err != nil {
-		common.Odl.Error("createBVC: GetMessage(TTIBVC) failed", "error", err, "stage", "get-bvc")
+		e.logger.Error("createBVC: GetMessage(TTIBVC) failed", "error", err, "stage", "get-bvc")
 		return nil, common.NewOracleError(oracleErrors.CallbackFactoryError, err, "createBVC failed")
 	}
 	bvc := msg.(*tTIbvc)
@@ -1249,7 +1285,7 @@ func (e *statementExecutorSelect) createRXD(state *queryRunState, t *messageHead
 	msg, err := e.shelf.GetMessageFactory().(Factory).GetMessage(TTIRXD)
 	// map factory failure -> OGD-00073 CallbackFactoryError("get-rxd")
 	if err != nil {
-		common.Odl.Error("createRXD: GetMessage(TTIRXD) failed", "error", err, "stage", "get-rxd")
+		e.logger.Error("createRXD: GetMessage(TTIRXD) failed", "error", err, "stage", "get-rxd")
 		return nil, common.NewOracleError(oracleErrors.CallbackFactoryError, err, "createRXD failed")
 	}
 	rxd := msg.(*tTIrxd)
@@ -1294,7 +1330,7 @@ func (e *statementExecutorDML) createRXD(t *messageHeader) (driverCommon.Message
 	msg, err := e.shelf.GetMessageFactory().(Factory).GetMessage(TTIRXD)
 	// map factory failure -> OGD-00073 CallbackFactoryError("get-rxd")
 	if err != nil {
-		common.Odl.Error("createRXD: GetMessage(TTIRXD) failed", "error", err, "stage", "get-rxd")
+		e.logger.Error("createRXD: GetMessage(TTIRXD) failed", "error", err, "stage", "get-rxd")
 		return nil, common.NewOracleError(oracleErrors.CallbackFactoryError, err, "createRXD failed")
 	}
 	rxd := msg.(*tTIrxd)
@@ -1415,7 +1451,7 @@ func (e *statementExecutorDML) registerDMLCallbacks(ctx context.Context, numberO
 	stmr.RegisterPreUnmarshallCallback(TTIRPA, func(t *messageHeader) (driverCommon.Message[driverCommon.MessageType], error) {
 		msg, err := e.shelf.GetMessageFactory().(Factory).GetMessageForFunction(TTIRPA, oAll8)
 		if err != nil {
-			common.Odl.Error("registerOallRpaCallback: GetMessageForFunction(TTIRPA,oAll8) failed", "error", err, "stage", "get-oallrpa")
+			e.logger.Error("registerOallRpaCallback: GetMessageForFunction(TTIRPA,oAll8) failed", "error", err, "stage", "get-oallrpa")
 			return nil, common.NewOracleError(oracleErrors.CallbackFactoryError, err, "registerOallRpaCallback failed")
 		}
 		msg.(*ttioallrpa).enableUnmarshalRowCounts()
@@ -1453,7 +1489,7 @@ func (e *statementExecutorExec) registerIOVCallbacks(ctx context.Context, number
 		msg, err := e.shelf.GetMessageFactory().(Factory).GetMessage(TTIIOV)
 		// map factory failure -> OGD-00073 CallbackFactoryError("get-rxd")
 		if err != nil {
-			common.Odl.Error("createRXD: GetMessage(TTIIOV) failed", "error", err, "stage", "get-rxd")
+			e.logger.Error("createRXD: GetMessage(TTIIOV) failed", "error", err, "stage", "get-rxd")
 			return nil, common.NewOracleError(oracleErrors.CallbackFactoryError, err, "createRXD failed")
 		}
 		ttiiov := msg.(*tTIiov)
@@ -1508,7 +1544,7 @@ func (s *queryRunState) createRXD(columns []columnContext, factory Factory) (*tT
 
 // registerRunQueryCallbacks sets up all required pre-unmarshal callbacks for a query context.
 func (e *statementExecutorSelect) registerRunQueryCallbacks(state *queryRunState) {
-	common.Odl.Fine("registerRunQueryCallbacks: starting")
+	e.logger.Fine("registerRunQueryCallbacks: starting")
 	// Registers pre-unmarshal callback for TTIRXD message
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
 	stmr.RegisterPreUnmarshallCallback(TTIRXD, func(t *messageHeader) (driverCommon.Message[driverCommon.MessageType], error) {
@@ -1581,7 +1617,7 @@ Notes:
 */
 func (s statementExecutorOperationNotSupported) ExecContext(_ context.Context, _ *qualifiedSQLStatement, _ []driver.NamedValue) (driver.Result, error) {
 	common.Odl.Error("QueryStatement: unsupported type for Exec",
-		"error", nil, "sqlKind", s.kind)
+		"unsupported sqlKind", s.kind)
 	return nil, common.NewOracleError(oracleErrors.StatementExecutionFailed, nil,
 		s.kind.String(), "Exec")
 }
@@ -1605,7 +1641,7 @@ Notes:
 */
 func (s statementExecutorOperationNotSupported) QueryContext(_ context.Context, _ *qualifiedSQLStatement, _ []sqldriver.NamedValue) (sqldriver.Rows, error) {
 	common.Odl.Error("ExecStatement: unsupported type for Query",
-		"error", nil, "sqlKind", s.kind)
+		"unsupported sqlKind", s.kind)
 	return nil, common.NewOracleError(oracleErrors.StatementExecutionFailed, nil,
 		s.kind.String(), "Query")
 }

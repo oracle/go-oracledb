@@ -107,6 +107,24 @@ func newStatement(
 		execStatementExecutor:  execExecutor,
 		_rows:                  nil,
 	}
+
+	// register event listener for session changed
+	//shelf.getEventService().register(stmt, sessionChangedEvent)
+
+	// register event listener for session changed
+	listener, _ := queryExecutor.(eventListener)
+	if listener != nil {
+		shelf.getEventService().register(listener, sessionChangedEvent)
+	}
+	// register event listener for session changed
+	listener, _ = execExecutor.(eventListener)
+	if listener != nil {
+		shelf.getEventService().register(listener, sessionChangedEvent)
+	}
+
+	// register myself to the shelf so connection close can garbage me.
+	stmt.shelf.AddStatement(stmt)
+
 	return stmt, nil
 }
 
@@ -150,6 +168,13 @@ func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) 
 	return selectedRows, s.shelf.LocalizeError(e)
 }
 
+// resetCursor reset the cursor to its original state
+func (s *Statement) resetCursor() error {
+	// nothing more for now.
+	s.qualifiedQuery.cursorID = 0
+	return nil
+}
+
 // _closeCursor closes the statement cursorID if not 0
 func (s *Statement) _closeCursor() error {
 	if s.qualifiedQuery.cursorID == 0 {
@@ -167,11 +192,11 @@ func (s *Statement) _closeCursor() error {
 
 	// Push (no flush; keep existing previous behavior).
 	stmr := s.shelf.GetMessageStreamer().(MessageStreamerInterface)
-	if err := stmr.Push(context.Background(), occaMsg); err != nil {
+	if err := stmr.Push(common.BackgroundContext, occaMsg); err != nil {
 		common.Odl.Error("Statement.Close: Push(OCCA) failed", "error", err)
 		return s.shelf.LocalizeError(err)
 	}
-	s.qualifiedQuery.cursorID = 0
+	s.resetCursor()
 	return nil
 }
 
@@ -185,7 +210,7 @@ func (s *Statement) Close() error {
 		common.Odl.Debug("Failed to close statement", "error", err)
 		finalErr = s.shelf.LocalizeError(common.NewOracleError(oracleErrors.StatementCloseFailed, err)).(oracleErrors.SQLError)
 	}
-
+	s.shelf.RemoveStatement(s)
 	return finalErr
 }
 
