@@ -176,7 +176,7 @@ func TestConnectionCloser_CloseUngracefully(t *testing.T) {
 	if got := mockNs.disconnectFlags.Load(); got != int32(common.NSFIMM) {
 		t.Errorf("Disconnect flags = %#x, want %#x", got, common.NSFIMM)
 	}
-	if !connection._isClosed {
+	if connection.currentState() != closed {
 		t.Error("connection was not marked closed")
 	}
 	if mockFac.getMsgForFuncCalled || mockStr.pushCalled || mockStr.pullCalled {

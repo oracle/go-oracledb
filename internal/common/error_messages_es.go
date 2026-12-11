@@ -69,6 +69,8 @@ func initMessagesEs() {
 		{oracleErrors.InvalidSID, "no se puede conectar a la base de datos. El SID %s no está registrado en el listener del host %s, puerto %d. (CONNECTION_ID=%s)"},
 		{oracleErrors.ListenerRequestTimeout, "el listener no recibió la solicitud del cliente dentro del tiempo permitido"},
 		{oracleErrors.ConnectionClosed, "conexión cerrada"},
+		{oracleErrors.ConnectionInvalid, "la conexión no es válida"},
+		{oracleErrors.ConnectionUnavailable, "conexión no disponible"},
 		{oracleErrors.CtxTimeout, "el contexto agotó el tiempo de espera durante %s para %s (CONNECTION_ID=%s)"},
 		{oracleErrors.ConnCloseTimeout, "se agotó el tiempo de espera al cerrar la sesión de red"},
 		{oracleErrors.UnknownSPFFunction, "se recibió un código de función desconocido del servidor al cliente: %d"},

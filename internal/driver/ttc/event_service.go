@@ -47,10 +47,9 @@ import (
 type eventType int
 
 const (
-	// connectionInvalidatedEvent signals that the connection has become unusable.
-	connectionInvalidatedEvent eventType = iota
-	// connectionClosedEvent signals that the connection has been closed.
-	connectionClosedEvent
+	// connectionStateChangedEvent signals that the connection lifecycle state
+	// changed. The event data is the new connectionState value.
+	connectionStateChangedEvent eventType = iota
 	// streamerOverFlowEvent signals that the streamer received too many messages.
 	streamerOverFlowEvent
 	// streamerStaleEvent signals that unread messages remain in the streamer.
