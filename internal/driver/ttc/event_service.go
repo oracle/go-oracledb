@@ -57,9 +57,9 @@ const (
 	streamerStaleEvent
 	// sessionPropertiesUpdateEvent signals that session properties have changed.
 	sessionPropertiesUpdateEvent
-	// sessionChangedEvent remote session has been changed. This is for instance possible when using DRCP
+	// drcpAttachedSessionChangedEvent remote session has been changed. This is for instance possible when using DRCP
 	// and remote attachment have been done on different session
-	sessionChangedEvent
+	drcpAttachedSessionChangedEvent
 )
 
 // eventData carries the optional payload associated with a dispatched event.

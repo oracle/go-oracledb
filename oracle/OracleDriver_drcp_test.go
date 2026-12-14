@@ -51,6 +51,14 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
+// getDBUsingConfig gets a DB instance using a OracleDriverConfig object.
+// The connector is based on OracleDriverConfig
+// parameters:
+//
+//	poolName: DRCP pool name (can be empty)
+//	className: DRCP class name (can be empty)
+//	purity: DRCP purity to be used
+//	config: test config
 func getDBUsingConfig(poolName string, className string, purity string, config *TestConfig) (*sql.DB, error) {
 
 	drvConfig := NewOracleDriverConfig()
@@ -75,6 +83,14 @@ func getDBUsingConfig(poolName string, className string, purity string, config *
 	return db, nil
 }
 
+// getDBUsingEZConnect gets a DB instance using a EZconnect DSN.
+// The connector is based on OEZconnect DSN.
+// parameters:
+//
+//	poolName: DRCP pool name (can be empty)
+//	className: DRCP class name (can be empty)
+//	purity: DRCP purity to be used
+//	config: test config
 func getDBUsingEZConnect(poolName string, className string, purity string, config *TestConfig) (*sql.DB, error) {
 
 	var err error
@@ -120,6 +136,15 @@ func getDBUsingEZConnect(poolName string, className string, purity string, confi
 	db.SetMaxOpenConns(1)
 	return db, err
 }
+
+// getDBUsingDescriptor gets a DB instance using a TSN connector DSN.
+// The connector is based on TSN connector DSN.
+// parameters:
+//
+//	poolName: DRCP pool name (can be empty)
+//	className: DRCP class name (can be empty)
+//	purity: DRCP purity to be used
+//	config: test config
 func getDBUsingDescriptor(poolName string, className string, purity string, config *TestConfig) (*sql.DB, error) {
 	var err error
 	var db *sql.DB

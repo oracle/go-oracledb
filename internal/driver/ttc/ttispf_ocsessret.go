@@ -67,10 +67,12 @@ const (
 	sessgetStmtCacheDestroy driverCommon.UB4 = 0x00000008
 )
 
+// getSessretidx gets the session id of the remote attached session
 func (spf *ttiSPFOCSessret) getSessretidx() driverCommon.UB4 {
 	return spf.sessretidx
 }
 
+// getSessretser gets the session serial number of the remote attached session
 func (spf *ttiSPFOCSessret) getSessretser() driverCommon.UB2 {
 	return spf.sessretser
 }
@@ -102,7 +104,7 @@ func (spf *ttiSPFOCSessret) UnmarshalFrom(ctx context.Context, engine driverComm
 	// Reserved/length (ignored)
 	_, err := engine.UnmarshalUB2(ctx)
 	if err != nil {
-		common.Odl.Warn("Error unmarshalling UB2 for Server-To-Client Piggyback Reserved/length", "error", err)
+		common.Odl.Warn("Error unmarshalling UB2 for Server-To-Client OCSSESSRET Piggyback Reserved/length", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "session ret")
 	}
 	// Flags (ignored)

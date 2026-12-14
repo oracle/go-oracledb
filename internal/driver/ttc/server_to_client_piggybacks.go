@@ -103,6 +103,8 @@ func (sessionUpdater serverToClientPiggybackUpdater) handleServerToClientPiggyba
 
 }
 
+// updateOsPID called when ttiSPFOCOspid message is received.
+// We actually do nothign about it.
 func (sessionUpdater serverToClientPiggybackUpdater) updateOsPID(msg driverCommon.Message[driverCommon.MessageType]) (bool, error) {
 	sessionUpdater.logger.Debug("got updateOsPID")
 	//ttiSPFOSPID, _ := msg.(*ttiSPFOCOspid)
@@ -162,7 +164,7 @@ func (sessionUpdater serverToClientPiggybackUpdater) updateSessionRetProperties(
 			props.SetProperty(authSerialNumber, ttiSPFOCSessret.getSessretser())
 			sessionUpdater.logger.Debug("updateSessionRetProperties", authSessionId, ttiSPFOCSessret.getSessretidx(), authSerialNumber, ttiSPFOCSessret.getSessretser())
 			sessionUpdater.sessionCtx.UpdateSessionProperties(props)
-			sessionUpdater.shelf.getEventService().post(sessionChangedEvent, nil)
+			sessionUpdater.shelf.getEventService().post(drcpAttachedSessionChangedEvent, nil)
 		} else {
 			sessionUpdater.logger.Warn("session changed received but IDs are the same")
 		}

@@ -404,21 +404,6 @@ func init() {
 	}
 
 	// Register session get  functions (used to DRCP attach)
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: ocsessget}, MinTTCProtocolVersion, newttiOCSessget)
-	if err != nil {
-		common.Odl.Warn("Failed to register Commit function", "error", err)
-	}
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: ocsessget}, 18, newttiOCSessget18)
-	if err != nil {
-		common.Odl.Warn("Failed to register OCSSESSGET protocol 18 function", "error", err)
-	}
-
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: ocsessget}, MinTTCProtocolVersion, newTtiOCSessgetRpa)
-	if err != nil {
-		common.Odl.Warn("Failed to register oauth function reply", "error", err)
-	}
-
-	// Register session get  functions (used to DRCP attach)
 	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIONEWAYFN, functionType: ocsessrls}, MinTTCProtocolVersion, newttiOCSessrel)
 	if err != nil {
 		common.Odl.Warn("Failed to register Commit function", "error", err)

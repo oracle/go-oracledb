@@ -114,12 +114,12 @@ func newStatement(
 	// register event listener for session changed
 	listener, _ := queryExecutor.(eventListener)
 	if listener != nil {
-		shelf.getEventService().register(listener, sessionChangedEvent)
+		shelf.getEventService().register(listener, drcpAttachedSessionChangedEvent)
 	}
 	// register event listener for session changed
 	listener, _ = execExecutor.(eventListener)
 	if listener != nil {
-		shelf.getEventService().register(listener, sessionChangedEvent)
+		shelf.getEventService().register(listener, drcpAttachedSessionChangedEvent)
 	}
 
 	// register myself to the shelf so connection close can garbage me.

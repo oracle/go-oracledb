@@ -185,7 +185,7 @@ const (
 	NetworkDecompressionFailed ErrorCode = "OGD-00069"
 
 	DRCPNotEnabled    ErrorCode = "OGD-00180"
-	DRCPDettachFailed ErrorCode = "OGD-00183"
+	DRCPDettachFailed ErrorCode = "OGD-00181"
 
 	// NotInTransaction TRANSACTION PROCESSING
 	// Not in transaction error

@@ -49,7 +49,6 @@ import (
 // ttiOCSessrel server's "session-release values" message for a pooled-session release.
 type ttiOCSessrel struct {
 	header      driverCommon.Marshallable
-	sessrlstag  string // not used as we use OCSessrel  as ONWAYFN
 	sessrlsmode driverCommon.UB4
 	tag         string
 }

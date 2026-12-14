@@ -79,19 +79,19 @@ func (spf *ttiSPFOCOspid) UnmarshalFrom(ctx context.Context, engine driverCommon
 	common.Odl.Debug("Unmarshalling TTISPF/OCOSPID")
 	pidLength, err := engine.UnmarshalUB2(ctx)
 	if err != nil {
-		common.Odl.Warn("Error unmarshalling UB2 for Server-To-Client Piggyback nbOfDtys", "error", err)
+		common.Odl.Warn("Error unmarshalling Server-To-Client OCOspid Piggyback nbOfDtys", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "OCOSPID")
 	}
 
 	_, err = engine.UnmarshalUB1(ctx)
 	if err != nil {
-		common.Odl.Warn("Error unmarshalling UB2 for Server-To-Client Piggyback lengthOfDty", "error", err)
+		common.Odl.Warn("Error unmarshalling Server-To-Client OCOspid Piggyback lengthOfDty", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "OCOSPID")
 	}
 
 	spf.ospid, err = engine.UnmarshalB1Array(ctx, int(pidLength))
 	if err != nil {
-		common.Odl.Warn("Error unmarshalling UB2 for Server-To-Client Piggyback ospid", "error", err)
+		common.Odl.Warn("Error unmarshalling Server-To-Client OCOspid Piggyback ospid", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "OCOSPID")
 	}
 

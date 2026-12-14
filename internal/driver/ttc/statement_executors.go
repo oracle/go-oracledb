@@ -138,7 +138,7 @@ type statementProcessor struct {
 
 func (e *statementProcessor) notify(event eventType, data eventData) {
 	common.Odl.Fine("statementProcessor.notify", "evt", event)
-	if event == sessionChangedEvent {
+	if event == drcpAttachedSessionChangedEvent {
 		// remote session have changed. all open cursors are now invalid
 		// next execution of this statement should start over.
 		common.Odl.Fine("adding statementParsedByServer flag")
