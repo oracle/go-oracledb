@@ -94,7 +94,7 @@ func (s *SessionContext) SessionNCharCharacterSet() UB2 {
 // UpdateSessionProperties updates/adds the session properties with new values
 func (s *SessionContext) UpdateSessionProperties(props *Properties[string]) {
 	if common.Odl.Enabled(common.BackgroundContext, common.OlFinest) {
-		common.Odl.Finest("UpdateSessionProperties", "props",props.String())
+		common.Odl.Finest("UpdateSessionProperties", "props", props.String())
 	}
 	s.sessionProperties.PutAll(props)
 }
