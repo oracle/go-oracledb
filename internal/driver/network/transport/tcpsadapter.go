@@ -105,6 +105,16 @@ func (nt *nttcps) Connect(ctx context.Context, address Address) error {
 		Certificates:       certs,
 		RootCAs:            nt.rootCAs,
 		InsecureSkipVerify: true,
+		CurvePreferences: []tls.CurveID{
+			tls.MLKEM1024,
+			tls.X25519MLKEM768,
+			tls.SecP256r1MLKEM768,
+			tls.SecP384r1MLKEM1024,
+			tls.CurveP384,
+			tls.CurveP521,
+			tls.X25519,
+			tls.CurveP256,
+		},
 	}
 
 	// Verify server certificate and do DN match
