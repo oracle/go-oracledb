@@ -83,8 +83,8 @@ const (
 	authACL           = "AUTH_ACL"
 	authSid           = "AUTH_SID"
 
-	sessionId     = "SESSION_ID"
-	sessionSerial = "SESSION_SERIAL_NUM"
+	authSessionId    = "AUTH_SESSION_ID"
+	authSerialNumber = "AUTH_SERIAL_NUM"
 
 	authSessionClientDrvnm = "SESSION_CLIENT_DRIVER_NAME"
 	authSessionClientVsn   = "SESSION_CLIENT_VERSION"
