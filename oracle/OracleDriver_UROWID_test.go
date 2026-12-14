@@ -56,7 +56,7 @@ import (
 // DIRECTORY with READ/WRITE grants and UTL_FILE access. The tests write their
 // own CSVs on the server and remove them after dropping the external tables.
 //
-//	go test -count=1 -v ./oracle -run '^TestCategoryExecutor$/^TestDriver_UROWID_' \
+//	go test -count=1 -v ./oracle -run '^TestCategoryExecutor$/^parallel$/^TestDriver_UROWID_' \
 //	  -args -test.category=functional -driver.config.filename=/path/to/config.json \
 //	  -driver.config.name=urowid_local
 const urowidBaseCSV = "1,alpha\n2,beta\n3,gamma\n4,delta\n"
@@ -308,7 +308,10 @@ func TestDriver_UROWID_005_VariableLengthLocatorRoundTrip(t *testing.T) {
 // value before the tests create any fixtures.
 func openUROWIDTestDB(t *testing.T) (*sql.DB, string) {
 	t.Helper()
-	if TestingConfig == nil || TestingConfig.UROWID == nil {
+	if TestingConfig == nil {
+		t.Skip("no active test database profile. Check -driver.config.filename and -driver.config.name")
+	}
+	if TestingConfig.UROWID == nil {
 		t.Skip("set urowid.directory in the test JSON to enable external-table UROWID tests")
 	}
 	dir := strings.ToUpper(strings.TrimSpace(TestingConfig.UROWID.Directory))
@@ -321,13 +324,11 @@ func openUROWIDTestDB(t *testing.T) (*sql.DB, string) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	// DB_VERSION returns the live COMPATIBLE setting as its second output.
-	var release, compatible string
-	_, err = db.ExecContext(context.Background(), "BEGIN DBMS_UTILITY.DB_VERSION(:1, :2); END;",
-		sql.Out{Dest: &release}, sql.Out{Dest: &compatible})
+	info, err := getRemoteDBDetails(db)
 	if err != nil {
-		t.Fatalf("read database COMPATIBLE: %v", err)
+		t.Fatalf("get remote database details: %v", err)
 	}
+	compatible := info.Compatible
 	var version [3]uint64
 	parts := strings.Split(strings.TrimSpace(compatible), ".")
 	if len(parts) > 5 {
