@@ -210,6 +210,11 @@ func GenRandomString(count int) string {
 }
 
 // GenerateRandomBytes fills the provided byte slice with cryptographically secure random bytes.
+//
+//	Parameters :
+//	   size : the size of the returned slice.
+//	Returns:
+//	   A slice filled of random bytes.
 func GenerateRandomBytes(size int) []byte {
 	kb := make([]byte, size)
 	rand.Read(kb)

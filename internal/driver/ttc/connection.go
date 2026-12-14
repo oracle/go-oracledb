@@ -83,8 +83,6 @@ type connection struct {
 
 	// _drcpState keeps track of the configured DRCP pooling mode.
 	_drcpState drcpState
-	// _drcpConnectionState keeps track of the current DRCP attachment state.
-	_drcpConnectionState int
 
 	_logger *common.OracleLogger
 }

@@ -110,7 +110,7 @@ func addBeginEndRequestCallbacks(callbacks *requestCallbacks, conn *connection) 
 						break
 					}
 				}
-				if finalErr != nil {
+				if finalErr == nil {
 					finalErr := conn.detachFromResidentPool(ctx)
 					if finalErr != nil {
 						conn._logger.Debug("Failed to detach from the DRCP pool", "error", finalErr)

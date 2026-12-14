@@ -93,7 +93,7 @@ func (c *connection) IsValid() bool {
 	defer cancel()
 
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
-	common.Odl.Finest("Running request-end callbacks on IsValid")
+	common.Odl.Debug("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
 		c._isValid = false
 		return false

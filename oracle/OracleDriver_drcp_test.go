@@ -212,7 +212,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			db, err := tt.cfunc(poolName,
-				tt.className, "", TestingConfig)
+				tt.className, "NEW", TestingConfig)
 			if err != nil {
 				t.Fatalf("open of DB failed [%v]", err)
 			}
@@ -438,7 +438,7 @@ func dumpActivePooledConnections(privdb *sql.DB, t *testing.T) {
 	for allRows.Next() {
 		err := allRows.Scan(&attachedClass, &poolName, &purity, &tag, &connection_status)
 		if err == nil {
-			t.Logf("class=%q, pool=%q, purity=%q, tag=%q, connection_status=%q",
+			t.Logf("dumpActivePooledConnections class=%q, pool=%q, purity=%q, tag=%q, connection_status=%q",
 				attachedClass.String, poolName.String, purity.String, tag.String, connection_status.String)
 		} else {
 			t.Logf("v$cpool_conn_info Scan failed %v", err)
@@ -544,9 +544,18 @@ func TestDriver_DRCP_PoolName(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
+	db, err := getDBUsingConfig("", "", "", TestingConfig)
+	if err != nil {
+		t.Fatalf("Cannot get remote db information: %v", err)
+	}
+	dbInfo, _ := getRemoteDBDetails(db)
+	if !dbInfo.IsPrivileged {
+		t.Skip("Need a privileged connection for this test")
+	}
+
 	testPoolName := "TestDriverDRCPPoolName"
 
-	err := _DRCP_SetupPool(t, testPoolName)
+	err = _DRCP_SetupPool(t, testPoolName)
 	if err != nil {
 		t.Fatalf("setup pool failed: %v", err)
 	}
@@ -698,6 +707,15 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 					t.Errorf("close db: %v", err)
 				}
 			}()
+
+			dbInfo, err := getRemoteDBDetails(db)
+			if err != nil {
+				t.Fatalf("get details of DB failed [%v]", err)
+			}
+			if !dbInfo.IsPrivileged {
+				t.Skipf("DB connection is not privileged")
+			}
+
 			cnx, err := db.Conn(context.Background())
 			if err != nil {
 				t.Fatalf("get dedicated sql connection failed: %v", err)
@@ -717,7 +735,7 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 
 }
 
-// TestDriver_DRCP_SessionChanged checks that when DRCP is enabled pepared statement
+// TestDriver_DRCP_SessionChanged checks that when DRCP is enabled prepared statement
 // can be used. I.e connection jumping between session do not affect the execution
 func TestDriver_DRCP_SessionChanged(t *testing.T) {
 	t.Parallel()
@@ -783,7 +801,6 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 		}
 		rows.Close()
 	}
-
 }
 
 // TestDriver_DRCP_SessionChangedBindSelect the same as TestDriver_DRCP_SessionChanged
