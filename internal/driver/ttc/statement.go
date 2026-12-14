@@ -179,15 +179,6 @@ func (s *Statement) _closeCursor() error {
 func (s *Statement) Close() error {
 	var finalErr oracleErrors.SQLError
 
-	//  close the associated rows if any
-	if s._rows != nil {
-		err := s._rows.Close()
-		if err != nil {
-			common.Odl.Debug("Failed to close rows", "error", err)
-			finalErr = s.shelf.LocalizeError(common.NewOracleError(oracleErrors.RowsCloseFailed, err)).(oracleErrors.SQLError)
-		}
-		s._rows = nil
-	}
 	// close cursors
 	err := s._closeCursor()
 	if err != nil {

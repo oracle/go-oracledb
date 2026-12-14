@@ -276,7 +276,7 @@ func (ns *networkSession) Write(ctx context.Context, bytes []byte) error {
 }
 func (ns *networkSession) WriteUI16(ctx context.Context, value int16, isLSB bool) error {
 	if ns.sndDatapkt.len-ns.sndDatapkt.offset < 2 {
-		if err := ns.Flush(ctx); err != nil {
+		if err := ns.sendBufferedData(ctx, 0); err != nil {
 			return err
 		}
 	}
@@ -298,7 +298,7 @@ func (ns *networkSession) WriteBA(ctx context.Context, ba *[]byte) error {
 func (ns *networkSession) WriteI32(ctx context.Context, value int32, isLSB bool) error {
 
 	if ns.sndDatapkt.len-ns.sndDatapkt.offset < 4 {
-		if err := ns.Flush(ctx); err != nil {
+		if err := ns.sendBufferedData(ctx, 0); err != nil {
 			return err
 		}
 	}
@@ -318,7 +318,7 @@ func (ns *networkSession) WriteI32(ctx context.Context, value int32, isLSB bool)
 func (ns *networkSession) WriteByteWithContext(ctx context.Context, value byte) error {
 
 	if ns.sndDatapkt.len-ns.sndDatapkt.offset < 1 {
-		if err := ns.Flush(ctx); err != nil {
+		if err := ns.sendBufferedData(ctx, 0); err != nil {
 			return err
 		}
 	}
@@ -419,6 +419,10 @@ func (ns *networkSession) SendReset(ctx context.Context) error {
 }
 
 func (ns *networkSession) Flush(ctx context.Context) error {
+	return ns.sendBufferedData(ctx, NSPDAFAPP)
+}
+
+func (ns *networkSession) sendBufferedData(ctx context.Context, flags uint16) error {
 	stop, err := ns.prepareMainSend(ctx)
 	if err != nil {
 		return err
@@ -429,7 +433,7 @@ func (ns *networkSession) Flush(ctx context.Context) error {
 	if ns.sndDatapkt.offset <= NSPDADAT {
 		return nil
 	}
-	err = ns.sndDatapkt.Prepare2Send(0, ns.sAtts)
+	err = ns.sndDatapkt.Prepare2Send(flags, ns.sAtts)
 	if err != nil {
 		return err
 	}
