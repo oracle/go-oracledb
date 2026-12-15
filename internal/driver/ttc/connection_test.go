@@ -43,6 +43,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -53,6 +54,72 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 	"golang.org/x/text/language"
 )
+
+// TestConnectionStateError verifies each lifecycle state maps to its expected
+// Oracle error and that invalid or closed connections wrap driver.ErrBadConn.
+func TestConnectionStateError(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf[driverCommon.MessageType]()
+	shelf.RegisterLocalizationService(common.NewLocalizationService(language.English))
+	tests := []struct {
+		name        string
+		state       connectionState
+		wantCode    string
+		wantBadConn bool
+	}{
+		{name: "valid", state: valid},
+		{name: "cancellingExecution", state: cancellingExecution, wantCode: string(oracleErrors.ConnectionUnavailable)},
+		{name: "invalid", state: invalid, wantCode: string(oracleErrors.ConnectionInvalid), wantBadConn: true},
+		{name: "closed", state: closed, wantCode: string(oracleErrors.ConnectionClosed), wantBadConn: true},
+		{name: "unknown", state: connectionState(255), wantCode: string(oracleErrors.InternalError)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := &connection{shelf: shelf, _state: tt.state}
+			err := conn.stateError()
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("stateError() = %v, want nil", err)
+				}
+				return
+			}
+			var sqlErr oracleErrors.SQLError
+			if !errors.As(err, &sqlErr) {
+				t.Fatalf("stateError() = %T (%v), want an Oracle SQL error", err, err)
+			}
+			if got := sqlErr.ErrorCode(); got != tt.wantCode {
+				t.Errorf("error code = %s, want %s", got, tt.wantCode)
+			}
+			if got := errors.Is(err, driver.ErrBadConn); got != tt.wantBadConn {
+				t.Errorf("errors.Is(err, driver.ErrBadConn) = %t, want %t", got, tt.wantBadConn)
+			}
+		})
+	}
+}
+
+// TestConnectionWaitForCancellation verifies the wait returns immediately when
+// no cancellation is active, respects a context deadline, and completes after
+// the cancellation signal closes.
+func TestConnectionWaitForCancellation(t *testing.T) {
+	t.Parallel()
+	conn := &connection{}
+	if err := conn.waitForCancellation(context.Background()); err != nil {
+		t.Fatalf("waitForCancellation() without an active cancellation = %v, want nil", err)
+	}
+
+	done := make(chan struct{})
+	conn._cancelDone = done
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := conn.waitForCancellation(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waitForCancellation() before completion = %v, want context deadline exceeded", err)
+	}
+
+	close(done)
+	if err := conn.waitForCancellation(context.Background()); err != nil {
+		t.Fatalf("waitForCancellation() after completion = %v, want nil", err)
+	}
+}
 
 // TestIsRefCursorDestination verifies that only *datatype.Cursor is accepted as
 // a REF CURSOR OUT-bind destination, while driver.Rows remains internal-only.
@@ -273,8 +340,6 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 	shelf.RegisterMessageFactory(mockFactoryWithList)
 	shelf.RegisterMessageStreamer(streamer)
 
-	connection := newTestConnection(shelf, nil, nil)
-
 	// Reset to factory that will return the expected message to the test
 	shelf.RegisterMessageFactory(mockFac)
 
@@ -302,6 +367,8 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 			// The factory will return the expected message
 			mockFac.returnMsg = &connInvalidationMsg
 
+			connection := newTestConnection(shelf, nil, nil)
+
 			// pull message from streamer to trigger callback
 			msg, err := streamer.Pull(context.Background(), connInvalidationMsg.msgType)
 			if err != nil {
@@ -314,8 +381,9 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 			if !ok {
 				t.Fatal("Message should implement connectionStatusReceiver")
 			}
-			if connection._isValid != !connectionStatus.isBeingDrained() {
-				t.Fatalf("isValid should be %t, but was %t", !connectionStatus.isBeingDrained(), connection._isValid)
+			isValid := connection.currentState() == valid
+			if isValid != !connectionStatus.isBeingDrained() {
+				t.Fatalf("isValid should be %t, but was %t", !connectionStatus.isBeingDrained(), isValid)
 			}
 		})
 	}
@@ -326,7 +394,7 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 func TestConnection_EndOfCallStatusUpdatesTransactionState(t *testing.T) {
 	t.Parallel()
 
-	connection := &connection{_isValid: true, shelf: newShelf[driverCommon.MessageType]()}
+	connection := &connection{_state: valid, shelf: newShelf[driverCommon.MessageType]()}
 	inactiveMessage := &tTIoer{
 		_supportsEndOfCallStatus: true,
 		eocStatus:                &endOfCallStatus{},

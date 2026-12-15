@@ -40,7 +40,6 @@ package ttc
 
 import (
 	"context"
-	"database/sql/driver"
 	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
@@ -54,15 +53,24 @@ import (
 // the connection is invalid before or after the request, the ping error if the
 // request fails, or nil if it succeeds.
 func (c *connection) Ping(ctx context.Context) error {
-	if !c.isValid() {
-		return driver.ErrBadConn
-	}
-	err := c.runFunctionWithFunHeader(ctx, ping)
-	if !c.isValid() {
-		return driver.ErrBadConn
-	}
-	if err != nil {
+	// Check for an in-band notification before pinging.
+	c.checkForInbandNotification()
+	// Check the connection state.
+	if err := c.stateError(); err != nil {
 		return err
+	}
+
+	pingErr := c.runFunctionWithFunHeader(ctx, ping)
+
+	// Check for an in-band notification after pinging.
+	c.checkForInbandNotification()
+	// Check the connection state.
+	if err := c.stateError(); err != nil {
+		return err
+	}
+
+	if pingErr != nil {
+		return pingErr
 	}
 	return nil
 }
@@ -83,27 +91,50 @@ const (
 // It returns false if the connection is invalid or a callback returns
 // driver.ErrBadConn.
 func (c *connection) IsValid() bool {
+	return c.isValidWithTimeout(_isValidTimeout)
+}
 
-	if !c.isValid() {
+// isValidWithTimeout checks connection validity using the supplied timeout.
+func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
+	// If the connection is already invalid, return.
+	if state := c.currentState(); state == closed || state == invalid {
 		return false
 	}
 
 	// Use one timeout context for all request-end callbacks.
-	ctx, cancel := context.WithTimeout(common.BackgroundContext, _isValidTimeout)
+	ctx, cancel := context.WithTimeout(common.BackgroundContext, timeout)
 	defer cancel()
-	// Run request-end callbacks. A bad-connection error invalidates the connection.
-	common.Odl.Finest("Running request-end callbacks on IsValid")
-	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
-		c._isValid = false
+
+	// If statement cancellation is in progress, wait for it to finish.
+	err := c.waitForCancellation(ctx)
+	if err != nil {
+		return false
+	}
+	if c.currentState() != valid {
 		return false
 	}
 
-	return c._isValid
+	// Check for an in-band notification.
+	c.checkForInbandNotification()
+	if c.currentState() != valid {
+		return false
+	}
+
+	// Run request-end callbacks. A bad-connection error invalidates the connection.
+	common.Odl.Finest("Running request-end callbacks on IsValid")
+	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
+		c.setState(invalid)
+		return false
+	}
+
+	return c.currentState() == valid
 }
 
-// isValid checks connection status without ending active transactions
-func (c *connection) isValid() bool {
-	// Check if inband notification has been received.
-	c._isValid = c._isValid && !c.ns.CheckInbandNotification()
-	return c._isValid
+// checkForInbandNotification invalidates the connection if the server has sent
+// an in-band notification.
+func (c *connection) checkForInbandNotification() {
+	// Check whether an in-band notification has been received.
+	if c.ns.CheckInbandNotification() {
+		c.setState(invalid)
+	}
 }

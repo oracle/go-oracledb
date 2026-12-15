@@ -119,8 +119,13 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestGetConnection", Categories: "unitary", Exclusive: false, Fn: TestGetConnection},
 	{Name: "TestConnectionPinger_Ping", Categories: "unitary", Exclusive: false, Fn: TestConnectionPinger_Ping},
 	{Name: "TestConnectionPinger_IsValid", Categories: "unitary", Exclusive: false, Fn: TestConnectionPinger_IsValid},
+	{Name: "TestConnectionPinger_IsValidWaitsForCancellation", Categories: "unitary", Exclusive: false, Fn: TestConnectionPinger_IsValidWaitsForCancellation},
+	{Name: "TestConnectionPinger_IsValidTimesOutWaitingForCancellation", Categories: "unitary", Exclusive: false, Fn: TestConnectionPinger_IsValidTimesOutWaitingForCancellation},
 	{Name: "TestConnectionPinger_IsValidPushesRequestEnd", Categories: "unitary", Exclusive: false, Fn: TestConnectionPinger_IsValidPushesRequestEnd},
 	{Name: "TestConnectionPinger_IsValidWithInband", Categories: "unitary", Exclusive: false, Fn: TestConnectionPinger_IsValidWithInband},
+	{Name: "TestConnectionStateError", Categories: "unitary", Exclusive: false, Fn: TestConnectionStateError},
+	{Name: "TestConnectionWaitForCancellation", Categories: "unitary", Exclusive: false, Fn: TestConnectionWaitForCancellation},
+	{Name: "TestStatementCheckConnectionState", Categories: "unitary", Exclusive: false, Fn: TestStatementCheckConnectionState},
 	{Name: "TestFactoryCodecInjection", Categories: "unitary", Exclusive: false, Fn: TestFactoryCodecInjection},
 	{Name: "TestFactoryRegistries", Categories: "unitary", Exclusive: false, Fn: TestFactoryRegistries},
 	{Name: "TestReplaceMessage", Categories: "unitary", Exclusive: false, Fn: TestReplaceMessage},
@@ -1262,11 +1267,10 @@ func newTestConnection(
 	ns common.NetworkSession,
 ) *connection {
 	conn := &connection{
-		shelf:     shelf,
-		sessCtx:   sessCtx,
-		ns:        ns,
-		_isValid:  true,
-		_isClosed: false,
+		shelf:   shelf,
+		sessCtx: sessCtx,
+		ns:      ns,
+		_state:  valid,
 	}
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()

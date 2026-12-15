@@ -100,11 +100,18 @@ type transaction struct {
 // Returns:
 //   - *transaction: Initialized transaction.
 func newTransaction(conn *connection, ctx context.Context) *transaction {
-	return &transaction{
+	tx := &transaction{
 		_underlyingConnection: conn,
 		_transactionContext:   ctx,
 		_transactionState:     transactionPrepared,
 	}
+	return tx
+}
+
+// checkConnectionState delegates connection-state validation to the owning
+// connection.
+func (t *transaction) checkConnectionState() error {
+	return t.underlyingConnection().stateError()
 }
 
 // transactionContext returns the current transaction context. This function
@@ -153,6 +160,9 @@ func (t *transaction) endTransaction() {
 // Returns:
 //   - error: Error if no transaction is active or the commit fails.
 func (t *transaction) Commit() error {
+	if err := t.checkConnectionState(); err != nil {
+		return err
+	}
 	return commitTransaction(t)
 }
 
@@ -186,6 +196,9 @@ func commitTransaction(t oracleTx) error {
 // Returns:
 //   - error: Error if no transaction is active or the rollback fails.
 func (t *transaction) Rollback() error {
+	if err := t.checkConnectionState(); err != nil {
+		return err
+	}
 	common.Odl.Fine("Transaction rollback")
 	return endTransaction(t, common.BackgroundContext, t.rollback)
 }

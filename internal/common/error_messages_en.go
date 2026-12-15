@@ -695,4 +695,16 @@ func initMessagesEn() {
 	// Comment:  N/A
 	message.SetString(language.English, string(oracleErrors.InvalidBufferOperation), "invalid buffer operation")
 
+	// Document: No
+	// Cause:    The connection is no longer available.
+	// Action:   Return the connection to the pool so it can be recovered.
+	// Comment:  N/A
+	message.SetString(language.English, string(oracleErrors.ConnectionUnavailable), "connection unavailable")
+
+	// Document: No
+	// Cause:    The connection is invalid.
+	// Action:   Return the connection to the pool and retrieve an new one.
+	// Comment:  N/A
+	message.SetString(language.English, string(oracleErrors.ConnectionInvalid), "connection is invalid")
+
 }

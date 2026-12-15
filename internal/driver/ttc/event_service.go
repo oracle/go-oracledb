@@ -47,10 +47,9 @@ import (
 type eventType int
 
 const (
-	// connectionInvalidatedEvent signals that the connection has become unusable.
-	connectionInvalidatedEvent eventType = iota
-	// connectionClosedEvent signals that the connection has been closed.
-	connectionClosedEvent
+	// connectionStateChangedEvent signals that the connection lifecycle state
+	// changed. The event data is the new connectionState value.
+	connectionStateChangedEvent eventType = iota
 	// streamerOverFlowEvent signals that the streamer received too many messages.
 	streamerOverFlowEvent
 	// streamerStaleEvent signals that unread messages remain in the streamer.
@@ -128,6 +127,41 @@ func (s *eventService) register(listener eventListener, event eventType) {
 		return
 	}
 	s.listeners[event] = append(s.listeners[event], listener)
+}
+
+// unregister removes all registrations of listener for event.
+//
+// Parameters:
+//   - listener: the listener to remove. A nil listener is ignored.
+//   - event: the event type to unsubscribe from.
+//
+// Returns: none.
+func (s *eventService) unregister(listener eventListener, event eventType) {
+	if listener == nil {
+		return
+	}
+
+	listeners := s.listeners[event]
+	// Compact the existing slice in place, keeping the order of registrations
+	// that belong to other listeners.
+	remaining := listeners[:0]
+	for _, registered := range listeners {
+		if registered == listener {
+			continue
+		}
+		remaining = append(remaining, registered)
+	}
+	// The shorter slice still shares its backing array with listeners. Clear
+	// its unused tail so removed listeners are not kept alive by that array.
+	for i := len(remaining); i < len(listeners); i++ {
+		listeners[i] = nil
+	}
+	// Remove empty event entries; otherwise store the compacted registrations.
+	if len(remaining) == 0 {
+		delete(s.listeners, event)
+	} else {
+		s.listeners[event] = remaining
+	}
 }
 
 // post notifies all listeners registered for event.

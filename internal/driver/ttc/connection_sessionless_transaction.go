@@ -173,6 +173,9 @@ func (t *sessionlessTransaction) buildSessionlessXID() (driverCommon.B1Array, dr
 // PrepareForSessionlessStartOperation validates the connection and registers a
 // prepared sessionless transaction for the following database/sql BeginTx.
 func (c *connection) PrepareForSessionlessStartOperation(ctx context.Context, timeout time.Duration) (common.SessionlessTransaction, error) {
+	if err := c.stateError(); err != nil {
+		return nil, err
+	}
 	seconds, valid := sessionlessTimeoutSeconds(timeout)
 	if !valid {
 		return nil, c.shelf.LocalizeError(common.NewOracleError(oracleErrors.SessionlessTransactionTimeoutOutOfRange, nil))
@@ -224,6 +227,9 @@ func (c *connection) ClearPrepareForSessionlessStartOperation() {
 // PrepareForSessionlessResumeOperation validates the identifier and registers
 // a prepared resume for the following database/sql BeginTx.
 func (c *connection) PrepareForSessionlessResumeOperation(ctx context.Context, globalTransactionID []byte, timeout time.Duration) (common.SessionlessTransaction, error) {
+	if err := c.stateError(); err != nil {
+		return nil, err
+	}
 	seconds, valid := sessionlessTimeoutSeconds(timeout)
 	if !valid {
 		return nil, c.shelf.LocalizeError(common.NewOracleError(oracleErrors.SessionlessTransactionTimeoutOutOfRange, nil))
@@ -286,6 +292,9 @@ func (c *connection) ClearPrepareForSessionlessResumeOperation(tx common.Session
 // returns sql.ErrTxDone when the server has already reported that the
 // transaction ended.
 func (t *sessionlessTransaction) Commit() error {
+	if err := t.checkConnectionState(); err != nil {
+		return err
+	}
 	if t._transactionState == transactionEndedServer {
 		return sql.ErrTxDone
 	}
@@ -296,6 +305,9 @@ func (t *sessionlessTransaction) Commit() error {
 // a bounded background context. It returns sql.ErrTxDone when the server has
 // already reported that the transaction ended.
 func (t *sessionlessTransaction) Rollback() error {
+	if err := t.checkConnectionState(); err != nil {
+		return err
+	}
 	common.Odl.Fine("Transaction rollback")
 	t.endOperationMutex.Lock()
 	defer t.endOperationMutex.Unlock()
@@ -315,6 +327,9 @@ func (t *sessionlessTransaction) Rollback() error {
 // unregistered locally; its identifier should be saved before suspension. It
 // returns sql.ErrTxDone when the server has already reported that it ended.
 func (t *sessionlessTransaction) Suspend() error {
+	if err := t.checkConnectionState(); err != nil {
+		return err
+	}
 	common.Odl.With("GTRID", t.globalTransactionID).Fine("Transaction suspend")
 	t.endOperationMutex.Lock()
 	defer t.endOperationMutex.Unlock()
