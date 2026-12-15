@@ -65,8 +65,8 @@ func TestDriver_Table_Insert(t *testing.T) {
 	defer db.Close()
 
 	dbInfo, _ := getRemoteDBDetails(db)
-	if dbInfo.Version.Major < 21 {
-		t.Skip("Inserting multiple rows with values is not supported with 19c")
+	if dbInfo.Version.Major <= 21 {
+		t.Skipf("Inserting multiple rows with values is not supported with %d\n", dbInfo.Version.Major)
 	}
 
 	ctx := context.Background()
