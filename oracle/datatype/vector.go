@@ -39,7 +39,11 @@
 
 package datatype
 
-import "fmt"
+import (
+	"github.com/oracle/go-oracledb/v26/internal/common"
+	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
+)
 
 // VectorFloat64 represents a dense Oracle VECTOR(FLOAT64) bind value.
 type VectorFloat64 []float64
@@ -55,6 +59,8 @@ type VectorInt8 []int8
 type VectorBinary []byte
 
 // SparseVectorFloat64 represents a sparse VECTOR(FLOAT64) bind value.
+// Unlike a dense slice, it omits zero-valued dimensions: [0, 5, 0, -2] is
+// represented by Dimensions: 4, Indices: []uint32{1, 3}, Values: []float64{5, -2}.
 // Dimensions is the total vector length; Indices are zero-based positions of
 // Values, which contains only the non-zero dimensions.
 type SparseVectorFloat64 struct {
@@ -64,6 +70,7 @@ type SparseVectorFloat64 struct {
 }
 
 // SparseVectorFloat32 represents a sparse VECTOR(FLOAT32) bind value.
+// Unlike a dense slice, it stores only non-zero entries and their positions.
 // Dimensions is the total vector length; Indices are zero-based positions of
 // Values, which contains only the non-zero dimensions.
 type SparseVectorFloat32 struct {
@@ -73,6 +80,7 @@ type SparseVectorFloat32 struct {
 }
 
 // SparseVectorInt8 represents a sparse VECTOR(INT8) bind value.
+// Unlike a dense slice, it stores only non-zero entries and their positions.
 // Dimensions is the total vector length; Indices are zero-based positions of
 // Values, which contains only the non-zero dimensions.
 type SparseVectorInt8 struct {
@@ -82,6 +90,7 @@ type SparseVectorInt8 struct {
 }
 
 // SparseVectorBinary represents a sparse VECTOR(BINARY) bind value.
+// Unlike packed dense bytes, it stores only the positions of one bits.
 // Dimensions is the total vector length and Indices are the zero-based
 // positions of its set bits. Sparse BINARY values are implicitly one.
 type SparseVectorBinary struct {
@@ -89,6 +98,7 @@ type SparseVectorBinary struct {
 	Indices    []uint32
 }
 
+// maxVectorDimensions bounds allocation and the supported VECTOR dimension count.
 const maxVectorDimensions = 65535
 
 // AsSparse converts a dense FLOAT64 vector to its sparse representation.
@@ -124,13 +134,16 @@ func (v VectorInt8) AsSparse() (SparseVectorInt8, error) {
 }
 
 // AsSparse converts packed, most-significant-bit-first BINARY dimensions to
-// sparse indices. A nil vector returns an error.
+// sparse indices. It records each set bit at index byteIndex*8+bitIndex, with
+// bitIndex zero denoting the highest bit. The result does not share storage
+// with v. A nil vector or more than 65,528 dimensions returns an error.
 func (v VectorBinary) AsSparse() (SparseVectorBinary, error) {
+	common.Odl.Fine("Converting dense BINARY VECTOR to sparse", "byteLength", len(v))
 	if v == nil {
-		return SparseVectorBinary{}, fmt.Errorf("cannot convert a nil vector to sparse")
+		return SparseVectorBinary{}, vectorConversionError("AsSparse", driverCommon.ReasonInvalidValue, "non-nil-vector")
 	}
 	if len(v) > maxVectorDimensions/8 {
-		return SparseVectorBinary{}, fmt.Errorf("binary vector dimensions exceed %d", maxVectorDimensions/8*8)
+		return SparseVectorBinary{}, vectorConversionError("AsSparse", driverCommon.ReasonOutOfRange, "dimensions<=65528")
 	}
 	indices := make([]uint32, 0)
 	for i, b := range v {
@@ -167,8 +180,9 @@ func (v SparseVectorInt8) AsDense() (VectorInt8, error) {
 // AsDense expands a sparse BINARY vector into new packed, most-significant-bit-
 // first bytes. Dimensions must be a multiple of eight and indices must be valid.
 func (v SparseVectorBinary) AsDense() (VectorBinary, error) {
+	common.Odl.Fine("Converting sparse BINARY VECTOR to dense", "dimensions", v.Dimensions, "storedValueCount", len(v.Indices))
 	if v.Dimensions > maxVectorDimensions/8*8 || v.Dimensions%8 != 0 {
-		return nil, fmt.Errorf("binary vector dimensions must be a multiple of 8 and at most %d", maxVectorDimensions/8*8)
+		return nil, vectorConversionError("AsDense", driverCommon.ReasonInvalidValue, "dimensions-multiple-of-8-and-<=65528")
 	}
 	if err := validateSparseIndices(v.Dimensions, v.Indices); err != nil {
 		return nil, err
@@ -180,14 +194,18 @@ func (v SparseVectorBinary) AsDense() (VectorBinary, error) {
 	return result, nil
 }
 
+// vectorNumber restricts numeric conversions to supported VECTOR element types.
 type vectorNumber interface{ ~float64 | ~float32 | ~int8 }
 
+// sparseNumericVector copies non-zero elements and their indices into new slices.
+// It rejects nil input (SQL NULL) and dimensions outside the supported limit.
 func sparseNumericVector[T vectorNumber](dense []T) ([]uint32, []T, error) {
+	common.Odl.Fine("Converting dense numeric VECTOR to sparse", "dimensions", len(dense))
 	if dense == nil {
-		return nil, nil, fmt.Errorf("cannot convert a nil vector to sparse")
+		return nil, nil, vectorConversionError("AsSparse", driverCommon.ReasonInvalidValue, "non-nil-vector")
 	}
 	if len(dense) > maxVectorDimensions {
-		return nil, nil, fmt.Errorf("vector dimensions exceed %d", maxVectorDimensions)
+		return nil, nil, vectorConversionError("AsSparse", driverCommon.ReasonOutOfRange, "dimensions<=65535")
 	}
 	indices, values := make([]uint32, 0), make([]T, 0)
 	for i, value := range dense {
@@ -199,12 +217,15 @@ func sparseNumericVector[T vectorNumber](dense []T) ([]uint32, []T, error) {
 	return indices, values, nil
 }
 
+// denseNumericVector validates the sparse shape before allocating a zero-filled
+// slice and copying each stored value to its dimension. Input slices are unchanged.
 func denseNumericVector[T vectorNumber](dimensions uint32, indices []uint32, values []T) ([]T, error) {
+	common.Odl.Fine("Converting sparse numeric VECTOR to dense", "dimensions", dimensions, "storedValueCount", len(indices))
 	if dimensions > maxVectorDimensions {
-		return nil, fmt.Errorf("vector dimensions exceed %d", maxVectorDimensions)
+		return nil, vectorConversionError("AsDense", driverCommon.ReasonOutOfRange, "dimensions<=65535")
 	}
 	if len(indices) != len(values) {
-		return nil, fmt.Errorf("sparse vector indices and values have different lengths")
+		return nil, vectorConversionError("AsDense", driverCommon.ReasonInvalidLength, "indices==values")
 	}
 	if err := validateSparseIndices(dimensions, indices); err != nil {
 		return nil, err
@@ -216,11 +237,20 @@ func denseNumericVector[T vectorNumber](dimensions uint32, indices []uint32, val
 	return result, nil
 }
 
+// validateSparseIndices requires unique, ascending zero-based positions that fit
+// within dimensions, preventing ambiguous assignments and out-of-bounds writes.
 func validateSparseIndices(dimensions uint32, indices []uint32) error {
 	for i, index := range indices {
 		if index >= dimensions || (i > 0 && index <= indices[i-1]) {
-			return fmt.Errorf("sparse vector indices must be strictly increasing and less than the dimension count")
+			return vectorConversionError("AsDense", driverCommon.ReasonInvalidValue, "strictly-increasing-indices<dimensions")
 		}
 	}
 	return nil
+}
+
+// vectorConversionError reports public conversion failures using the driver's
+// translatable converter error format without logging vector contents.
+func vectorConversionError(operation, reason, expected string) error {
+	common.Odl.Debug("VECTOR conversion failed", "operation", operation, "reason", reason, "expected", expected)
+	return common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "VECTOR", operation, reason, expected)
 }
