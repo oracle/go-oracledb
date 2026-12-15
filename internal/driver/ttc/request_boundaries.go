@@ -99,22 +99,15 @@ func addBeginEndRequestCallbacks(callbacks *requestCallbacks, conn *connection) 
 		//
 		callbacks.appendRequestEndCallback(&requestBoundaryCallback{
 			function: func(ctx context.Context) error {
-				var finalErr error = nil
 				for _, statement := range conn.shelf.GetStatements() {
-					// recent optimization in the database allow us to not close
-					// the cursors, the server will do that for us when we detach from the DRCP pool
-					//  we call _resetCursor and not _closeCursor
-					finalErr = statement.resetCursor()
-					if finalErr != nil {
-						conn._logger.Debug("Failed to close statement cursor", "error", finalErr)
-						break
-					}
+					// recent optimization in the database allows us not to close
+					// the cursors, the server will handle cursors for us when we detach from the DRCP pool
+					//  we call resetCursor and not _closeCursor
+					statement.resetCursor()
 				}
-				if finalErr == nil {
-					finalErr := conn.detachFromResidentPool(ctx)
-					if finalErr != nil {
-						conn._logger.Debug("Failed to detach from the DRCP pool", "error", finalErr)
-					}
+				finalErr := conn.detachFromResidentPool(ctx)
+				if finalErr != nil {
+					conn._logger.Debug("Failed to detach from the DRCP pool", "error", finalErr)
 				}
 				return finalErr
 			},

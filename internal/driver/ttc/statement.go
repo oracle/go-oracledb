@@ -169,10 +169,9 @@ func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) 
 }
 
 // resetCursor reset the cursor to its original state
-func (s *Statement) resetCursor() error {
+func (s *Statement) resetCursor() {
 	// nothing more for now.
 	s.qualifiedQuery.cursorID = 0
-	return nil
 }
 
 // _closeCursor closes the statement cursorID if not 0
