@@ -335,8 +335,8 @@ conversion options, and null handling. For an example of JSON usage, see the
 #### VECTOR
 
 Oracle Database `VECTOR` support requires Oracle Database 23c or higher. Bind
-vectors with the named types in `oracle/datatype`; fetched values scan into the
-corresponding ordinary Go slice type.
+vectors with the named types in `oracle/datatype`. Dense vectors scan into
+ordinary Go slices; sparse vectors scan into the corresponding sparse types.
 
 ```go
 import "github.com/oracle/go-oracledb/v26/oracle/datatype"
@@ -356,12 +356,25 @@ err = db.QueryRowContext(ctx,
 | `VECTOR(*, FLOAT32)` | `datatype.VectorFloat32` | `[]float32` |
 | `VECTOR(*, INT8)` | `datatype.VectorInt8` | `[]int8` |
 | `VECTOR(*, BINARY)` | `datatype.VectorBinary` | `[]byte` (packed bits) |
+| `VECTOR(*, FLOAT64, SPARSE)` | `datatype.SparseVectorFloat64` | `datatype.SparseVectorFloat64` |
+| `VECTOR(*, FLOAT32, SPARSE)` | `datatype.SparseVectorFloat32` | `datatype.SparseVectorFloat32` |
+| `VECTOR(*, INT8, SPARSE)` | `datatype.SparseVectorInt8` | `datatype.SparseVectorInt8` |
+| `VECTOR(*, BINARY, SPARSE)` | `datatype.SparseVectorBinary` | `datatype.SparseVectorBinary` |
 
-Sparse vectors use `datatype.SparseVectorFloat64`, `datatype.SparseVectorFloat32`,
-`datatype.SparseVectorInt8`, or `datatype.SparseVectorBinary` for both binding
-and fetching. `Dimensions` is the full vector length and `Indices` are the
-zero-based positions of the nonzero entries. Numeric sparse vectors contain
+For sparse vectors, `Dimensions` is the full vector length and `Indices` are
+the zero-based positions of the nonzero entries. Numeric sparse vectors contain
 the corresponding `Values`; each sparse BINARY index represents a set bit.
+Use `AsSparse` and `AsDense` to convert between the named dense and sparse
+types. A nil dense vector cannot be converted to a sparse value; `AsDense`
+validates the sparse indices and allocates storage for every dimension.
+
+```go
+sparse, err := (datatype.VectorFloat32{0, 2.5, 0, -1}).AsSparse()
+if err != nil {
+    return err
+}
+dense, err := sparse.AsDense()
+```
 
 For a runnable example, see [examples/vector](./examples/vector/main.go).
 
