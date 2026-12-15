@@ -361,12 +361,22 @@ err = db.QueryRowContext(ctx,
 | `VECTOR(*, INT8, SPARSE)` | `datatype.SparseVectorInt8` | `datatype.SparseVectorInt8` |
 | `VECTOR(*, BINARY, SPARSE)` | `datatype.SparseVectorBinary` | `datatype.SparseVectorBinary` |
 
-For sparse vectors, `Dimensions` is the full vector length and `Indices` are
-the zero-based positions of the nonzero entries. Numeric sparse vectors contain
-the corresponding `Values`; each sparse BINARY index represents a set bit.
-Use `AsSparse` and `AsDense` to convert between the named dense and sparse
-types. A nil dense vector cannot be converted to a sparse value; `AsDense`
-validates the sparse indices and allocates storage for every dimension.
+A sparse vector stores only its nonzero values. For example, the dense vector
+`[0, 2.5, 0, -1]` is represented as:
+
+```go
+datatype.SparseVectorFloat32{
+    Dimensions: 4,
+    Indices:    []uint32{1, 3},
+    Values:     []float32{2.5, -1},
+}
+```
+
+`Dimensions` is the full vector length, and `Indices` are zero-based.
+For sparse BINARY vectors, each index represents a set bit, so there is no
+`Values` field.
+
+Use `AsSparse` and `AsDense` to convert between the two representations:
 
 ```go
 sparse, err := (datatype.VectorFloat32{0, 2.5, 0, -1}).AsSparse()
@@ -374,7 +384,14 @@ if err != nil {
     return err
 }
 dense, err := sparse.AsDense()
+if err != nil {
+    return err
+}
+// dense is datatype.VectorFloat32{0, 2.5, 0, -1}
 ```
+
+`AsSparse` returns an error for a nil dense vector. `AsDense` validates the
+sparse value and allocates a full-length dense vector.
 
 For a runnable example, see [examples/vector](./examples/vector/main.go).
 
