@@ -870,15 +870,17 @@ func init() {
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorBinary(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorBinary)); err != nil {
 		common.Odl.Warn("Failed to register VectorBinary encoder", "error", err)
 	}
-	for vectorType, encoder := range map[reflect.Type]encoderFunc{
-		reflect.TypeFor[datatype.SparseVectorFloat64](): converters.EncodeSparseVectorFloat64,
-		reflect.TypeFor[datatype.SparseVectorFloat32](): converters.EncodeSparseVectorFloat32,
-		reflect.TypeFor[datatype.SparseVectorInt8]():    converters.EncodeSparseVectorInt8,
-		reflect.TypeFor[datatype.SparseVectorBinary]():  converters.EncodeSparseVectorBinary,
-	} {
-		if err := EncoderRegistry.Register(encoderKey{goType: vectorType}, MinTTCProtocolVersion, newVectorBindEncoder(encoder)); err != nil {
-			common.Odl.Warn("Failed to register sparse VECTOR encoder", "type", vectorType, "error", err)
-		}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.SparseVectorFloat64]()}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeSparseVectorFloat64)); err != nil {
+		common.Odl.Warn("Failed to register SparseVectorFloat64 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.SparseVectorFloat32]()}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeSparseVectorFloat32)); err != nil {
+		common.Odl.Warn("Failed to register SparseVectorFloat32 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.SparseVectorInt8]()}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeSparseVectorInt8)); err != nil {
+		common.Odl.Warn("Failed to register SparseVectorInt8 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.SparseVectorBinary]()}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeSparseVectorBinary)); err != nil {
+		common.Odl.Warn("Failed to register SparseVectorBinary encoder", "error", err)
 	}
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[converters.BinaryDoubleBind]()}, MinTTCProtocolVersion, newCLRBindEncoder(func(v driver.Value) (driverCommon.B1Array, error) {
 		return converters.EncodeBinaryDouble(float64(v.(converters.BinaryDoubleBind)))
