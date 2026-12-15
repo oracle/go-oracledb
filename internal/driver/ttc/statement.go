@@ -209,6 +209,8 @@ func (s *Statement) Close() error {
 	}
 	var finalErr oracleErrors.SQLError
 
+	// unregister the listener
+	s.shelf.getEventService().unregister(s, connectionStateChangedEvent)
 	//  close the associated rows if any
 	if s._rows != nil {
 		err := s._rows.Close()

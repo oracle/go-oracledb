@@ -107,3 +107,96 @@ func TestEventServicePostPreservesData(t *testing.T) {
 		t.Fatalf("listener data = %v, want marker", listener.data)
 	}
 }
+
+// TestEventServiceUnregister verifies that unregister removes the target
+// listener without affecting other listeners or event types.
+func TestEventServiceUnregister(t *testing.T) {
+	t.Parallel()
+
+	service := newEventService()
+	listener := &testEventListener{}
+	otherListener := &testEventListener{}
+
+	service.register(listener, connectionStateChangedEvent)
+	service.register(otherListener, connectionStateChangedEvent)
+	service.register(listener, sessionPropertiesUpdateEvent)
+	service.unregister(listener, connectionStateChangedEvent)
+
+	service.post(connectionStateChangedEvent, cancellingExecution)
+	service.post(sessionPropertiesUpdateEvent, nil)
+
+	if len(listener.events) != 1 || listener.events[0] != sessionPropertiesUpdateEvent {
+		t.Fatalf("unregistered listener events = %v, want [%v]", listener.events, sessionPropertiesUpdateEvent)
+	}
+	if len(otherListener.events) != 1 || otherListener.events[0] != connectionStateChangedEvent {
+		t.Fatalf("other listener events = %v, want [%v]", otherListener.events, connectionStateChangedEvent)
+	}
+}
+
+// TestEventServiceUnregisterRemovesDuplicates verifies that unregister removes
+// every matching registration in one call.
+func TestEventServiceUnregisterRemovesDuplicates(t *testing.T) {
+	t.Parallel()
+
+	service := newEventService()
+	listener := &testEventListener{}
+	otherListener := &testEventListener{}
+
+	service.register(listener, connectionStateChangedEvent)
+	service.register(listener, connectionStateChangedEvent)
+	service.register(otherListener, connectionStateChangedEvent)
+	service.register(listener, connectionStateChangedEvent)
+	service.unregister(listener, connectionStateChangedEvent)
+	service.post(connectionStateChangedEvent, cancellingExecution)
+
+	if len(listener.events) != 0 {
+		t.Fatalf("listener received event after unregister removed all registrations: %v", listener.events)
+	}
+	if len(otherListener.events) != 1 || otherListener.events[0] != connectionStateChangedEvent {
+		t.Fatalf("other listener events = %v, want [%v]", otherListener.events, connectionStateChangedEvent)
+	}
+}
+
+// TestEventServiceUnregisterNoopCases verifies that unregister is safe when
+// given a nil listener, an unregistered listener, or an event with no listeners.
+func TestEventServiceUnregisterNoopCases(t *testing.T) {
+	t.Parallel()
+
+	service := newEventService()
+	listener := &testEventListener{}
+	otherListener := &testEventListener{}
+
+	service.register(listener, connectionStateChangedEvent)
+	service.unregister(nil, connectionStateChangedEvent)
+	service.unregister(otherListener, connectionStateChangedEvent)
+	service.unregister(listener, streamerStaleEvent)
+	service.post(connectionStateChangedEvent, cancellingExecution)
+
+	if len(listener.events) != 1 || listener.events[0] != connectionStateChangedEvent {
+		t.Fatalf("registered listener events after no-op unregister calls = %v, want [%v]", listener.events, connectionStateChangedEvent)
+	}
+	if len(otherListener.events) != 0 {
+		t.Fatalf("unregistered listener received event: %v", otherListener.events)
+	}
+}
+
+// TestEventServiceUnregisterLastListener verifies that removing the last
+// registration deletes the event entry and that repeated removal is safe.
+func TestEventServiceUnregisterLastListener(t *testing.T) {
+	t.Parallel()
+
+	service := newEventService()
+	listener := &testEventListener{}
+
+	service.register(listener, connectionStateChangedEvent)
+	service.unregister(listener, connectionStateChangedEvent)
+	service.unregister(listener, connectionStateChangedEvent)
+
+	if _, ok := service.listeners[connectionStateChangedEvent]; ok {
+		t.Fatal("event entry remains after removing its last listener")
+	}
+	service.post(connectionStateChangedEvent, cancellingExecution)
+	if len(listener.events) != 0 {
+		t.Fatalf("listener received event after unregister: %v", listener.events)
+	}
+}

@@ -342,7 +342,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	}
 	// This context ensures the caller does not wait indefinitely for statement
 	// cancellation.
-	cancelContext, cancel := context.WithTimeout(context.Background(), statementCancellationTimeout)
+	cancelContext, cancel := context.WithTimeout(common.BackgroundContext, statementCancellationTimeout)
 	defer cancel()
 
 	// Create a completion channel to synchronize statement cancellation.
@@ -359,7 +359,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	// Start a goroutine to cancel the statement in the background.
 	go func() {
 		// Run the background statement cancellation.
-		cancelErr = backgroundStatementCancellation(c, cancelContext, ctx.Err())
+		cancelErr = backgroundStatementCancellation(c, common.BackgroundContext, ctx.Err())
 		// Publish the result before closing the completion channel. Closing the
 		// channel provides a broadcast notification to all waiters.
 		c._connectionStateMu.Lock()
