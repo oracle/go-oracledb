@@ -113,7 +113,10 @@ type MessageStreamer struct {
 	incomingMessages *list.List
 	outgoingMessages *list.List
 	// Add a shelf field to hold context.
-	shelf          *ttiShelf[driverCommon.MessageType]
+	shelf *ttiShelf[driverCommon.MessageType]
+	// lobFreeBatches tracks each LOB array-free piggyback until the batch is
+	// successfully flushed, restored to pending, or discarded.
+	lobFreeBatches map[*list.Element]*lobFreeBatch
 	postUCallbacks map[driverCommon.MessageType]StreamerPostUnmarshallCallback
 	preUCallbacks  map[driverCommon.MessageType]StreamerPreUnmarshallCallback
 }
@@ -143,13 +146,13 @@ func NewMessageStreamer(shelf *ttiShelf[driverCommon.MessageType]) *MessageStrea
 
 // Push implementation. See Streamer interface
 func (ms *MessageStreamer) Push(ctx context.Context, msg driverCommon.Message[driverCommon.MessageType]) error {
-
 	if msg == nil {
 		common.Odl.Warn("Null message pushed to the stream")
 		return common.NewOracleError(oracleErrors.InternalError, nil)
 	}
 
 	common.Odl.Fine("New push of message", "message", msg)
+
 	if ms.outgoingMessages.Len() > outgoingMessagesListMaxLength {
 		common.Odl.Warn("MessageStreamer: outgoing message queue overflow, marshalling queued messages")
 		if err := ms.marshalQueuedMessages(ctx); err != nil {
@@ -158,6 +161,15 @@ func (ms *MessageStreamer) Push(ctx context.Context, msg driverCommon.Message[dr
 			ms.Drain(common.BackgroundContext, driverCommon.OUT)
 		}
 	}
+
+	// Reserve cleanup after the overflow check so the piggyback and its
+	// ordinary function stay in the same transport flush.
+	if msg.GetMsgCode() == TTIFUN {
+		if err := ms.queueLobFreePiggyback(); err != nil {
+			return err
+		}
+	}
+
 	ms.outgoingMessages.PushBack(msg)
 	return nil
 }
@@ -336,7 +348,19 @@ func (ms *MessageStreamer) Flush(ctx context.Context) error {
 	err := ms.shelf.GetMarshaller().Flush(ctx)
 	if err != nil {
 		common.Odl.Warn("Failed to flush, can't flush underlying layer", "error", err)
+		if len(ms.lobFreeBatches) > 0 {
+			// The transport may have sent part of the request. Invalidate the
+			// connection and discard LOB frees whose send status is unknown.
+			invalidateAndDiscardLobSession(ms.shelf)
+			clear(ms.lobFreeBatches)
+			ms.shelf.getEventService().post(streamerStaleEvent, nil)
+		}
 		return common.NewOracleError(oracleErrors.StreamerWriteError, err, nil)
+	}
+	// Remove reserved batches after the marshaller reports a successful flush.
+	for queued, batch := range ms.lobFreeBatches {
+		ms.shelf.lobState.lobReferenceRegistry.RemoveFlushedFrees(batch)
+		delete(ms.lobFreeBatches, queued)
 	}
 	return err
 }
@@ -356,12 +380,14 @@ func (ms *MessageStreamer) marshalQueuedMessages(ctx context.Context) error {
 		err = header.MarshalTo(ctx, ms.shelf.GetMarshaller())
 		if err != nil {
 			common.Odl.Warn("Failed to flush, can't marshall message code", "error", err)
+			ms.abortFlushWithLobFrees()
 			return common.NewOracleError(oracleErrors.StreamerWriteError, err, nil)
 		}
 
 		err = marshalable.MarshalTo(ctx, ms.shelf.GetMarshaller())
 		if err != nil {
 			common.Odl.Warn("Failed to flush, can't mashall message", "error", err)
+			ms.abortFlushWithLobFrees()
 			return common.NewOracleError(oracleErrors.StreamerWriteError, err, nil)
 		}
 		ms.outgoingMessages.Remove(outgoing)
@@ -384,6 +410,11 @@ func (ms *MessageStreamer) Drain(ctx context.Context, direction driverCommon.Str
 	}
 	if direction == driverCommon.OUT || direction == driverCommon.INOUT {
 		oRes = ms.outgoingMessages.Len()
+		// Restore frees whose piggybacks are still queued and have not been marshaled.
+		for _, batch := range ms.lobFreeBatches {
+			ms.shelf.lobState.lobReferenceRegistry.RestoreFrees(batch)
+		}
+		clear(ms.lobFreeBatches)
 		ms.outgoingMessages.Init()
 	}
 
@@ -409,4 +440,47 @@ func (ms *MessageStreamer) isValid(ctx context.Context) bool {
 		"remaining messageCount", msgIn)
 	ms.shelf.getEventService().post(streamerStaleEvent, nil)
 	return false
+}
+
+// queueLobFreePiggyback reserves pending frees and queues them immediately
+// before their carrying TTC function.
+//
+// Returns:
+//   - error: reservation or message setup error, or nil if queued or no frees are pending.
+func (ms *MessageStreamer) queueLobFreePiggyback() error {
+	registry := ms.shelf.lobState.lobReferenceRegistry
+	batch, err := registry.ReserveFrees()
+	// A nil batch with no error means there are no frees to queue.
+	if err != nil || batch == nil {
+		return err
+	}
+	definition := &lobDefinition{
+		sourceLocator: newLocator(driverCommon.B1Array(batch.Payload()), 0),
+		operation:     kplobArrayTmpFree,
+	}
+	piggyback := newTTIlobPiggyback()
+	if err := piggyback.SetDefinition(definition); err != nil {
+		registry.RestoreFrees(batch)
+		return err
+	}
+	if ms.lobFreeBatches == nil {
+		ms.lobFreeBatches = make(map[*list.Element]*lobFreeBatch)
+	}
+	queued := ms.outgoingMessages.PushBack(piggyback)
+	ms.lobFreeBatches[queued] = batch
+	return nil
+}
+
+// abortFlushWithLobFrees invalidates the session when a marshalling error
+// leaves a queued free in an uncertain transport state.
+// The network can send a full packet during marshaling, before the final
+// transport flush, so a retry could send a free that the server already received.
+func (ms *MessageStreamer) abortFlushWithLobFrees() {
+	if len(ms.lobFreeBatches) == 0 {
+		return
+	}
+	clear(ms.lobFreeBatches)
+	// Drop queued messages so a later flush cannot marshal them again.
+	ms.outgoingMessages.Init()
+	abandonLobSession(ms.shelf)
 }

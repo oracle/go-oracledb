@@ -54,10 +54,10 @@ const (
 	_disconnectFlag int = 0
 )
 
-// Close closes the TTC connection. A timeout context is used to prevent this
-// method from blocking indefinitely
+// Close closes the TTC connection. It invalidates LOB leases and waits for
+// pinned LOB operations before teardown. The TTC and network teardown exchange
+// uses a timeout.
 func (c *connection) Close() error {
-	// gracefully close the connection
 	return c.close(true)
 }
 
@@ -65,6 +65,15 @@ func (c *connection) Close() error {
 // before disconnecting. When graceful is false, it skips the TTC logoff and
 // requests an immediate network disconnect.
 func (c *connection) close(graceful bool) error {
+	if c._isClosed {
+		return nil
+	}
+	// Invalidate LOB handles and wait for pinned operations before using the
+	// stream. Keep pending frees available for graceful LOGOFF.
+	lobState := c.shelf.lobState
+	lobState.markInvalid()
+	lobState.revokeLeases()
+
 	var nsDisconnectErr, ttcCloseErr error
 	disconnectFlag := _disconnectFlag
 
@@ -82,10 +91,12 @@ func (c *connection) close(graceful bool) error {
 		// network layer to disconnect immediately instead.
 		disconnectFlag = driverCommon.NSFIMM
 	}
+	// Discard any remaining local frees after the last possible TTC exchange.
+	lobState.lobReferenceRegistry.Discard()
 
 	// Disconnect network connection, since the network layer call does not take
 	// the context, we are checking it here.
-	disconnect := make(chan error)
+	disconnect := make(chan error, 1)
 	go func() {
 		common.Odl.Fine("Closing network connection")
 		disconnect <- c.ns.Disconnect(ctx, disconnectFlag)
