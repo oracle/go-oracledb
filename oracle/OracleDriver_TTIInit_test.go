@@ -51,6 +51,7 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/internal/driver/ttc"
 	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleProviders "github.com/oracle/go-oracledb/v26/oracle/providers"
 )
@@ -88,10 +89,73 @@ func TestDriver_TTIInitOCIToken(t *testing.T) {
 	checkTTIInitConnection(t, connector)
 }
 
-// TODO: Once Oracle Net supports NSPDAFAPP, verify that the driver can run
-// a query after the server sends TTIRENEG.
+// TestDriver_TTIInitRenegFallback verifies that a rejected TTIINIT request falls
+// back to normal negotiation and produces a usable connection.
 func TestDriver_TTIInitRenegFallback(t *testing.T) {
-	t.Skip("Waiting for Oracle Net support for NSPDAFAPP to trigger server-side TTIRENEG")
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	connector, err := openTestConnectorWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("create password connector: %v", err)
+	}
+	c := connector.(*oracleConnector)
+	c.connectorConfig.DriverProperties.TTIInitOptimizationEnabled = true
+	unsupported := errors.New("database does not advertise fast authentication")
+	factory := c.connInstantiatorFactory // original factory
+	fallbackObserved := false
+	c.connInstantiatorFactory = func(cfg *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providers common.Registry[oracleProviders.Provider], proPending bool) (driverCommon.ConnectionInstantiator, error) {
+		if !ns.SupportsFastAuthentication() {
+			return nil, unsupported
+		}
+		if proPending {
+			fallbackObserved = true
+		} else {
+			ns = &rejectedTTIInitSession{NetworkSession: ns, DataBuffer: ns.(driverCommon.DataBuffer)}
+		}
+		return factory(cfg, ns, providers, proPending) // delegate to original factory
+	}
+
+	db := sql.OpenDB(c)
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	var got int
+	err = db.QueryRowContext(ctx, "SELECT 1 FROM DUAL").Scan(&got)
+	if errors.Is(err, unsupported) {
+		t.Skip(unsupported.Error())
+	}
+	if err != nil {
+		t.Fatalf("query after TTIINIT rejection: %v", err)
+	}
+	if !fallbackObserved {
+		t.Fatal("connection succeeded without TTIRENEG fallback")
+	}
+	if got != 1 {
+		t.Fatalf("SELECT 1 returned %d", got)
+	}
+}
+
+// Send an unsupported envelope version immediately after the TTIINIT message code.
+type rejectedTTIInitSession struct {
+	driverCommon.NetworkSession
+	driverCommon.DataBuffer
+	bytesWritten int
+}
+
+func (ns *rejectedTTIInitSession) WriteByteWithContext(ctx context.Context, value byte) error {
+	switch ns.bytesWritten {
+	case 0:
+		if value != byte(ttc.TTIINIT) {
+			return fmt.Errorf("first message code = %d, want TTIINIT", value)
+		}
+	case 1:
+		const unsupportedEnvelopeVersion = 5
+		value = unsupportedEnvelopeVersion
+	}
+	ns.bytesWritten++
+	return ns.DataBuffer.WriteByteWithContext(ctx, value)
 }
 
 // checkTTIInitConnection verifies that the connector uses TTIINIT and runs a query without falling back.
