@@ -100,9 +100,9 @@ func addBeginEndRequestCallbacks(callbacks *requestCallbacks, conn *connection) 
 		callbacks.appendRequestEndCallback(&requestBoundaryCallback{
 			function: func(ctx context.Context) error {
 				for _, statement := range conn.shelf.GetStatements() {
-					// recent optimization in the database allows us not to close
-					// the cursors, the server will handle cursors for us when we detach from the DRCP pool
-					//  we call resetCursor and not _closeCursor
+					// The server will handle cursors for us when we detach from the DRCP pool.
+					// With DRCP we are not guarantied to be attached to the same session between executors executions.
+					// we have to reset cursor local references
 					statement.resetCursor()
 				}
 				finalErr := conn.detachFromResidentPool(ctx)
