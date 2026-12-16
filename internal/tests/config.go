@@ -212,7 +212,7 @@ func (t *TestConfig) GetConnectionStringWithProperties(properties map[string]str
 	resC.WriteString(")")
 
 	if len(t.Credentials.LogonMode) > 0 {
-		resC.WriteString(fmt.Sprintf("?oracle.go.Credentials.logonMode=%s", t.Credentials.LogonMode))
+		resC.WriteString(fmt.Sprintf("?oracle.go.Credentials.logon_mode=%s", t.Credentials.LogonMode))
 	}
 	return resC.String()
 }

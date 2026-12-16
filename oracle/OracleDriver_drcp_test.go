@@ -45,6 +45,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	drvCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -188,6 +189,8 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 		poolName = TestingConfig.Database.DrcpPoolName
 	}
 
+	var dbInfo *DBInfo = nil
+
 	tests := []struct {
 		name      string
 		cfunc     func(poolName string, className string, purity string, config *TestConfig) (*sql.DB, error)
@@ -222,10 +225,15 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 				}
 			}()
 
-			dbInfo, err := getRemoteDBDetails(db)
-			if err != nil {
-				t.Fatalf("get details of DB failed [%v]", err)
+			db.SetMaxOpenConns(1)
+			if dbInfo == nil {
+				dbi, err := getRemoteDBDetails(db)
+				if err != nil {
+					t.Fatalf("get details of DB failed [%v]", err)
+				}
+				dbInfo = &dbi
 			}
+
 			if !dbInfo.IsPrivileged {
 				t.Skipf("DB connection is not privileged")
 			}
@@ -253,9 +261,11 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 			if err != nil {
 				t.Fatalf("close of DRCP connection failed: %v", err)
 			}
-
-			if isDrcpAttached(t, tt.className, "", "") {
+			if !isDrcpDettached(t, tt.className, "", "") {
 				t.Fatalf("Should be detached now")
+			} else {
+				t.Logf("detached from drcp")
+
 			}
 
 			t.Logf("TestDriver_DRCP_Basic Success")
@@ -335,6 +345,31 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 
 }
 
+func isDrcpAttached(t *testing.T, expectedClass string, expectedPool string, expectedPurity string) bool {
+	t.Helper()
+	return checkDrcpAttach(t, expectedClass, expectedPool, expectedPurity)
+}
+
+func isDrcpDettached(t *testing.T, expectedClass string, expectedPool string, expectedPurity string) bool {
+	t.Helper()
+
+	// Depending on the version of the remote DB, it seems that DRCP stat views are not immedialty
+	// up to date after an attachment or a detachment.
+	// We have to loop on this
+
+	var attached bool = false
+	for round := range 10 {
+		t.Logf("checking attachment, round [%v]", round)
+		attached = checkDrcpAttach(t, expectedClass, expectedPool, expectedPurity)
+		if attached {
+			time.Sleep(1)
+		} else {
+			return true
+		}
+	}
+	return false
+}
+
 // isDrcpAttached checks that a DRCP class is attached
 // parameters:
 //
@@ -348,7 +383,7 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 // returns:
 //
 //	true if attached, false otherwise.
-func isDrcpAttached(t *testing.T, expectedClass string, expectedPool string, expectedPurity string) bool {
+func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, expectedPurity string) bool {
 	t.Helper()
 
 	var attachedClass sql.NullString
@@ -370,19 +405,27 @@ func isDrcpAttached(t *testing.T, expectedClass string, expectedPool string, exp
 	}
 
 	privdb := sql.OpenDB(privConnector)
+	privdb.SetMaxOpenConns(1)
 	defer func() {
 		if err := privdb.Close(); err != nil {
 			t.Errorf("close privdb: %v", err)
 		}
 	}()
 
+	// Note: do not work on 19c as pool_name column is not included in v$cpool_conn_info
 	dumpActivePooledConnections(privdb, t)
 
 	t.Logf("isDrcpAttached looking for class=[%q], pool=[%q], purity=[%q]", expectedClass, expectedPool, expectedPurity)
-	query := `SELECT cclass_name, pool_name, purity, tag, connection_status
+	var query string
+	if expectedPool != "" {
+		query = `SELECT cclass_name, pool_name, purity, tag, connection_status
 		   FROM v$cpool_conn_info
 		  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
-
+	} else {
+		query = `SELECT cclass_name, purity, tag, connection_status
+		   FROM v$cpool_conn_info
+		  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
+	}
 	args := []any{expectedClass}
 
 	if expectedPool != "" {
@@ -406,8 +449,11 @@ func isDrcpAttached(t *testing.T, expectedClass string, expectedPool string, exp
 		}
 		t.Fatalf("query v$cpool_conn_info for attached DRCP class %q failed: %v", expectedClass, rows.Err())
 	}
-
-	err = rows.Scan(&attachedClass, &poolName, &purity, &tag, &connection_status)
+	if expectedPool != "" {
+		err = rows.Scan(&attachedClass, &poolName, &purity, &tag, &connection_status)
+	} else {
+		err = rows.Scan(&attachedClass, &purity, &tag, &connection_status)
+	}
 	if err != nil {
 		t.Fatalf("scan v$cpool_conn_info for attached DRCP class failed: %v", err)
 	}
@@ -416,6 +462,7 @@ func isDrcpAttached(t *testing.T, expectedClass string, expectedPool string, exp
 		attachedClass.String, poolName.String, purity.String, tag.String, connection_status.String)
 
 	if connection_status.String != "ACTIVE" {
+		t.Logf("Not active state")
 		return false
 	}
 
@@ -430,13 +477,13 @@ func dumpActivePooledConnections(privdb *sql.DB, t *testing.T) {
 	var connection_status sql.NullString
 
 	allRows, err := privdb.QueryContext(context.Background(),
-		"SELECT cclass_name, pool_name, purity, tag, connection_status FROM v$cpool_conn_info")
-	defer allRows.Close()
+		"SELECT cclass_name, purity, tag, connection_status FROM v$cpool_conn_info")
 	if err != nil {
 		t.Fatalf("select v$cpool_conn_info failed: %v", err)
 	}
+	defer allRows.Close()
 	for allRows.Next() {
-		err := allRows.Scan(&attachedClass, &poolName, &purity, &tag, &connection_status)
+		err := allRows.Scan(&attachedClass, &purity, &tag, &connection_status)
 		if err == nil {
 			t.Logf("dumpActivePooledConnections class=%q, pool=%q, purity=%q, tag=%q, connection_status=%q",
 				attachedClass.String, poolName.String, purity.String, tag.String, connection_status.String)
@@ -552,7 +599,9 @@ func TestDriver_DRCP_PoolName(t *testing.T) {
 	if !dbInfo.IsPrivileged {
 		t.Skip("Need a privileged connection for this test")
 	}
-
+	if dbInfo.Version.Major < 23 {
+		t.Skip("ADD_POOL API not available prioro to 23ai")
+	}
 	testPoolName := "TestDriverDRCPPoolName"
 
 	err = _DRCP_SetupPool(t, testPoolName)
@@ -657,6 +706,14 @@ func TestDriver_DRCP_WrongPoolName(t *testing.T) {
 			t.Errorf("close db: %v", err)
 		}
 	}()
+
+	dbInfo, err := getRemoteDBDetails(db)
+	if err != nil {
+		t.Fatalf("get details of DB failed [%v]", err)
+	}
+	if dbInfo.Version.Major <= 19 {
+		t.Skipf("Test not valid prior to 23")
+	}
 
 	_, err = db.Conn(context.Background())
 	if err == nil {

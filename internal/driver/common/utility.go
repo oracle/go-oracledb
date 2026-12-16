@@ -209,7 +209,7 @@ func GenRandomString(count int) string {
 	return base64.StdEncoding.EncodeToString(buf)
 }
 
-// GenerateRandomBytes fills the provided byte slice with cryptographically secure random bytes.
+// GenerateRandomBytes creates byte slice with cryptographically secure random bytes.
 //
 //	Parameters :
 //	   size : the size of the returned slice.
