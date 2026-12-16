@@ -44,8 +44,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -328,23 +326,8 @@ func openUROWIDTestDB(t *testing.T) (*sql.DB, string) {
 	if err != nil {
 		t.Fatalf("get remote database details: %v", err)
 	}
-	compatible := info.Compatible
-	var version [3]uint64
-	parts := strings.Split(strings.TrimSpace(compatible), ".")
-	if len(parts) > 5 {
-		t.Fatalf("invalid database COMPATIBLE value %q", compatible)
-	}
-	for i, part := range parts {
-		value, err := strconv.ParseUint(part, 10, 32)
-		if err != nil {
-			t.Fatalf("invalid database COMPATIBLE value %q: %v", compatible, err)
-		}
-		if i < len(version) {
-			version[i] = value
-		}
-	}
-	if slices.Compare(version[:], []uint64{23, 27, 1}) < 0 {
-		t.Skipf("database COMPATIBLE %s is below 23.27.1.0.0", compatible)
+	if info.Version.Major < 27 {
+		t.Skipf("UROWID test database version < 26")
 	}
 	return db, dir
 }

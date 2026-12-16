@@ -324,13 +324,5 @@ func getRemoteDBDetails(db *sql.DB) (DBInfo, error) {
 		return DBInfo{}, err
 	}
 
-	// The second DB_VERSION output is the configured COMPATIBLE value.
-	var release string
-	_, err = db.ExecContext(ctx, "BEGIN DBMS_UTILITY.DB_VERSION(:1, :2); END;",
-		sql.Out{Dest: &release}, sql.Out{Dest: &result.Compatible})
-	if err != nil {
-		return result, fmt.Errorf("read database COMPATIBLE: %w", err)
-	}
-
 	return result, nil
 }

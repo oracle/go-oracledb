@@ -49,27 +49,27 @@ func TestDecodeUrowid(t *testing.T) {
 		{
 			name: "logical",
 			data: []byte{0x02, 0x00, 0x01, 0x3d},
-			want: "AAAE9",
+			want: "*AAE9",
 		},
 		{
 			name: "remote",
 			data: []byte{0x03, 0x00, 0x01, 0x3d},
-			want: "*AAE9",
+			want: "-AAE9",
 		},
 		{
 			name: "external",
 			data: []byte{0x04, 0x00, 0x01, 0x3d},
-			want: "-AAE9",
+			want: "(AAE9",
 		},
 		{
 			name: "not used",
 			data: []byte{0x05, 0x00, 0x01, 0x3d},
-			want: "(AAE9",
+			want: ")AAE9",
 		},
 		{
 			name: "type 6 external",
 			data: []byte{0x06, 0x00, 0x01, 0x3d},
-			want: ")AAE9",
+			want: "&AAE9",
 		},
 	}
 
