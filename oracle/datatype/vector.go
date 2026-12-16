@@ -248,8 +248,8 @@ func validateSparseIndices(dimensions uint32, indices []uint32) error {
 	return nil
 }
 
-// vectorConversionError reports public conversion failures using the driver's
-// translatable converter error format without logging vector contents.
+// vectorConversionError reports failures using the driver's converter error code.
+// These standalone methods have no connector locale, so messages default to English.
 func vectorConversionError(operation, reason, expected string) error {
 	common.Odl.Debug("VECTOR conversion failed", "operation", operation, "reason", reason, "expected", expected)
 	return common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "VECTOR", operation, reason, expected)

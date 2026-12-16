@@ -281,7 +281,7 @@ func writeSparseVectorIndices(out driverCommon.B1Array, indices []uint32) int {
 	return offset
 }
 
-// validateDenseVector checks the dimension limit before allocating an envelope.
+// validateDenseVector checks that the value count fits the VECTOR dimension limit.
 // valueCount is the slice length; each BINARY byte contains eight dimensions.
 func validateDenseVector(valueCount int, typeCode byte) error {
 	limit := maxVectorDimensions

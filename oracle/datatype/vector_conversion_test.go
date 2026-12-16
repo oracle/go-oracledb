@@ -12,13 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oracle/go-oracledb/v26/internal/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
-	"golang.org/x/text/language"
 )
 
-// TestVectorConversionOracleErrors verifies failures expose SQLError codes and
-// can be localized without a database connection or a TTC shelf.
+// TestVectorConversionOracleErrors verifies standalone conversion failures expose
+// SQLError codes and default English messages without attaching a connector locale.
 func TestVectorConversionOracleErrors(t *testing.T) {
 	_, nilNumeric := VectorFloat32(nil).AsSparse()
 	_, nilBinary := VectorBinary(nil).AsSparse()
@@ -28,14 +26,13 @@ func TestVectorConversionOracleErrors(t *testing.T) {
 	_, numericDimensions := (SparseVectorInt8{Dimensions: maxVectorDimensions + 1}).AsDense()
 	_, lengths := (SparseVectorFloat64{Dimensions: 2, Indices: []uint32{1}}).AsDense()
 	_, indices := (SparseVectorFloat32{Dimensions: 2, Indices: []uint32{2}, Values: []float32{1}}).AsDense()
-	localizer := common.NewLocalizationService(language.French)
 	for i, err := range []error{nilNumeric, nilBinary, largeNumeric, largeBinary, binaryDimensions, numericDimensions, lengths, indices} {
 		var sqlErr oracleErrors.SQLError
 		if !errors.As(err, &sqlErr) || sqlErr.ErrorCode() != string(oracleErrors.ConverterExpectedFormat) {
 			t.Fatalf("case %d: expected converter SQLError, got %v", i, err)
 		}
-		if message := localizer.LocalizeError(err).Error(); !strings.Contains(message, "convertisseur") || strings.Contains(message, "%!") {
-			t.Errorf("case %d: malformed or untranslated error: %s", i, message)
+		if message := err.Error(); !strings.HasPrefix(message, string(oracleErrors.ConverterExpectedFormat)+" - converter VECTOR ") || strings.Contains(message, "%!") {
+			t.Errorf("case %d: malformed default English error: %s", i, message)
 		}
 	}
 }
