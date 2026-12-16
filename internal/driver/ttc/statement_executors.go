@@ -1200,6 +1200,8 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 					if len(e.batchErrors) == 0 {
 						return nil, err
 					}
+					// Use the final cursor ID from OER for completed array-DML errors.
+					execResult.cursorID = driverCommon.SB4(oer.currCursorID)
 					oerFound = true
 					e.opts &^= driverCommon.UB4(statementParsedByServer)
 					break
