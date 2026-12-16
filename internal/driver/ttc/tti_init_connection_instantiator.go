@@ -66,6 +66,7 @@ func NewTTIInitConnectionInstantiator(config *oracleconfig.OracleDriverConfig, n
 	return &ttiInitConnectionInstantiator{connectionInstantiatorCommon: shared}, nil
 }
 
+// GetConnection completes the combined TTIINIT exchange and returns ErrTTIRENEG if the connector must retry normal negotiation.
 func (ci *ttiInitConnectionInstantiator) GetConnection(ctx context.Context) (driver.Conn, error) {
 	if ci.localizationService == nil {
 		return nil, common.NewOracleError(oracleErrors.MissingLocalizationService, nil)

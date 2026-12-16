@@ -1225,6 +1225,7 @@ func (m *mockStreamer) Pull(_ context.Context, types ...common.MessageType) (com
 	return msg, err
 }
 
+// Flush records the flush, runs the optional hook, and returns the configured error.
 func (m *mockStreamer) Flush(_ context.Context) error {
 	m.flushCalled = true
 	if m.flushHook != nil {
@@ -1304,6 +1305,7 @@ func (m *mockNetworkSession) GetRemoteAddress() string {
 	return m.remoteAddress
 }
 
+// SupportsFastAuthentication reports that this mock session uses normal negotiation.
 func (m *mockNetworkSession) SupportsFastAuthentication() bool {
 	return false
 }

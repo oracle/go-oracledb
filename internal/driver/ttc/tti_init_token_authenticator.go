@@ -50,6 +50,7 @@ type ttiInitTokenAuthenticator struct {
 	*tokenAuthenticatorCommon
 }
 
+// newTTIInitTokenAuthenticator uses the supplied token provider for the combined TTIINIT and OAUTH exchange.
 func newTTIInitTokenAuthenticator(tokenProvider oracleProviders.TokenAuthenticationProvider) *ttiInitTokenAuthenticator {
 	return &ttiInitTokenAuthenticator{
 		tokenAuthenticatorCommon: &tokenAuthenticatorCommon{tokenProvider: tokenProvider},

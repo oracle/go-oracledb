@@ -55,6 +55,7 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
+// encodePrivateKeyPEM encodes the test signing key as PKCS#8 PEM.
 func encodePrivateKeyPEM(t *testing.T, privateKey *rsa.PrivateKey) []byte {
 	t.Helper()
 

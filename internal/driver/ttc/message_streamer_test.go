@@ -1016,6 +1016,7 @@ func TestMessageStreamer_CallbackPullWithPostUnmarshallKeepTrueAndError(t *testi
 
 }
 
+// TestMessageStreamer_getMessage checks the message selected for a TTC header.
 func TestMessageStreamer_getMessage(t *testing.T) {
 	t.Parallel()
 	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))

@@ -49,21 +49,21 @@ const (
 	ttiInitServerConvertsChars = 0x01 // Server converts character data; assumed database charset IDs are not validated.
 )
 
-// ttiInitMessage contains the TTIINIT envelope and embedded protocol request.
+// ttiInit contains the TTIINIT envelope and embedded protocol request.
 // Datatype negotiation and authentication remain separate queued messages.
-type ttiInitMessage struct {
+type ttiInit struct {
 	_protocolMessage *tTIpro
 	_fieldVersion    byte // Initial TTC field format used for the combined negotiation/authentication exchange.
 }
 
 // GetMsgCode returns the fast-negotiation message code.
-func (m *ttiInitMessage) GetMsgCode() driverCommon.MessageType {
+func (m *ttiInit) GetMsgCode() driverCommon.MessageType {
 	return TTIINIT
 }
 
 // MarshalTo writes the envelope and embedded protocol request. The server performs
 // character conversion, so database character sets and their flags are unused.
-func (m *ttiInitMessage) MarshalTo(ctx context.Context, mar driverCommon.Marshaller) error {
+func (m *ttiInit) MarshalTo(ctx context.Context, mar driverCommon.Marshaller) error {
 	if err := mar.MarshalUB1(ctx, ttiInitVersion); err != nil {
 		return err
 	}

@@ -277,6 +277,9 @@ func isDownHostError(ctx context.Context, err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
+// handleAccept validates the ACCEPT packet and initializes the connected session.
+// Fast authentication requires both protocol support and the server's ACCEPT flag.
+// Packet validation, transport verification, and session setup errors are returned to the caller.
 func (ns *networkSession) handleAccept(ctx context.Context, p *acceptPacket) error {
 	if ns.sAtts.version < TNS_VERSION_MINIMUM {
 		err := ns.Disconnect(ctx, 0)

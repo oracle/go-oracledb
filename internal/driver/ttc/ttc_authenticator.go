@@ -86,6 +86,8 @@ func (pa *passwordAuthenticator) Authenticate(ctx context.Context) error {
 	return nil
 }
 
+// _doOSESSKEY sends OSESSKEY and saves the session keys from the RPA for password OAUTH.
+// It returns an error if the exchange fails or the server rejects the request.
 func (pa *passwordAuthenticator) _doOSESSKEY(ctx context.Context) error {
 	common.Odl.Fine("_doOSESSKEY start")
 	shelf := pa._shelf

@@ -70,6 +70,7 @@ type passwordAuthenticatorCommon struct {
 	_logonHelper                   *o5Logon
 }
 
+// newPasswordAuthenticatorCommon prepares the credentials and logon mode shared by both password authentication paths.
 func newPasswordAuthenticatorCommon(username, password, connectString string, logonMode common.LogonMode) *passwordAuthenticatorCommon {
 	username, proxyClient := parseUsername(username)
 	return &passwordAuthenticatorCommon{
@@ -94,6 +95,7 @@ func parseUsername(username string) (string, string) {
 	return sanitizeInputCredential(username), proxyClient
 }
 
+// validatePasswordLength checks that the password fits the authentication protocol's byte limit.
 func (pa *passwordAuthenticatorCommon) validatePasswordLength() error {
 	if len(pa._password) > maxPasswordBytes {
 		return common.NewOracleError(oracleErrors.AuthenticatorError, nil, "password length")
@@ -125,6 +127,7 @@ func (pa *passwordAuthenticatorCommon) prepareOSESSKEY() (driverCommon.Message[d
 	return osesskey, nil
 }
 
+// _doOAuth sends the password OAUTH request using the OSESSKEY response and verifies the server's identity.
 func (pa *passwordAuthenticatorCommon) _doOAuth(ctx context.Context) error {
 	common.Odl.Fine("Authenticator, starting oauthMsg")
 	shelf := pa._shelf
@@ -224,6 +227,7 @@ func (pa *passwordAuthenticatorCommon) _doOAuth(ctx context.Context) error {
 	return nil
 }
 
+// logAuthenticationWarning logs the warning number, text, and flags returned during authentication.
 func logAuthenticationWarning(warning *tTIwrn) {
 	common.Odl.Warn("Authentication warning received",
 		"warningNumber", warning.warningNumber,

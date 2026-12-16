@@ -158,6 +158,7 @@ func assertNegotiationError(t *testing.T, err error, expectedErr string) {
 	}
 }
 
+// TestConnectionNegotiator_Negotiate_Fail checks the errors returned when protocol or datatype negotiation fails.
 func TestConnectionNegotiator_Negotiate_Fail(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -376,6 +377,7 @@ func defaultTTIproSuccessPayload(protoVer byte, includeFDO bool, addArrays bool,
 	return buf
 }
 
+// TestConnectionNegotiator_Negotiate_Success checks the session settings produced by successful negotiation.
 func TestConnectionNegotiator_Negotiate_Success(t *testing.T) {
 	t.Parallel()
 	type successTest struct {

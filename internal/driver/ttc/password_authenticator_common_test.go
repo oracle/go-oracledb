@@ -67,6 +67,7 @@ func TestPasswordAuthenticator_doOAuth_Golden(t *testing.T) {
 	}
 }
 
+// testPasswordAuthenticatorOAuthPacket checks the OAUTH keys for the supplied login and optional proxy client.
 func testPasswordAuthenticatorOAuthPacket(t *testing.T, login, proxyClient string) {
 	t.Helper()
 	ctx := context.Background()
@@ -161,6 +162,7 @@ func testPasswordAuthenticatorOAuthPacket(t *testing.T, login, proxyClient strin
 	}
 }
 
+// TestPasswordAuthenticatorValidatePasswordLength checks passwords at and just above the byte limit.
 func TestPasswordAuthenticatorValidatePasswordLength(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

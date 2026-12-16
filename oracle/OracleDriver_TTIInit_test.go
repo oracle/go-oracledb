@@ -94,6 +94,7 @@ func TestDriver_TTIInitRenegFallback(t *testing.T) {
 	t.Skip("Waiting for Oracle Net support for NSPDAFAPP to trigger server-side TTIRENEG")
 }
 
+// checkTTIInitConnection verifies that the connector uses TTIINIT and runs a query without falling back.
 func checkTTIInitConnection(t *testing.T, connector driver.Connector) {
 	t.Helper()
 	c := connector.(*oracleConnector)

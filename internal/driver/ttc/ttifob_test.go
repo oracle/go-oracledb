@@ -46,6 +46,7 @@ import (
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
 
+// TestTTIFOB_MessageStreamerFlushesOnlyMessageCode checks that the streamer writes TTIFOB without a message body.
 func TestTTIFOB_MessageStreamerFlushesOnlyMessageCode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -1110,6 +1110,7 @@ func TestStatementExecutor_Others_FaultyPush(t *testing.T) {
 	}
 }
 
+// TestStatementExecutor_Select_DoesNotReuseStaleBVCStateAcrossExecutions checks that a new execution starts with fresh bit-vector state.
 func TestStatementExecutor_Select_DoesNotReuseStaleBVCStateAcrossExecutions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -51,6 +51,7 @@ func newTTIReneg() driverCommon.Message[driverCommon.MessageType] {
 	return &tTIReneg{}
 }
 
+// GetMsgCode returns the TTC renegotiation marker code.
 func (*tTIReneg) GetMsgCode() driverCommon.MessageType { return TTIRENEG }
 
 // UnmarshalFrom consumes no bytes because TTIRENEG has no payload.

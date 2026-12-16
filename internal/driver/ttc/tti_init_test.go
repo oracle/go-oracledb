@@ -52,7 +52,7 @@ func TestTTIInitMarshalTo(t *testing.T) {
 	t.Parallel()
 	buffer := NewArrayDataBuffer(256)
 	marshaller := NewNativeMarshalEngine(buffer, driverCommon.BIG_ENDIAN)
-	message := &ttiInitMessage{
+	message := &ttiInit{
 		_protocolMessage: newTTIpro().(*tTIpro),
 		_fieldVersion:    ttcFldVsn234,
 	}
@@ -82,7 +82,7 @@ func TestTTIInitMarshalToFail(t *testing.T) {
 		ArrayBasedDataBuffer: NewArrayDataBuffer(256),
 		FailOnWriteByteCall:  1,
 	}
-	message := &ttiInitMessage{_protocolMessage: newTTIpro().(*tTIpro)}
+	message := &ttiInit{_protocolMessage: newTTIpro().(*tTIpro)}
 	if err := message.MarshalTo(context.Background(), NewNativeMarshalEngine(buffer, driverCommon.BIG_ENDIAN)); err == nil {
 		t.Fatal("MarshalTo succeeded after a simulated write failure")
 	}

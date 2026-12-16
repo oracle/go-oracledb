@@ -107,6 +107,7 @@ func (m *mockConnectorNetworkSession) GetRemoteAddress() string {
 	return ""
 }
 
+// SupportsFastAuthentication returns the fast-authentication capability configured for this test session.
 func (m *mockConnectorNetworkSession) SupportsFastAuthentication() bool {
 	return m.fastAuth
 }

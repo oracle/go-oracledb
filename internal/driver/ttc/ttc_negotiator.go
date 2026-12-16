@@ -192,6 +192,7 @@ func (cn *connectionNegotiator) _negotiateProtocol(
 	return cn.readProtocolResponse(ctx, msgStmr)
 }
 
+// readProtocolResponse reads the server's TTIPRO response, including one already pending after TTIRENEG.
 func (cn *connectionNegotiator) readProtocolResponse(ctx context.Context, msgStmr driverCommon.Streamer[driverCommon.MessageType]) (*tTIpro, error) {
 	msg, err := msgStmr.Pull(ctx, TTIPRO)
 	if err != nil {

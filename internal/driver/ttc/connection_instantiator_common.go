@@ -62,6 +62,7 @@ type connectionInstantiatorCommon struct {
 	providerRegistry    common.Registry[oracleProviders.Provider]
 }
 
+// newConnectionInstantiatorCommon binds the selected negotiator and authenticator to the network session.
 func newConnectionInstantiatorCommon(config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], negotiator Negotiator, authenticator Authenticator) *connectionInstantiatorCommon {
 	return &connectionInstantiatorCommon{
 		ns:                  ns,
@@ -74,6 +75,7 @@ func newConnectionInstantiatorCommon(config *oracleconfig.OracleDriverConfig, ns
 	}
 }
 
+// prepareForAuthentication sets the connection properties and registers services and callbacks needed during authentication.
 func (shared *connectionInstantiatorCommon) prepareForAuthentication(sessCtx *driverCommon.SessionContext, shelf *ttiShelf[driverCommon.MessageType]) {
 	// After the session context is created, set client properties that will be needed
 	// by the client for authentication
@@ -97,6 +99,7 @@ func (shared *connectionInstantiatorCommon) prepareForAuthentication(sessCtx *dr
 	}
 }
 
+// finishConnection snapshots the authenticated session, creates the connection, and initializes its request-boundary callbacks.
 func (shared *connectionInstantiatorCommon) finishConnection(ctx context.Context, shelf *ttiShelf[driverCommon.MessageType], sessCtx *driverCommon.SessionContext) (driver.Conn, error) {
 	// snapshot session
 	sessCtx.GetSessionProperties().Snapshot()
@@ -197,6 +200,8 @@ func GetAuthenticator(parameters *oracleconfig.OracleDriverConfig, providerRegis
 	return nil, common.NewOracleError(oracleErrors.NoAuthenticatorError, nil, nil)
 }
 
+// createPasswordAuthenticator resolves the configured logon mode and selects the password authenticator for the connection path.
+// It returns an error for an invalid logon mode or an unsupported connection mode.
 func createPasswordAuthenticator(parameters *oracleconfig.OracleDriverConfig, connectionMode driverCommon.ConnectionMode) (Authenticator, error) {
 	var logonMode common.LogonMode
 	if len(parameters.Credentials.LogonMode) > 0 {

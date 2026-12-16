@@ -54,6 +54,7 @@ type ttiInitConnectionNegotiator struct {
 	*connectionNegotiatorCommon
 }
 
+// newTTIInitConnectionNegotiator creates a TTIINIT negotiator for the connection buffer and driver properties.
 func newTTIInitConnectionNegotiator(buffer driverCommon.DataBuffer, connectionProperties driverCommon.DriverProperties) *ttiInitConnectionNegotiator {
 	return &ttiInitConnectionNegotiator{
 		connectionNegotiatorCommon: &connectionNegotiatorCommon{
@@ -82,7 +83,7 @@ func (n *ttiInitConnectionNegotiator) Negotiate(ctx context.Context) (*driverCom
 	initialFactory := NewMessageFactoryForProtocol(int8(ttiInitInitialFieldVersion), pro.clientCaps.toMap())
 	shelf.RegisterMessageFactory(initialFactory)
 
-	initMsg := &ttiInitMessage{
+	initMsg := &ttiInit{
 		_protocolMessage: pro,
 		_fieldVersion:    ttiInitInitialFieldVersion,
 	}
@@ -100,6 +101,7 @@ func (n *ttiInitConnectionNegotiator) Negotiate(ctx context.Context) (*driverCom
 	return sessCtx, shelf, nil
 }
 
+// registerTTIInitNegotiationCallbacks captures the server's PRO capabilities and applies the negotiated settings when DTY is decoded.
 func (n *ttiInitConnectionNegotiator) registerTTIInitNegotiationCallbacks(
 	streamer MessageStreamerInterface,
 	shelf *ttiShelf[driverCommon.MessageType],
@@ -140,6 +142,7 @@ func (n *ttiInitConnectionNegotiator) registerTTIInitNegotiationCallbacks(
 	streamer.RegisterPostUnmarshallCallback(TTIDTY, completeNegotiation)
 }
 
+// unregisterTTIInitNegotiationCallbacks removes the PRO and DTY handlers when the initial exchange ends.
 func unregisterTTIInitNegotiationCallbacks(streamer MessageStreamerInterface) {
 	streamer.UnRegisterPostUnmarshallCallback(TTIPRO)
 	streamer.UnRegisterPreUnmarshallCallback(TTIDTY)

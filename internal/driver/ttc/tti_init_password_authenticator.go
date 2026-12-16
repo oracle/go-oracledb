@@ -49,6 +49,7 @@ type ttiInitPasswordAuthenticator struct {
 	*passwordAuthenticatorCommon
 }
 
+// newTTIInitPasswordAuthenticator prepares the password credentials for the combined TTIINIT and OSESSKEY exchange.
 func newTTIInitPasswordAuthenticator(username, password string, logonMode common.LogonMode, connectString string) *ttiInitPasswordAuthenticator {
 	return &ttiInitPasswordAuthenticator{
 		passwordAuthenticatorCommon: newPasswordAuthenticatorCommon(username, password, connectString, logonMode),
