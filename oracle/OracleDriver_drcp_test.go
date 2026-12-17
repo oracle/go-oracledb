@@ -202,8 +202,6 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 	}
 	t.Logf("Testing Pool name: [%v]", poolName)
 
-
-
 	tests := []struct {
 		name      string
 		cfunc     func(poolName string, className string, purity string, config *TestConfig) (*sql.DB, error)
