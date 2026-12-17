@@ -105,6 +105,7 @@ func (nt *nttcps) Connect(ctx context.Context, address Address) error {
 		Certificates:       certs,
 		RootCAs:            nt.rootCAs,
 		InsecureSkipVerify: true,
+		// CurvePreferences is an allowlist; crypto/tls applies its own preference order.
 		CurvePreferences: []tls.CurveID{
 			tls.MLKEM1024,
 			tls.X25519MLKEM768,
