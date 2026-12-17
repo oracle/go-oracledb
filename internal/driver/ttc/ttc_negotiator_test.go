@@ -411,10 +411,22 @@ func TestConnectionNegotiator_Negotiate_Success(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if sessCtx == nil {
-				t.Error("SessionContext is nil")
+				t.Fatal("SessionContext is nil")
 			}
-			if shelf == nil {
-				t.Error("Shelf is nil")
+			if shelf == nil || shelf.getLobSession() == nil {
+				t.Fatal("negotiation returned no LOB session")
+			}
+			session := shelf.getLobSession()
+			if session.blobExecutor == nil || session.clobExecutor == nil {
+				t.Fatal("negotiation did not initialize both LOB executors")
+			}
+			if session.blobExecutor.shelf != shelf.Shelf || session.clobExecutor.shelf != shelf.Shelf {
+				t.Error("LOB executors do not share the negotiated message shelf")
+			}
+			policy := session.clobExecutor.policy
+			if policy.driverCS != sessCtx.DriverCharacterSet() || policy.ncharCS != sessCtx.SessionNCharCharacterSet() {
+				t.Errorf("CLOB character sets = %+v, want negotiated values %d and %d",
+					policy, sessCtx.DriverCharacterSet(), sessCtx.SessionNCharCharacterSet())
 			}
 		})
 	}

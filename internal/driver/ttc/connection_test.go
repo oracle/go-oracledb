@@ -67,12 +67,12 @@ func TestIsRefCursorDestination(t *testing.T) {
 	if !isRefCursorDestination(&datatype.Cursor{}) {
 		t.Fatal("*datatype.Cursor must be accepted as a REF CURSOR OUT destination")
 	}
-	if err := checkNamedValue(&driver.NamedValue{Value: sql.Out{Dest: &raw}}); err == nil {
+	if err := checkNamedValue(nil, &driver.NamedValue{Value: sql.Out{Dest: &raw}}); err == nil {
 		t.Fatal("sql.Out{Dest: &driver.Rows} unexpectedly passed validation")
 	} else if sqlErr, ok := err.(oracleErrors.SQLError); !ok || sqlErr.ErrorCode() != string(oracleErrors.InvalidRefCursorOutParameter) {
 		t.Fatalf("sql.Out{Dest: &driver.Rows} error = %v, want %s", err, oracleErrors.InvalidRefCursorOutParameter)
 	}
-	if err := checkNamedValue(&driver.NamedValue{Value: newTTCRows(nil)}); err != nil {
+	if err := checkNamedValue(nil, &driver.NamedValue{Value: newTTCRows(nil)}); err != nil {
 		t.Fatalf("internal REF CURSOR rows: %v", err)
 	}
 }
@@ -299,6 +299,7 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 		},
 	}
 
+	expectedValid := true
 	for _, connInvalidationMsg := range tests {
 		t.Run(fmt.Sprintf("Running with %v", connInvalidationMsg), func(t *testing.T) {
 			// The factory will return the expected message
@@ -316,8 +317,37 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 			if !ok {
 				t.Fatal("Message should implement connectionStatusReceiver")
 			}
-			if connection._isValid != !connectionStatus.isBeingDrained() {
-				t.Fatalf("isValid should be %t, but was %t", !connectionStatus.isBeingDrained(), connection._isValid)
+			if connectionStatus.isBeingDrained() {
+				expectedValid = false
+			}
+			if connection._isValid != expectedValid {
+				t.Fatalf("isValid should remain %t, but was %t", expectedValid, connection._isValid)
+			}
+		})
+	}
+}
+
+// TestConnection_NotifyInvalidatesLOBSession verifies stale-message and
+// overflow notifications revoke local LOB state with the physical connection.
+func TestConnection_NotifyInvalidatesLOBSession(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		event eventType
+	}{
+		{name: "stale messages", event: streamerStaleEvent},
+		{name: "message overflow", event: streamerOverFlowEvent},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			shelf := newTestShelf()
+			conn := &connection{shelf: shelf, _isValid: true, _logger: &common.Odl}
+			conn.notify(test.event, nil)
+			if conn._isValid {
+				t.Fatal("connection remained valid after an invalidating stream event")
+			}
+			if shelf.getLobSession().Active() {
+				t.Fatal("LOB session remained valid after an invalidating stream event")
 			}
 		})
 	}

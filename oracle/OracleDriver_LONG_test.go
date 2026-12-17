@@ -48,6 +48,7 @@ import (
 	"testing"
 
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
+	"github.com/oracle/go-oracledb/v26/oracle/datatype/lob"
 )
 
 // TestDriver_LongSelect covers materialized LONG bind and fetch behavior.
@@ -733,8 +734,8 @@ func TestDriver_LongBindOrdering(t *testing.T) {
 }
 
 // TestDriver_LongClobNclobSelect verifies that LONG, CLOB, and NCLOB columns
-// can be selected and scanned together. It creates a table with one row and
-// checks that all three sql.NullString destinations contain the inserted text.
+// can be selected and scanned together. It checks the inserted text using
+// sql.NullString for LONG and lob.Text for CLOB and NCLOB.
 func TestDriver_LongClobNclobSelect(t *testing.T) {
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
@@ -783,17 +784,18 @@ func TestDriver_LongClobNclobSelect(t *testing.T) {
 	}
 
 	query := fmt.Sprintf("SELECT long_col, clob_col, nclob_col FROM %s WHERE pk = 1", table)
-	var long, clob, nclob sql.NullString
+	var long sql.NullString
+	var clob, nclob lob.Text
 	if err := db.QueryRowContext(ctx, query).Scan(&long, &clob, &nclob); err != nil {
 		t.Fatalf("select/scan LONG, CLOB, and NCLOB failed: %v", err)
 	}
 	if !long.Valid || long.String != longValue {
 		t.Errorf("LONG = (%q, valid=%t), want (%q, valid=true)", long.String, long.Valid, longValue)
 	}
-	if !clob.Valid || clob.String != clobValue {
-		t.Errorf("CLOB = (%q, valid=%t), want (%q, valid=true)", clob.String, clob.Valid, clobValue)
+	if clob != clobValue {
+		t.Errorf("CLOB = %q, want %q", clob, clobValue)
 	}
-	if !nclob.Valid || nclob.String != nclobValue {
-		t.Errorf("NCLOB = (%q, valid=%t), want (%q, valid=true)", nclob.String, nclob.Valid, nclobValue)
+	if nclob != nclobValue {
+		t.Errorf("NCLOB = %q, want %q", nclob, nclobValue)
 	}
 }

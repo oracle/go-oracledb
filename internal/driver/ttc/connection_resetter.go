@@ -49,6 +49,7 @@ import (
 // - Runs request-start callbacks when the connection is borrowed from the pool
 // - Resets session properties
 // - Flushes piggyback messages
+// - Replaces the retired LOB session after a successful reset
 func (c *connection) ResetSession(ctx context.Context) error {
 
 	c._logger.Info("ResetSession called", "cnx", (*c).String())
@@ -71,5 +72,12 @@ func (c *connection) ResetSession(ctx context.Context) error {
 		return driver.ErrBadConn
 	}
 
+	// Carry frees not sent by the reset callbacks into the next checkout.
+	oldLobSession := c.shelf.getLobSession()
+	if !oldLobSession.Active() {
+		newSession := newLobSession(c.shelf, c.sessCtx)
+		oldLobSession.transferPendingFreesTo(newSession)
+		c.shelf.registerLobSession(newSession)
+	}
 	return nil
 }

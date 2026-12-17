@@ -171,6 +171,9 @@ func TestConnectionPinger_IsValidPushesRequestEnd(t *testing.T) {
 			if got := connection.IsValid(); got != tt.wantValid {
 				t.Fatalf("IsValid() = %t, want %t", got, tt.wantValid)
 			}
+			if connection.shelf.getLobSession().Active() {
+				t.Fatal("pool return left the LOB session active")
+			}
 			got := pushedSessionStateFlags(t, streamer)
 			if len(got) != 1 || got[0] != tt.wantFlags {
 				t.Fatalf("pushed flags = %v, want [%d]", got, tt.wantFlags)

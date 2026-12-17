@@ -48,26 +48,29 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	internallob "github.com/oracle/go-oracledb/v26/internal/lob"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
 /*
 lobColumnContext captures LOB-specific metadata needed to decode pre-fetched
-LOB payloads.
+LOB payloads and locator-backed values.
 
 Description:
 
-	LOB columns carry additional metadata beyond the generic columnContext fields.
-	This metadata describes the LOB character set for text-based LOBs and the
-	server-provided prefetch details used when the row already includes LOB data.
+	LOB columns carry metadata beyond the generic columnContext fields. It
+	provides character-set information and locators for streamed BLOB/CLOB values,
+	plus RXD prefetch fields used by JSON values.
 
 Fields:
   - CharsetForm: Oracle character set form for the LOB payload (for example, database or national character set).
   - CharsetID: Oracle character set identifier used to decode textual LOB payloads.
-  - LobLength: Total logical length of the LOB value reported by the server.
-  - PrefetchLength: Number of bytes included inline with the row as pre-fetched LOB data.
-  - PrefetchChunkSize: Suggested chunk size for subsequent LOB reads when additional data must be fetched.
-  - LobLocator: Opaque locator bytes that identify the server-side LOB and allow follow-up read operations.
+  - LobLength: RXD length field used by the JSON payload path.
+  - PrefetchLength: Prefetched JSON byte length.
+  - PrefetchChunkSize: Chunk size in bytes returned with the LOB or JSON value.
+  - LobLocator: Opaque server locator used for follow-up reads.
+  - LocatorByteLength: BLOB/CLOB/NCLOB locator byte length encoded in RXD.
+  - TotalLobLength: Logical content length reported by the server (BLOB bytes; CLOB/NCLOB UTF-16 units).
 */
 type lobColumnContext struct {
 	CharsetForm       driverCommon.UB1
@@ -76,6 +79,10 @@ type lobColumnContext struct {
 	PrefetchLength    driverCommon.UB8
 	PrefetchChunkSize driverCommon.UB4
 	LobLocator        driverCommon.B1Array
+	// LocatorByteLength is the locator representation length encoded in RXD.
+	LocatorByteLength driverCommon.UB4
+	// TotalLobLength is the server-reported logical length of the LOB.
+	TotalLobLength driverCommon.UB8
 }
 
 // columnContext aggregates the metadata required to interpret a column's value
@@ -95,6 +102,7 @@ type columnContext struct {
 	Length                 int64
 	DataType               DtyType
 	isOutBind              bool // True when this context represents an OUT bind position.
+	lobMetadataOnly        bool // The LOB define requested length and chunk size without a data prefix.
 	Precision              int64
 	Scale                  int8
 	KernelPosition         int
@@ -106,10 +114,22 @@ type columnContext struct {
 	serverTimeZoneDuration time.Duration
 }
 
+// rowsLifecycle groups the state that controls whether Rows and its
+// locator-backed values may continue to use the physical session.
+type rowsLifecycle struct {
+	// closed makes Close idempotent and invalidates child locators.
+	closed bool
+	// ctx is the caller's query context. Locator reads can outlive the
+	// statement's execution context and still need the caller's deadline.
+	ctx context.Context
+	// statement keeps its cursor open until this result is released.
+	statement *Statement
+}
+
 // ttcRows implements database/sql/driver.Rows and optional ColumnType* interfaces.
 // It buffers row data as raw protocol B1Array slices and exposes column metadata
-// via the RowsColumnType* methods. Values returned by Next are currently []byte
-// for each column; ColumnTypeScanType reflects this choice until type mapping evolves.
+// via the RowsColumnType* methods. Closing Rows invalidates its streams.
+// Locators transferred to typed LOBs remain usable on their owning connection.
 //
 // Implemented interfaces:
 //   - driver.Rows
@@ -119,8 +139,14 @@ type columnContext struct {
 //   - RowsColumnTypePrecisionScale
 //   - RowsColumnTypeScanType
 type ttcRows struct {
+	// lifecycle tracks query ownership and cancellation.
+	lifecycle rowsLifecycle
+
 	// row buffer
-	rowData       [][]columnPayload
+	rowData [][]columnPayload
+	// Each buffered temporary column owns a handle until a typed scan takes
+	// it or the stream or result closes. Repeated IDs share session cleanup.
+	temporaryLOBs map[*lobColumnContext]*lobHandle
 	currentRowIdx int
 	numOfRows     int
 
@@ -153,17 +179,86 @@ func (r *ttcRows) Columns() []string {
 	return res
 }
 
-// Next implements driver.Rows.Next. It advances the cursorId and assigns each
-// column's payload as a value in dest. Row count is
-// computed once and cached to avoid repeated len() calls.
+// retainTemporaryLOBs registers buffered locators before any row can escape.
+// A later row can refer to the same LOB as an earlier one, even when Oracle
+// omitted its bytes and the driver copied them from the previous row.
+func (r *ttcRows) retainTemporaryLOBs() error {
+	var firstErr error
+	for index, column := range r.columnContexts {
+		if column.DataType != DtyBlob && column.DataType != DtyClob {
+			continue
+		}
+		for _, row := range r.rowData {
+			metadata := row[index].lob
+			if metadata == nil {
+				continue
+			}
+			ownership := newLocator(metadata.LobLocator, 1).ownership()
+			if ownership == lobPersistent {
+				continue
+			}
+			session := r.shelf.getLobSession()
+			// Each owner has a distinct locator for cleanup. The buffered
+			// bytes stay read-only.
+			loc := newLocator(metadata.LobLocator, 1)
+			handle, err := session.registerLOBHandle(metadata.kind(column.DataType), loc, true)
+			if err != nil {
+				// Even on a rejected result, later columns may need cleanup.
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if ownership != lobTemporaryShared {
+				// These read-only values can outlive their server locator.
+				// Keep their size metadata with the transferred handle.
+				handle.valueMetadata = metadata
+			}
+			if r.temporaryLOBs == nil {
+				r.temporaryLOBs = make(map[*lobColumnContext]*lobHandle)
+			}
+			r.temporaryLOBs[metadata] = handle
+		}
+	}
+	return firstErr
+}
+
+// releaseTemporaryLOBs releases only the owners still held by these rows.
+// Free queues local cleanup, and an ended session has already retired its handles.
+func (r *ttcRows) releaseTemporaryLOBs() {
+	for _, handle := range r.temporaryLOBs {
+		_ = handle.Free()
+	}
+	r.temporaryLOBs = nil
+}
+
+// kind resolves the LOB family of a BLOB or CLOB result column.
+func (m *lobColumnContext) kind(dtype DtyType) internallob.Kind {
+	if dtype == DtyBlob {
+		return internallob.BLOB
+	}
+	if m.CharsetForm == FormNChar {
+		return internallob.NCLOB
+	}
+	return internallob.CLOB
+}
+
+// Next implements driver.Rows.Next. It advances only after decoding the entire row.
 func (r *ttcRows) Next(dest []driver.Value) error {
+	if r.lifecycle.closed {
+		return io.EOF
+	}
+	if err := r.lifecycle.ctx.Err(); err != nil {
+		return err
+	}
 	if r.currentRowIdx >= r.numOfRows {
 		return io.EOF
 	}
 	rawRow := r.rowData[r.currentRowIdx]
 	for i := range rawRow {
-		val, err := r.decodeColumnValue(i)
+		val, err := r.decodeColumnPayload(rawRow, i)
 		if err != nil {
+			invalidateStreamedLobs(dest[:i])
 			return r.shelf.LocalizeError(err)
 		}
 		dest[i] = val
@@ -172,27 +267,32 @@ func (r *ttcRows) Next(dest []driver.Value) error {
 	return nil
 }
 
-// decodeColumnValue returns the decoded driver.Value for the current row's column i.
+// decodeColumnPayload returns the decoded driver.Value for columnIndex in rawRow.
 //
 // Behaviour:
 //   - Handlers normalize Oracle NULL payloads to nil.
+//   - Non-NULL LOBs return a wrapped stream for materialization or locator transfer.
 //   - Constructed values pass through without byte decoding.
 //   - When a decoder is available for the column's TTC datatype, it is invoked; otherwise
 //     the raw protocol bytes are surfaced unchanged.
 //
 // Errors:
+//   - Invalid LOB metadata, locator, or prefetched data.
 //   - Any error propagated from the registered TTC codec for the column's datatype.
-func (r *ttcRows) decodeColumnValue(i int) (driver.Value, error) {
+func (r *ttcRows) decodeColumnPayload(rawRow []columnPayload, columnIndex int) (driver.Value, error) {
 	// Fast-path locals to minimize repeated bounds checks and lookups
-	colCtx := r.columnContexts[i]
+	colCtx := r.columnContexts[columnIndex]
 	dtype := colCtx.DataType
 	scale := colCtx.Scale
-	payload := r.rowData[r.currentRowIdx][i]
+	payload := rawRow[columnIndex]
 	colCtx.LobContext = payload.lob
 	colCtx.serverTimeZoneDuration = r.shelf.getServerTimeZoneDuration()
+	if dtype == DtyBlob || dtype == DtyClob {
+		return r.decodeLOBColumn(dtype, payload)
+	}
 	// Handle Oracle SQL NULL (typically raw length zero is NULL).
 	if payload.data == nil {
-		return r.handleNull(i, dtype, scale), nil
+		return r.handleNull(columnIndex, dtype, scale), nil
 	}
 
 	data, raw := payload.data.(driverCommon.B1Array)
@@ -215,10 +315,75 @@ func (r *ttcRows) decodeColumnValue(i int) (driver.Value, error) {
 	return val, nil
 }
 
+// decodeLOBColumn returns nil for SQL NULL or wraps the locator and prefetched
+// data for a BLOB, CLOB, or NCLOB scan.
+func (r *ttcRows) decodeLOBColumn(dtype DtyType, payload columnPayload) (driver.Value, error) {
+	metadata := payload.lob
+	if metadata == nil {
+		return nil, common.NewOracleError(oracleErrors.InvalidLobSource, nil, "row metadata")
+	}
+	if len(metadata.LobLocator) == 0 {
+		// RXD sends only a zero locator length for SQL NULL. An empty LOB
+		// still has a locator, even when no data was prefetched.
+		if metadata.LocatorByteLength == 0 && payload.data == nil {
+			return nil, nil
+		}
+		return nil, common.NewOracleError(oracleErrors.InvalidLobSource, nil, "LOB locator")
+	}
+
+	prefix, ok := payload.data.(driverCommon.B1Array)
+	if !ok && payload.data != nil {
+		return nil, common.NewOracleError(oracleErrors.InvalidLobSource, nil, "LOB prefix")
+	}
+	stream, err := newStreamedLob(r, dtype, prefix, metadata)
+	if err != nil {
+		return nil, err
+	}
+	return internallob.NewRowValue(stream), nil
+}
+
+// invalidateStreamedLobs discards only the columns decoded for this row.
+// Reuse the destination slice so successful rows need no extra bookkeeping.
+func invalidateStreamedLobs(values []driver.Value) {
+	for _, value := range values {
+		if lob, ok := internallob.UnwrapRowValue(value).(*streamedLob); ok {
+			lob.invalidate()
+		}
+	}
+}
+
+// lobContext returns the query context while both Rows and the LOB session are active.
+func (r *ttcRows) lobContext(session *lobSession) (context.Context, error) {
+	if !session.Active() {
+		return nil, common.NewOracleError(oracleErrors.LobValueInvalidated, nil, "LOB session")
+	}
+	if r.lifecycle.closed {
+		return nil, common.NewOracleError(oracleErrors.LobValueInvalidated, nil, "Rows closed")
+	}
+	ctx := r.lifecycle.ctx
+	if err := ctx.Err(); err != nil {
+		return nil, common.NewOracleError(oracleErrors.LobValueInvalidated, err, "query context")
+	}
+	return ctx, nil
+}
+
+// invalidateAfterUnsafeLobRPC closes Rows and reports an unsafe locator exchange.
+func (r *ttcRows) invalidateAfterUnsafeLobRPC(session *lobSession) {
+	// The failed exchange makes it unsafe to queue a cursor close.
+	if stmt := r.lifecycle.statement; stmt != nil {
+		stmt.resetCursor()
+	}
+	_ = r.Close()
+	// A failed flush carrying a temporary free already reported the stale stream.
+	if session.Active() {
+		session.events.post(streamerStaleEvent, nil)
+	}
+}
+
 // handleNull determines the driver.Value to surface for a NULL result-set column.
 //
 // Preconditions:
-//   - Column nullability is checked by decodeColumnValue before this helper is invoked.
+//   - Column nullability is checked by decodeColumnPayload before this helper is invoked.
 //
 // Inputs:
 //   - i: zero-based column index within the current row buffer.
@@ -344,28 +509,52 @@ func defaultNumericValue(scale int8) (driver.Value, bool) {
 	}
 }
 
-// Close implements driver.Rows.Close. No network/protocol resources are owned
-// by this object currently, so this is a no-op.
+// Close invalidates row-backed streams, releases unread temporary LOBs and
+// detaches the result from its statement.
 func (r *ttcRows) Close() error {
+	if r.lifecycle.closed {
+		return nil
+	}
 	common.Odl.Fine("closing rows")
+	stmt := r.lifecycle.statement
+	r.lifecycle = rowsLifecycle{closed: true}
+	// Escaped Lob values retain their small Rows owner to observe invalidation.
+	// Drop buffered result payloads here so one closed Lob cannot retain the
+	// complete query result in memory.
+	r.rowData = nil
+	r.releaseTemporaryLOBs()
+	if stmt != nil {
+		return stmt.detachRows()
+	}
 	return nil
 }
 
+// attachStatement retains the statement cursor and caller's query context for Rows.
+func (r *ttcRows) attachStatement(ctx context.Context, stmt *Statement) {
+	if !r.lifecycle.closed {
+		r.lifecycle.ctx = ctx
+		r.lifecycle.statement = stmt
+		stmt.openRows++
+	}
+}
+
 // newTTCRows constructs a ttcRows instance from decoded column metadata.
-// It precomputes and caches fields backing the RowsColumnType* interfaces
-// for fast access during scanning and introspection.
 func newTTCRows(columnContexts []columnContext) *ttcRows {
 	n := len(columnContexts)
-	if n == 0 {
-		return &ttcRows{strictNullHandlingValue: true}
+	rows := &ttcRows{
+		strictNullHandlingValue: true,
+		lifecycle: rowsLifecycle{
+			ctx: context.Background(),
+		},
 	}
-	rows := &ttcRows{strictNullHandlingValue: true}
+	if n == 0 {
+		return rows
+	}
 
 	rows.columnContexts = make([]columnContext, n)
 	for i := 0; i < n; i++ {
 		rows.columnContexts[i] = columnContexts[i]
 	}
-
 	return rows
 }
 
@@ -480,11 +669,15 @@ func (r *ttcRows) ColumnTypePrecisionScale(index int) (int64, int64, bool) {
 }
 
 // ColumnTypeScanType implements RowsColumnTypeScanType. It returns the Go type
-// into which database values will be scanned. Currently, []byte is used for all
-// columns, matching the raw protocol representation returned by Next.
+// into which database values will be scanned. LOB columns use any for their
+// locator-backed values.
 func (r *ttcRows) ColumnTypeScanType(index int) reflect.Type {
+	dtype := r.columnContexts[index].DataType
+	if dtype == DtyBlob || dtype == DtyClob {
+		return reflect.TypeFor[any]()
+	}
 	if r.columnContexts[index].ScanType == nil {
-		decoder, err := r.shelf.GetCodecFactory().getDecoder(r.columnContexts[index].DataType)
+		decoder, err := r.shelf.GetCodecFactory().getDecoder(dtype)
 		if err != nil {
 			common.Odl.Warn("Do not have decode mapping", "type", r.columnContexts[index].DataType)
 			return reflect.TypeOf([]byte(nil))
@@ -506,9 +699,12 @@ type ttcRowsRefCursor struct {
 
 // ttcRowsRefCursorImplicitFetch exposes ordered implicit cursors as result sets.
 type ttcRowsRefCursorImplicitFetch struct {
-	*ttcRowsRefCursor
 	implicitRows     []*ttcRowsRefCursor
 	currentResultSet int
+	closed           bool
+	closeErr         error
+	// statement is the Statement that produced these implicit result sets.
+	statement *Statement
 }
 
 // newRefCursorResultRows adds REF CURSOR ownership and cleanup to base rows.
@@ -530,7 +726,7 @@ func (r *ttcRowsRefCursor) attachShelf(shelf *ttiShelf[driverCommon.MessageType]
 	r.cursorExecutor.SetShelf(shelf)
 }
 
-// attachSessionContext forwards the session context to the cursor's fetch cursorExecutor.
+// attachSessionContext configures the cursor's fetch executor.
 func (r *ttcRowsRefCursor) attachSessionContext(sessCtx *driverCommon.SessionContext) {
 	r.cursorExecutor.SetSessionContext(sessCtx)
 }
@@ -557,6 +753,9 @@ func (r *ttcRowsRefCursor) Close() error {
 				}
 			}
 		}
+	}
+	if err := r.ttcRows.Close(); err != nil && r.closeErr == nil {
+		r.closeErr = err
 	}
 	if r.cursorID != 0 && r.shelf != nil {
 		if err := r.closeServerCursor(); err != nil && r.closeErr == nil {
@@ -596,17 +795,46 @@ func (r *ttcRowsRefCursor) Fetch(ctx context.Context) error {
 	return nil
 }
 
-// newImplicitResultRows fetches any implicit cursors not prefetched by the
-// server and build the instance for ttcRowsRefCursorImplicitFetch.
-func newImplicitResultRows(ctx context.Context, resultSets []*ttcRowsRefCursor) (*ttcRowsRefCursorImplicitFetch, error) {
+// retainPrefetchedLOBs registers all owners before any shared LOB can be
+// released. Later cursors still need cleanup if an earlier locator is invalid.
+func retainPrefetchedLOBs(resultSets []*ttcRowsRefCursor) error {
+	var firstErr error
+	for _, resultSet := range resultSets {
+		if resultSet != nil && resultSet.fetched {
+			if err := resultSet.retainTemporaryLOBs(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
+
+// releaseImplicitLOBs releases buffered LOBs when no rows reach the caller.
+// It leaves cursor ownership and server cursor cleanup unchanged.
+func releaseImplicitLOBs(resultSets []*ttcRowsRefCursor) {
+	for _, cursor := range resultSets {
+		if cursor != nil && cursor.fetched {
+			cursor.releaseTemporaryLOBs()
+		}
+	}
+}
+
+// newImplicitResultRows prepares the implicit cursors for Rows.NextResultSet.
+// Deferred fetches register their own LOBs through runQuery.
+func newImplicitResultRows(ctx context.Context, resultSets []*ttcRowsRefCursor) (driver.RowsNextResultSet, error) {
+	if err := retainPrefetchedLOBs(resultSets); err != nil {
+		releaseImplicitLOBs(resultSets)
+		return nil, err
+	}
 	for _, resultSet := range resultSets {
 		if resultSet != nil && !resultSet.fetched {
 			if err := resultSet.Fetch(ctx); err != nil {
+				releaseImplicitLOBs(resultSets)
 				return nil, err
 			}
 		}
 	}
-	return &ttcRowsRefCursorImplicitFetch{ttcRowsRefCursor: newRefCursorResultRows(newTTCRows(nil), 0), implicitRows: resultSets}, nil
+	return &ttcRowsRefCursorImplicitFetch{implicitRows: resultSets}, nil
 }
 
 // getActive returns the implicit result set selected by currentResultSet. It
@@ -625,6 +853,31 @@ func (r *ttcRowsRefCursorImplicitFetch) Columns() []string {
 		return rows.Columns()
 	}
 	return nil
+}
+
+// ColumnTypeDatabaseTypeName returns the Oracle type in the active result set.
+func (r *ttcRowsRefCursorImplicitFetch) ColumnTypeDatabaseTypeName(index int) string {
+	return r.getActive().ColumnTypeDatabaseTypeName(index)
+}
+
+// ColumnTypeLength returns the column length in the active result set.
+func (r *ttcRowsRefCursorImplicitFetch) ColumnTypeLength(index int) (int64, bool) {
+	return r.getActive().ColumnTypeLength(index)
+}
+
+// ColumnTypeNullable reports whether the active column accepts SQL NULL.
+func (r *ttcRowsRefCursorImplicitFetch) ColumnTypeNullable(index int) (bool, bool) {
+	return r.getActive().ColumnTypeNullable(index)
+}
+
+// ColumnTypePrecisionScale returns numeric metadata for the active result set.
+func (r *ttcRowsRefCursorImplicitFetch) ColumnTypePrecisionScale(index int) (int64, int64, bool) {
+	return r.getActive().ColumnTypePrecisionScale(index)
+}
+
+// ColumnTypeScanType returns the Go scan type for the active result set.
+func (r *ttcRowsRefCursorImplicitFetch) ColumnTypeScanType(index int) reflect.Type {
+	return r.getActive().ColumnTypeScanType(index)
 }
 
 // Next reads the next row from the active implicit result set. It returns
@@ -656,6 +909,25 @@ func (r *ttcRowsRefCursorImplicitFetch) NextResultSet() error {
 	return nil
 }
 
+// attachStatement records the Statement on the wrapper and shares the caller's
+// query context with each implicit result set for subsequent locator reads.
+//
+// Parameters:
+//   - ctx: caller's query context.
+//   - stmt: statement that produced the implicit result sets.
+func (r *ttcRowsRefCursorImplicitFetch) attachStatement(ctx context.Context, stmt *Statement) {
+	if r.closed {
+		return
+	}
+	r.statement = stmt
+	stmt.openRows++
+	for _, rows := range r.implicitRows {
+		if rows != nil && rows.ttcRows != nil {
+			rows.lifecycle.ctx = ctx
+		}
+	}
+}
+
 // Close closes every implicit result set, retaining the first close error for
 // later calls. Closing this wrapper more than once is idempotent.
 func (r *ttcRowsRefCursorImplicitFetch) Close() error {
@@ -663,11 +935,23 @@ func (r *ttcRowsRefCursorImplicitFetch) Close() error {
 		return r.closeErr
 	}
 	r.closed = true
+	stmt := r.statement
+	r.statement = nil
 	for _, rows := range r.implicitRows {
 		if rows != nil {
 			if err := rows.Close(); err != nil && r.closeErr == nil {
 				r.closeErr = err
 			}
+		}
+	}
+	if stmt != nil {
+		if r.closeErr != nil {
+			// A failed child cursor close leaves the stream unsafe for more requests.
+			stmt.resetCursor()
+			stmt.shelf.getEventService().post(streamerStaleEvent, nil)
+		}
+		if err := stmt.detachRows(); r.closeErr == nil {
+			r.closeErr = err
 		}
 	}
 	return r.closeErr

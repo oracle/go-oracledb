@@ -510,20 +510,20 @@ DecodeClob decodes a TTC CLOB/NCLOB payload into a Go string.
 
 Description:
 
-	Decodes prefetched text LOB payloads using the LOB-specific charset metadata when available.
+	Decodes prefetched text LOB payloads using the LOB-specific charset metadata.
 	AL16UTF16 payloads are decoded as big-endian UTF-16, while other payloads are treated as
 	UTF-8 compatible text.
 
 Parameters:
-  - columnContext: Column metadata, including optional LOB charset information in LobContext.
-  - data: Raw prefetched TTC payload bytes for the LOB column.
+  - columnContext: Column metadata, including LOB charset information in LobContext.
+  - value: Raw prefetched TTC payload bytes for the LOB column.
 
 Returns:
   - driver.Value: A Go string containing the decoded CLOB/NCLOB text.
-  - error: Always nil.
+  - error: A payload type or decoding error, if any.
 
 Errors:
-  - None.
+  - The value is not a driverCommon.B1Array or the UTF-16 payload has an odd byte length.
 */
 func DecodeClob(columnContext columnContext, value any) (driver.Value, error) {
 	data, err := rawColumnData(value)

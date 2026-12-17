@@ -13,8 +13,7 @@ Oracle Database Driver for Go is a native Go driver for Go's [database/sql](http
   - PL/SQL In/Out parameters (using `sql.Out`)
   - Statements with in parameters and out parameters (using `sql.Out`)
   - Native dense VECTOR support using `github.com/oracle/go-oracledb/v26/oracle/datatype`
-  - BLOB support using prefetch and returning `[]byte`
-  - CLOB support using prefetch and returning `string`
+  - [BLOB, CLOB, and NCLOB support](documentation/lob.md) with prefetch, streaming, and in-memory reads via `oracle/datatype/lob`
   - [DRCP](documentation/drcp.md)
   - Native Oracle [JSON support](documentation/json.md) via `github.com/oracle/go-oracledb/v26/oracle/datatype/json`
   - Return query results from PL/SQL [REF_CURSORS](documentation/refcursor.md)
@@ -240,18 +239,20 @@ Errors are returned as `oracle.SQLError` which implements Go's `Error` interface
 
 ## Data-type support
 
+To stream a LOB, use the same dedicated `*sql.Conn` to create the scan
+destination and run the query. Keep it open while using the LOB. See the
+[LOB guide](documentation/lob.md) and [runnable examples](examples/lob/README.md).
+
 ### Character and Text Types
 
-| Oracle Type  | Driver returns       |
+| Oracle Type  | Go scan destination       |
 |--------------|----------------------|
 | `CHAR`       | `string`             |
 | `NCHAR`      | `string`             |
 | `VARCHAR2`   | `string`             |
 | `NVARCHAR2`  | `string`             |
-| `CLOB`       | `string`             |
-| `NCLOB`      | `string`             |
-
----
+| `CLOB`       | `lob.Text` for materialized UTF-8 text or `lob.Clob` for streaming |
+| `NCLOB`      | `lob.Text` for materialized UTF-8 text or `lob.NClob` for streaming |
 
 ### Numeric Types
 
@@ -285,10 +286,10 @@ Errors are returned as `oracle.SQLError` which implements Go's `Error` interface
 
 ### Binary and RAW Types
 
-| Oracle Type | Driver returns |
+| Oracle Type | Go scan destination |
 |-------------|----------------|
 | `RAW`       | `[]byte`       |
-| `BLOB`      | `[]byte`       |
+| `BLOB`      | `lob.Bytes` for materialized bytes or `lob.Blob` for streaming |
 
 ### LONG and LONG RAW Types
 

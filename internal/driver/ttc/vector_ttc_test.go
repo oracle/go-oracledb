@@ -205,10 +205,10 @@ func TestVectorDecoderAndDefine(t *testing.T) {
 // TestCheckNamedValueAcceptsVector checks VECTOR values bypass default argument
 // conversion while ordinary values are delegated to database/sql.
 func TestCheckNamedValueAcceptsVector(t *testing.T) {
-	if err := checkNamedValue(&driver.NamedValue{Ordinal: 1, Value: datatype.VectorFloat64{1}}); err != nil {
+	if err := checkNamedValue(nil, &driver.NamedValue{Ordinal: 1, Value: datatype.VectorFloat64{1}}); err != nil {
 		t.Fatalf("VECTOR bind was rejected: %v", err)
 	}
-	if err := checkNamedValue(&driver.NamedValue{Ordinal: 1, Value: "ordinary"}); err != driver.ErrSkip {
+	if err := checkNamedValue(nil, &driver.NamedValue{Ordinal: 1, Value: "ordinary"}); err != driver.ErrSkip {
 		t.Fatalf("ordinary bind error=%v, want ErrSkip", err)
 	}
 }

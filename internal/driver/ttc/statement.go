@@ -53,7 +53,8 @@ type Statement struct {
 	qualifiedQuery         *qualifiedSQLStatement
 	queryStatementExecutor QueryWithContext
 	execStatementExecutor  ExecWithContext
-	_rows                  driver.Rows // reference on created Rows.
+	openRows               int  // Result sets still using the statement cursor.
+	closed                 bool // Close was requested, possibly before Rows.Close.
 }
 
 /*
@@ -64,9 +65,8 @@ It performs the one-time parsing/classification work needed by subsequent execut
   - parses and records bind placeholders (positional and/or named)
   - selects the appropriate query/exec executors for the sqlKind and injects the shelf when supported
 
-The returned Statement is safe to hand to database/sql as a driver.Stmt; cancellation
-support is provided by an after-function installed on per-execution sub-contexts
-(see createSubContextWithCancelAfterfunction).
+The returned Statement is safe to hand to database/sql as a driver.Stmt. Each
+execution inherits the caller's context through its execution sub-context.
 
 Parameters:
   - shelf: the per-connection TTC shelf used by downstream executor implementations.
@@ -105,7 +105,6 @@ func newStatement(
 		qualifiedQuery:         classifiedQ,
 		queryStatementExecutor: queryExecutor,
 		execStatementExecutor:  execExecutor,
-		_rows:                  nil,
 	}
 
 	// register event listener for session changed
@@ -136,10 +135,10 @@ driver.StmtQueryContext.
 
 Implementation details:
   - Validates args against the parsed bind placeholders (count and names).
-  - Creates a child context with a cancellation after-function that can attempt
-    a server-side break/reset when ctx is canceled or times out.
+  - Creates an execution context derived from the caller's context.
   - Delegates execution to the queryStatementExecutor, which performs the TTC
     pipeline and returns a driver.Rows implementation.
+  - Discards the session after an incomplete exchange or fatal Oracle error involving a LOB bind.
 
 Callers must fully consume and Close the returned Rows.
 */
@@ -158,10 +157,25 @@ func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) 
 	}
 	selectedRows, e := s.queryStatementExecutor.QueryContext(subContext, s.qualifiedQuery, args)
 	if e == nil {
-		s._rows = selectedRows
+		// Locator reads use the caller's context because subContext ends on return.
+		switch rows := selectedRows.(type) {
+		case *ttcRows:
+			rows.attachStatement(ctx, s)
+		case *ttcRowsRefCursor:
+			// The originating connection already owns this cursor.
+			rows.lifecycle.ctx = ctx
+		case *ttcRowsRefCursorImplicitFetch:
+			rows.attachStatement(ctx, s)
+		}
+	} else if selectedRows != nil {
+		_ = selectedRows.Close()
+		selectedRows = nil
 	}
 
 	if err := s.shelf.checkCurrentState(ctx); err != nil {
+		if selectedRows != nil {
+			_ = selectedRows.Close()
+		}
 		return nil, err
 	}
 
@@ -199,18 +213,37 @@ func (s *Statement) _closeCursor() error {
 	return nil
 }
 
-// Close implements driver.Stmt.Close.
+// Close implements driver.Stmt.Close. Open results keep the cursor until the
+// last Rows.Close so callers can finish reading buffered rows and LOBs.
 func (s *Statement) Close() error {
-	var finalErr oracleErrors.SQLError
-
-	// close cursors
-	err := s._closeCursor()
-	if err != nil {
-		common.Odl.Debug("Failed to close statement", "error", err)
-		finalErr = s.shelf.LocalizeError(common.NewOracleError(oracleErrors.StatementCloseFailed, err)).(oracleErrors.SQLError)
+	if s.closed {
+		return nil
 	}
-	s.shelf.RemoveStatement(s)
-	return finalErr
+	s.closed = true
+	if s.openRows > 0 {
+		return nil
+	}
+	return s.finishClose()
+}
+
+// detachRows completes a deferred close when the last result is released.
+func (s *Statement) detachRows() error {
+	s.openRows--
+	if s.closed && s.openRows == 0 {
+		return s.finishClose()
+	}
+	return nil
+}
+
+// finishClose queues cursor cleanup and unregisters the statement.
+func (s *Statement) finishClose() error {
+	defer s.shelf.RemoveStatement(s)
+	if err := s._closeCursor(); err != nil {
+		common.Odl.Debug("Failed to close statement", "error", err)
+		s.shelf.getEventService().post(streamerStaleEvent, nil)
+		return s.shelf.LocalizeError(common.NewOracleError(oracleErrors.StatementCloseFailed, err, "OCCA"))
+	}
+	return nil
 }
 
 // NumInput implements driver.Stmt.NumInput. -1 indicates unknown/variadic.
@@ -220,7 +253,7 @@ func (s *Statement) NumInput() int {
 
 // CheckNamedValue handles binds that need driver-specific conversion.
 func (s *Statement) CheckNamedValue(nv *driver.NamedValue) error {
-	return s.shelf.LocalizeError(checkNamedValue(nv))
+	return s.shelf.LocalizeError(checkNamedValue(s.shelf, nv))
 }
 
 /*
@@ -231,10 +264,10 @@ driver.StmtExecContext.
 
 Implementation details:
   - Validates args against the parsed bind placeholders (count and names).
-  - Creates a child context with a cancellation after-function that can attempt
-    a server-side break/reset when ctx is canceled or times out.
+  - Creates an execution context derived from the caller's context.
   - Delegates execution to the execStatementExecutor, which performs the TTC
     operations and returns a driver.Result.
+  - Discards the session after an incomplete exchange or fatal Oracle error involving a LOB bind.
 
 The returned Result may expose rows-affected metadata when the server provides it.
 */

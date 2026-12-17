@@ -65,6 +65,13 @@ func (c *connection) Close() error {
 // before disconnecting. When graceful is false, it skips the TTC logoff and
 // requests an immediate network disconnect.
 func (c *connection) close(graceful bool) error {
+	if c._isClosed {
+		return nil
+	}
+	// Invalidate locators and keep pending frees available for graceful LOGOFF.
+	lobSession := c.shelf.getLobSession()
+	lobSession.invalidateSession()
+
 	var nsDisconnectErr, ttcCloseErr error
 	disconnectFlag := _disconnectFlag
 
@@ -82,6 +89,8 @@ func (c *connection) close(graceful bool) error {
 		// network layer to disconnect immediately instead.
 		disconnectFlag = driverCommon.NSFIMM
 	}
+	// Discard any remaining local frees after the last possible TTC exchange.
+	lobSession.discardQueuedFrees()
 
 	// Disconnect network connection, since the network layer call does not take
 	// the context, we are checking it here.

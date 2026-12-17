@@ -151,14 +151,31 @@ func (ms *MessageStreamer) Push(ctx context.Context, msg driverCommon.Message[dr
 	}
 
 	ms.logger.Fine("New push of message", "message", msg)
+	lobs := ms.shelf.getLobSession()
 	if ms.outgoingMessages.Len() > outgoingMessagesListMaxLength {
 		ms.logger.Warn("MessageStreamer: outgoing message queue overflow, marshalling queued messages")
 		if err := ms.marshalQueuedMessages(ctx); err != nil {
 			ms.logger.Warn("MessageStreamer: failed to marshal queued messages, draining outgoing queue", "error", err)
 			// TODO: Check whether a partial message write should invalidate the connection.
 			ms.Drain(common.BackgroundContext, driverCommon.OUT)
+			if lobs != nil && !lobs.Active() {
+				// Draining a failed queue may have invalidated the LOB session.
+				return err
+			}
 		}
 	}
+
+	// Piggyback pending temporary LOB frees on the next TTC function request.
+	if msg.GetMsgCode() == TTIFUN && lobs != nil {
+		piggyback, err := lobs.prepareFreePiggyback()
+		if err != nil {
+			return err
+		}
+		if piggyback != nil {
+			ms.outgoingMessages.PushBack(piggyback)
+		}
+	}
+
 	ms.outgoingMessages.PushBack(msg)
 	return nil
 }
@@ -332,19 +349,33 @@ func (ms *MessageStreamer) Flush(ctx context.Context) error {
 		ms.logger.Fine("Flush requested", "outgoing length", ms.outgoingMessages.Len())
 	}
 
+	// Negotiation may flush messages before a LOB session exists.
+	lobs := ms.shelf.getLobSession()
 	if err := ms.marshalQueuedMessages(ctx); err != nil {
+		if lobs != nil && lobs.abortFrees() {
+			// A partially marshalled free makes the rest of this request unsafe to retry.
+			ms.outgoingMessages.Init()
+		}
 		return err
 	}
 
 	err := ms.shelf.GetMarshaller().Flush(ctx)
 	if err != nil {
 		common.Odl.Warn("Failed to flush, can't flush underlying layer", "error", err)
+		if lobs != nil {
+			// The transport may have sent only part of the free batch.
+			lobs.abortFrees()
+		}
 		return common.NewOracleError(oracleErrors.StreamerWriteError, err, nil)
 	}
-	return err
+	if lobs != nil {
+		// The batch was flushed successfully, so release its local reservations.
+		lobs.finishFrees()
+	}
+	return nil
 }
 
-// marshalQueuedMessages frees queued messages without ending the current request.
+// marshalQueuedMessages encodes queued messages without ending the current request.
 func (ms *MessageStreamer) marshalQueuedMessages(ctx context.Context) error {
 	var err error
 	var next *list.Element
@@ -388,6 +419,10 @@ func (ms *MessageStreamer) Drain(ctx context.Context, direction driverCommon.Str
 	if direction == driverCommon.OUT || direction == driverCommon.INOUT {
 		oRes = ms.outgoingMessages.Len()
 		ms.outgoingMessages.Init()
+		if lobs := ms.shelf.getLobSession(); lobs != nil {
+			// Discarding an in-flight free makes its delivery uncertain.
+			lobs.abortFrees()
+		}
 	}
 
 	return iRes, oRes

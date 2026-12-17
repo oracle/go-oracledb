@@ -130,6 +130,7 @@ func (cn *connectionNegotiator) Negotiate(ctx context.Context) (*driverCommon.Se
 	common.Odl.Fine("connectionNegotiator: Negotiation complete", "SessionContext", sessCtx, "Shelf", shelf)
 
 	_createAndRegisterCodecFactory(shelf, int8(negotiatedTTCVersion))
+	shelf.registerLobSession(newLobSession(shelf, sessCtx))
 
 	common.Odl.Fine("connectionNegotiator: Negotiation complete", "SessionContext", sessCtx, "Shelf", shelf)
 	return sessCtx, shelf, nil

@@ -48,7 +48,7 @@ import (
 // TestCheckNamedValueAcceptsNativeTypes verifies named VECTOR and LONG types
 // bypass database/sql's default conversion while ordinary slices do not.
 func TestCheckNamedValueAcceptsNativeTypes(t *testing.T) {
-	if err := checkNamedValue(nil); err != driver.ErrSkip {
+	if err := checkNamedValue(nil, nil); err != driver.ErrSkip {
 		t.Fatalf("nil NamedValue: got %v want driver.ErrSkip", err)
 	}
 
@@ -68,7 +68,7 @@ func TestCheckNamedValueAcceptsNativeTypes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkNamedValue(&driver.NamedValue{Ordinal: 1, Value: tc.value})
+			err := checkNamedValue(nil, &driver.NamedValue{Ordinal: 1, Value: tc.value})
 			if tc.ok && err != nil {
 				t.Fatalf("expected accepted native type, got %v", err)
 			}

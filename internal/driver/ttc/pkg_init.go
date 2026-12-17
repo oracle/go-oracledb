@@ -929,6 +929,11 @@ func init() {
 		common.Odl.Warn("Failed to register LONG RAW encoder", "error", err)
 	}
 
+	// LOB locator binds need their dedicated TTC locator framing.
+	registerLOBBindEncoder[blobBind]()
+	registerLOBBindEncoder[clobBind]()
+	registerLOBBindEncoder[nclobBind]()
+
 	// Register default decoders with explicit wire readers. Scalar types use CLR;
 	// CLOB, JSON, BLOB, and VECTOR supply their specialized framing readers.
 	if err := DecoderRegistry.Register(DtyNum, MinTTCProtocolVersion,
@@ -1173,6 +1178,11 @@ func init() {
 		common.Odl.Warn("Failed to register bool (v>=18) bind OAC", "error", err)
 	}
 
+	// Register each LOB bind's Oracle datatype and character-set metadata.
+	registerLOBBindOac[blobBind](newTTIOacBlob)
+	registerLOBBindOac[clobBind](newTTIOacClob)
+	registerLOBBindOac[nclobBind](newTTIOacNClob)
+
 	// Register default define OAC makers.
 	if err := DefineOacRegistry.Register(DtyJSON, MinTTCProtocolVersion, newTTIOacJSONDefine); err != nil {
 		common.Odl.Warn("Failed to register JSON define OAC", "error", err)
@@ -1229,4 +1239,26 @@ func init() {
 	_sqlKindMap["flashback"] = other
 	_sqlKindMap[datatype.RefCursorQuery] = refcursor
 
+}
+
+// registerLOBBindEncoder uses the same bind type for the registry key and the
+// encoder so the encoder can read the locator snapshot directly.
+func registerLOBBindEncoder[T blobBind | clobBind | nclobBind]() {
+	key := encoderKey{goType: reflect.TypeFor[T]()}
+	encoder := newLOBBindEncoder(encodeLOBBind[T])
+	if err := EncoderRegistry.Register(key, MinTTCProtocolVersion, encoder); err != nil {
+		common.Odl.Warn("Failed to register LOB locator encoder", "goType", key.goType, "error", err)
+	}
+}
+
+// registerLOBBindOac registers the bind OAC constructor for a locator bind.
+// All LOB bind OACs use max_lob_length regardless of the locator size.
+func registerLOBBindOac[T blobBind | clobBind | nclobBind](newOac func() driverCommon.Marshallable) {
+	goType := reflect.TypeFor[T]()
+	if err := BindOacRegistry.Register(goType, MinTTCProtocolVersion, bindOacType{
+		bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable { return newOac() },
+		maxLength:   max_lob_length,
+	}); err != nil {
+		common.Odl.Warn("Failed to register LOB locator bind OAC", "goType", goType, "error", err)
+	}
 }

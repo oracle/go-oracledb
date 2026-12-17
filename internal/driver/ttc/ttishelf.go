@@ -76,6 +76,7 @@ type ttiShelf[T any] struct {
 	_serverTimeZoneDurationSet bool
 	_eventService              *eventService
 	_validatorRegistry         internalCommon.Registry[stateValidator]
+	_lobSession                *lobSession
 }
 
 // newShelf creates a new TTC shelf wrapping a fresh common.Shelf[T].
@@ -274,4 +275,14 @@ func (s *ttiShelf[T]) AddStatement(statement *Statement) {
 //	statement the statement to be removed
 func (s *ttiShelf[T]) RemoveStatement(statement *Statement) {
 	delete(s._statements, statement)
+}
+
+// registerLobSession installs the initial LOB session or its replacement on pool reuse.
+func (s *ttiShelf[T]) registerLobSession(session *lobSession) {
+	s._lobSession = session
+}
+
+// getLobSession returns the connection's LOB session, or nil before registration.
+func (s *ttiShelf[T]) getLobSession() *lobSession {
+	return s._lobSession
 }

@@ -49,11 +49,11 @@ import (
 )
 
 // columnPayload holds raw wire bytes or an already constructed value (for example
-// driver.Rows), with its optional LOB metadata. Byte payloads still use the type
-// decoder; constructed values pass through unchanged. Handlers normalize NULL to nil.
+// driver.Rows), with its optional LOB metadata. Non-LOB byte payloads still use the
+// type decoder; constructed values pass through unchanged. Handlers normalize NULL to nil.
 type columnPayload struct {
 	data any               // Raw B1Array bytes or a constructed value; nil represents SQL NULL.
-	lob  *lobColumnContext // Optional LOB metadata, shared unchanged when the payload is cloned.
+	lob  *lobColumnContext // Optional LOB metadata.
 }
 
 /*
@@ -61,23 +61,27 @@ clone copies a column payload for row buffering or BVC carry.
 
 Description:
 
-	Copies raw B1Array bytes into an independent buffer while retaining the identity
-	of constructed values such as cursor rows. LOB metadata is immutable after
-	unwrapping and remains shared with the source payload.
+	Copies raw B1Array and LOB locator bytes into independent buffers while retaining
+	the identity of constructed values such as cursor rows. The LOB context is copied
+	so its locator does not refer to the RXD message buffer.
 
 Returns:
-  - columnPayload: A payload with detached raw bytes and shared constructed values and LOB metadata.
+  - columnPayload: A payload with detached raw and locator bytes and shared constructed values.
 */
 func (p columnPayload) clone() columnPayload {
 	if data, ok := p.data.(driverCommon.B1Array); ok {
 		p.data = slices.Clone(data)
 	}
+	if p.lob != nil {
+		lob := *p.lob
+		lob.LobLocator = append(driverCommon.B1Array(nil), lob.LobLocator...)
+		p.lob = &lob
+	}
 	return p
 }
 
-// columnUnwrapContext carries the dependencies and metadata required to unwrap
-// one RXD column.
-// Handlers must consume exactly one column, and must not modify row storage.
+// columnUnwrapContext supplies the column metadata, session character sets,
+// and PL/SQL mode needed to decode one RXD column.
 type columnUnwrapContext struct {
 	column       columnContext    // Metadata for the column being unwrapped.
 	index        int              // Zero-based column position used in diagnostics.
@@ -99,7 +103,7 @@ Description:
 Parameters:
   - ctx: Request context used while reading from the wire.
   - mar: Marshaller positioned at the beginning of the column payload.
-  - env: Column metadata, zero-based position, and session character sets.
+  - unwrapCtx: Column metadata and position, session character sets, and PL/SQL mode.
 
 Returns:
   - columnPayload: Column data and optional LOB metadata on success.
@@ -111,13 +115,13 @@ Errors:
 type columnUnwrapFunc func(context.Context, driverCommon.Marshaller, columnUnwrapContext) (columnPayload, error)
 
 // consumePlSqlOutBindIndicator consumes the generic indicator after a PL/SQL OUT bind.
-func consumePlSqlOutBindIndicator(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext, payload columnPayload) (columnPayload, error) {
-	if !env.isPlSql || !env.column.isOutBind {
+func consumePlSqlOutBindIndicator(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext, payload columnPayload) (columnPayload, error) {
+	if !unwrapCtx.isPlSql || !unwrapCtx.column.isOutBind {
 		return payload, nil
 	}
 	if _, err := mar.UnmarshalSB2(ctx); err != nil {
 		common.Odl.Error("consumePlSqlOutBindIndicator: failed to read PL/SQL OUT-bind indicator",
-			"error", err, "stage", "plsql-out-bind-indicator", "index", env.index)
+			"error", err, "stage", "plsql-out-bind-indicator", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	return payload, nil
@@ -125,7 +129,7 @@ func consumePlSqlOutBindIndicator(ctx context.Context, mar driverCommon.Marshall
 
 // unwrapRefCursorColumn decodes a REF CURSOR using the protocol-specific DCB
 // supplied by its registered versioned unwrap handler.
-func unwrapRefCursorColumn(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext, dcb *tTIdcb) (columnPayload, error) {
+func unwrapRefCursorColumn(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext, dcb *tTIdcb) (columnPayload, error) {
 	if err := dcb.unmarshalFromRefCursor(ctx, mar); err != nil {
 		return columnPayload{}, err
 	}
@@ -137,36 +141,36 @@ func unwrapRefCursorColumn(ctx context.Context, mar driverCommon.Marshaller, env
 		if cursorID != 0 {
 			return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, nil, TTCMsgTypeDescription[TTIRXD])
 		}
-		return consumePlSqlOutBindIndicator(ctx, mar, env, columnPayload{})
+		return consumePlSqlOutBindIndicator(ctx, mar, unwrapCtx, columnPayload{})
 	}
 	if cursorID == 0 {
-		return consumePlSqlOutBindIndicator(ctx, mar, env, columnPayload{})
+		return consumePlSqlOutBindIndicator(ctx, mar, unwrapCtx, columnPayload{})
 	}
 	columns, err := dcb.getColumnContexts()
 	if err != nil {
 		return columnPayload{}, err
 	}
-	return consumePlSqlOutBindIndicator(ctx, mar, env, columnPayload{data: newRefCursorRows(driverCommon.SB4(cursorID), columns)})
+	return consumePlSqlOutBindIndicator(ctx, mar, unwrapCtx, columnPayload{data: newRefCursorRows(driverCommon.SB4(cursorID), columns)})
 }
 
 // unwrapRefCursorColumn12 decodes REF CURSOR metadata for TTC versions 12-16.
-func unwrapRefCursorColumn12(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
-	return unwrapRefCursorColumn(ctx, mar, env, newTTIdcb().(*tTIdcb))
+func unwrapRefCursorColumn12(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
+	return unwrapRefCursorColumn(ctx, mar, unwrapCtx, newTTIdcb().(*tTIdcb))
 }
 
 // unwrapRefCursorColumn17 decodes REF CURSOR metadata for TTC versions 17-19.
-func unwrapRefCursorColumn17(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
-	return unwrapRefCursorColumn(ctx, mar, env, newTTIdcb17().(*tTIdcb))
+func unwrapRefCursorColumn17(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
+	return unwrapRefCursorColumn(ctx, mar, unwrapCtx, newTTIdcb17().(*tTIdcb))
 }
 
 // unwrapRefCursorColumn20 decodes REF CURSOR metadata for TTC versions 20-23.
-func unwrapRefCursorColumn20(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
-	return unwrapRefCursorColumn(ctx, mar, env, newTTIdcb20().(*tTIdcb))
+func unwrapRefCursorColumn20(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
+	return unwrapRefCursorColumn(ctx, mar, unwrapCtx, newTTIdcb20().(*tTIdcb))
 }
 
 // unwrapRefCursorColumn24 decodes REF CURSOR metadata for TTC version 24 and later.
-func unwrapRefCursorColumn24(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
-	return unwrapRefCursorColumn(ctx, mar, env, newTTIdcb24().(*tTIdcb))
+func unwrapRefCursorColumn24(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
+	return unwrapRefCursorColumn(ctx, mar, unwrapCtx, newTTIdcb24().(*tTIdcb))
 }
 
 /*
@@ -181,29 +185,29 @@ Description:
 Parameters:
   - ctx: Request context used while reading from the wire.
   - mar: Marshaller positioned at the column's CLR length indicator.
-  - env: Column context providing the position used in diagnostics.
+  - unwrapCtx: Column position and PL/SQL OUT-bind status.
 
 Returns:
   - columnPayload: Raw bytes, or nil data for SQL NULL, without LOB metadata.
-  - error: Non-nil if reading the CLR value fails.
+  - error: Non-nil if the CLR value or a required OUT-bind indicator cannot be read.
 
 Errors:
-  - Returns FailUnmarshal with the underlying CLR read error.
+  - Returns FailUnmarshal with the underlying read error.
 */
-func unwrapCLRColumn(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
+func unwrapCLRColumn(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
 	var payload columnPayload
 
 	colData, length, err := mar.UnmarshalCLRColumnData(ctx)
 	if err != nil {
-		common.Odl.Warn("Failed to unwrap column data column", "index", env.index, "error", err)
+		common.Odl.Warn("Failed to unwrap column data column", "index", unwrapCtx.index, "error", err)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	common.Odl.Fine("RXD Unwrap: column data decoded",
-		"col", env.index,
+		"col", unwrapCtx.index,
 		"length", length,
 		"data", colData)
 	payload = byteColumnPayload(colData)
-	return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
+	return consumePlSqlOutBindIndicator(ctx, mar, unwrapCtx, payload)
 }
 
 /*
@@ -218,7 +222,7 @@ Description:
 Parameters:
   - ctx: Request context used while reading from the wire.
   - mar: Marshaller positioned at the VECTOR locator length.
-  - env: Column context providing the position used in diagnostics.
+  - unwrapCtx: Column position for diagnostics.
 
 Returns:
   - columnPayload: Complete raw VECTOR envelope, or nil data for SQL NULL.
@@ -227,39 +231,39 @@ Returns:
 Errors:
   - Returns FailUnmarshal when a VECTOR envelope field is invalid or cannot be read.
 */
-func unwrapVectorColumn(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
+func unwrapVectorColumn(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
 	logger := common.OdlT("unwrapVectorColumn")
 	locatorLength, err := mar.UnmarshalUB4(ctx)
 	if err != nil {
-		logger.Error("failed to read locator length", "error", err, "index", env.index)
+		logger.Error("failed to read locator length", "error", err, "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	if locatorLength == 0 {
-		logger.Debug("NULL VECTOR column", "index", env.index)
+		logger.Debug("NULL VECTOR column", "index", unwrapCtx.index)
 		return columnPayload{}, nil
 	}
 
 	totalLen, err := mar.UnmarshalUB8(ctx)
 	if err != nil {
-		logger.Error("failed to read prefetch length", "error", err, "index", env.index)
+		logger.Error("failed to read prefetch length", "error", err, "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	if _, err = mar.UnmarshalUB4(ctx); err != nil {
-		logger.Error("failed to read prefetch chunk size", "error", err, "index", env.index)
+		logger.Error("failed to read prefetch chunk size", "error", err, "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 
 	prefetchedData, prefetchedLength, err := mar.UnmarshalCLRColumnData(ctx)
 	if err != nil {
-		logger.Error("failed to read prefetched data", "error", err, "index", env.index)
+		logger.Error("failed to read prefetched data", "error", err, "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	if _, _, err = mar.UnmarshalCLRColumnData(ctx); err != nil {
-		logger.Error("failed to read locator", "error", err, "index", env.index)
+		logger.Error("failed to read locator", "error", err, "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	if totalLen > driverCommon.UB8(math.MaxInt) || prefetchedLength != int(totalLen) {
-		logger.Error("incomplete prefetch", "prefetchedBytes", prefetchedLength, "totalBytes", totalLen, "index", env.index)
+		logger.Error("incomplete prefetch", "prefetchedBytes", prefetchedLength, "totalBytes", totalLen, "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, nil, TTCMsgTypeDescription[TTIRXD])
 	}
 
@@ -268,196 +272,165 @@ func unwrapVectorColumn(ctx context.Context, mar driverCommon.Marshaller, env co
 }
 
 /*
-unwrapClobColumn reads a prefetched CLOB or NCLOB column.
+unwrapClobColumn reads a CLOB or NCLOB column.
 
 Description:
 
-	Reads the LOB length, prefetch metadata, character set information, prefetched
-	bytes, and locator. When the server omits the charset ID, charset form selects
-	the session database or national character set. A zero LOB length returns NULL
-	data with its LOB context without reading the remaining fields.
+	Reads the locator byte length, logical LOB length, chunk size, optional
+	character set fields and prefetched data, and locator. At zero prefetch,
+	the column description supplies the character set form and ID. A zero
+	locator byte length returns NULL data without reading the remaining LOB fields.
 
 Parameters:
   - ctx: Request context used while reading from the wire.
-  - mar: Marshaller positioned at the text LOB length field.
-  - env: Column position and session character sets used for diagnostics and charset fallback.
+  - mar: Marshaller positioned at the text LOB locator length field.
+  - unwrapCtx: Column position, LOB prefetch mode, PL/SQL OUT-bind status,
+    and character set information from the column and session.
 
 Returns:
-  - columnPayload: Prefetched bytes and LOB metadata. A NULL LOB has nil data;
-    a non-NULL LOB with no prefetched bytes has a non-nil empty payload.
-  - error: Non-nil if any required LOB field cannot be read.
+  - columnPayload: LOB metadata and prefetched bytes. Data is nil for SQL NULL
+    and a non-nil empty slice for a non-NULL LOB without a prefetched prefix.
+  - error: Non-nil if a required LOB field or OUT-bind indicator cannot be read.
 
 Errors:
   - Returns FailUnmarshal with the underlying read error and an empty payload.
 */
-func unwrapClobColumn(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
-	var payload columnPayload
-
-	// length
+func unwrapClobColumn(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
+	// Read the locator byte length.
 	lob := &lobColumnContext{}
 	var err error
-	if lob.LobLength, err = mar.UnmarshalUB4(ctx); err != nil {
-		common.Odl.Error("unwrapClobColumn: failed to read LOB length",
-			"error", err, "stage", "lob-length", "index", env.index)
+	if lob.LocatorByteLength, err = mar.UnmarshalUB4(ctx); err != nil {
+		common.Odl.Error("unwrapClobColumn: failed to read LOB locator length",
+			"error", err, "stage", "locator-byte-length", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
-	if lob.LobLength == 0 {
-		payload.data = nil
-		payload.lob = lob
-		return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
+	if lob.LocatorByteLength == 0 {
+		return consumePlSqlOutBindIndicator(ctx, mar, unwrapCtx, columnPayload{lob: lob})
 	}
 
-	// prefetched: always for V1
-	// ------------------------------------------
-	// prefetched length
-	if lob.PrefetchLength, err = mar.UnmarshalUB8(ctx); err != nil {
-		common.Odl.Error("unwrapClobColumn: failed to read prefetch length",
-			"error", err, "stage", "prefetch-length", "index", env.index)
+	// The length and chunk size are present even for metadata-only prefetch.
+	if lob.TotalLobLength, err = mar.UnmarshalUB8(ctx); err != nil {
+		common.Odl.Error("unwrapClobColumn: failed to read total LOB length",
+			"error", err, "stage", "total-lob-length", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	// prefetched chunk size
 	if lob.PrefetchChunkSize, err = mar.UnmarshalUB4(ctx); err != nil {
 		common.Odl.Error("unwrapClobColumn: failed to read prefetch chunk size",
-			"error", err, "stage", "prefetch-chunk-size", "index", env.index)
+			"error", err, "stage", "prefetch-chunk-size", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
-	var dbVary bool
-	var ub1 driverCommon.UB1
-	if ub1, err = mar.UnmarshalUB1(ctx); err != nil {
-		common.Odl.Error("unwrapClobColumn: failed to read dbVary flag",
-			"error", err, "stage", "db-vary", "index", env.index)
-		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
-	}
-	dbVary = byte(ub1) == 0x1
-	if dbVary {
-		// characterset
-		if lob.CharsetID, err = mar.UnmarshalUB2(ctx); err != nil {
-			common.Odl.Error("unwrapClobColumn: failed to read charset ID",
-				"error", err, "stage", "charset-id", "index", env.index)
+	// At zero prefetch, use the column description to distinguish CLOB from NCLOB.
+	if unwrapCtx.column.lobMetadataOnly {
+		lob.CharsetForm = driverCommon.UB1(unwrapCtx.column.CharsetForm)
+		lob.CharsetID = driverCommon.UB2(unwrapCtx.column.CharsetID)
+	} else {
+		dbVaryFlag, err := mar.UnmarshalUB1(ctx)
+		if err != nil {
+			common.Odl.Error("unwrapClobColumn: failed to read dbVary flag",
+				"error", err, "stage", "db-vary", "index", unwrapCtx.index)
+			return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
+		}
+		if dbVaryFlag == 1 {
+			if lob.CharsetID, err = mar.UnmarshalUB2(ctx); err != nil {
+				common.Odl.Error("unwrapClobColumn: failed to read charset ID",
+					"error", err, "stage", "charset-id", "index", unwrapCtx.index)
+				return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
+			}
+		}
+
+		if lob.CharsetForm, err = mar.UnmarshalUB1(ctx); err != nil {
+			common.Odl.Error("unwrapClobColumn: failed to read charset form",
+				"error", err, "stage", "charset-form", "index", unwrapCtx.index)
 			return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 		}
 	}
-
-	// the form of use
-	if lob.CharsetForm, err = mar.UnmarshalUB1(ctx); err != nil {
-		common.Odl.Error("unwrapClobColumn: failed to read charset form",
-			"error", err, "stage", "charset-form", "index", env.index)
-		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
-	}
-
-	// If the character set ID was not returned by the server, use the session
-	// character set
+	// Fall back to the session character set if the ID is missing.
 	if lob.CharsetID == 0 {
-		if lob.CharsetForm == 2 {
-			lob.CharsetID = env.sessNCharSet
+		if lob.CharsetForm == FormNChar {
+			lob.CharsetID = unwrapCtx.sessNCharSet
 		} else {
-			lob.CharsetID = env.sessCharSet
+			lob.CharsetID = unwrapCtx.sessCharSet
 		}
 	}
 
-	colData, length, err := mar.UnmarshalCLRColumnData(ctx)
-	if err != nil {
-		common.Odl.Error("unwrapClobColumn: failed to read prefetched column data",
-			"error", err, "stage", "prefetched-data", "index", env.index)
-		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
-	}
-	common.Odl.Fine("RXD Unwrap: column data decoded",
-		"col", env.index,
-		"length", length,
-		"data", colData)
-	payload = lobColumnPayload(colData)
-	// ------------------------------------------
-
-	// locator
-	if lob.LobLocator, _, err = mar.UnmarshalCLRColumnData(ctx); err != nil {
-		common.Odl.Error("unwrapClobColumn: failed to read LOB locator",
-			"error", err, "stage", "lob-locator", "index", env.index)
-		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
-	}
-
-	payload.lob = lob
-
-	return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
-
+	return unwrapLOBPrefixAndLocator(ctx, mar, unwrapCtx, lob)
 }
 
 /*
-unwrapBlobColumn reads a prefetched binary LOB payload.
+unwrapBlobColumn reads a BLOB column.
 
 Description:
 
-	Reads the LOB length, prefetch metadata, prefetched bytes, and locator. A zero
-	LOB length returns NULL data with its LOB context.
+	Reads the locator byte length, logical LOB length, chunk size, optional
+	prefetched data, and locator. A zero locator byte length returns NULL data
+	without reading the remaining LOB fields.
 
 Parameters:
   - ctx: Request context used while reading from the wire.
-  - mar: Marshaller positioned at the binary LOB length field.
-  - env: Column context providing the position used in diagnostics.
+  - mar: Marshaller positioned at the binary LOB locator length field.
+  - unwrapCtx: Column position, LOB prefetch mode, and PL/SQL OUT-bind status.
 
 Returns:
-  - columnPayload: Prefetched bytes and LOB metadata. A NULL LOB has nil data;
-    a non-NULL LOB with no prefetched bytes has a non-nil empty payload.
-  - error: Non-nil if any required LOB field cannot be read.
+  - columnPayload: LOB metadata and prefetched bytes. Data is nil for SQL NULL
+    and a non-nil empty slice for a non-NULL LOB without a prefetched prefix.
+  - error: Non-nil if a required LOB field or OUT-bind indicator cannot be read.
 
 Errors:
   - Returns FailUnmarshal with the underlying read error and an empty payload.
 */
-func unwrapBlobColumn(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
-	var payload columnPayload
-
-	// length
+func unwrapBlobColumn(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
+	// Read the locator byte length.
 	lob := &lobColumnContext{}
 	var err error
-	if lob.LobLength, err = mar.UnmarshalUB4(ctx); err != nil {
-		common.Odl.Error("unwrapBlobColumn: failed to read LOB length",
-			"error", err, "stage", "lob-length", "index", env.index)
+	if lob.LocatorByteLength, err = mar.UnmarshalUB4(ctx); err != nil {
+		common.Odl.Error("unwrapBlobColumn: failed to read LOB locator length",
+			"error", err, "stage", "locator-byte-length", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
-	if lob.LobLength == 0 {
-		payload.data = nil
-		payload.lob = lob
-		return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
+	if lob.LocatorByteLength == 0 {
+		return consumePlSqlOutBindIndicator(ctx, mar, unwrapCtx, columnPayload{lob: lob})
 	}
 
-	// prefetched: always for V1
-	// ------------------------------------------
-	// prefetched length
-	if lob.PrefetchLength, err = mar.UnmarshalUB8(ctx); err != nil {
-		common.Odl.Error("unwrapBlobColumn: failed to read prefetch length",
-			"error", err, "stage", "prefetch-length", "index", env.index)
+	// The length and chunk size are present even for metadata-only prefetch.
+	if lob.TotalLobLength, err = mar.UnmarshalUB8(ctx); err != nil {
+		common.Odl.Error("unwrapBlobColumn: failed to read total LOB length",
+			"error", err, "stage", "total-lob-length", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	// prefetched chunk size
 	if lob.PrefetchChunkSize, err = mar.UnmarshalUB4(ctx); err != nil {
 		common.Odl.Error("unwrapBlobColumn: failed to read prefetch chunk size",
-			"error", err, "stage", "prefetch-chunk-size", "index", env.index)
+			"error", err, "stage", "prefetch-chunk-size", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 
-	colData, length, err := mar.UnmarshalCLRColumnData(ctx)
-	if err != nil {
-		common.Odl.Error("unwrapBlobColumn: failed to read prefetched column data",
-			"error", err, "stage", "prefetched-data", "index", env.index)
-		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
-	}
-	common.Odl.Fine("RXD Unwrap: column data decoded",
-		"col", env.index,
-		"length", length,
-		"data", colData)
-	payload = lobColumnPayload(colData)
-	// ------------------------------------------
+	return unwrapLOBPrefixAndLocator(ctx, mar, unwrapCtx, lob)
+}
 
-	// locator
+// unwrapLOBPrefixAndLocator reads the optional data prefix, the locator,
+// and any required PL/SQL OUT-bind indicator.
+// At zero prefetch, the locator follows the chunk size without an empty data CLR.
+func unwrapLOBPrefixAndLocator(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext, lob *lobColumnContext) (columnPayload, error) {
+	var prefix driverCommon.B1Array
+	var err error
+	if !unwrapCtx.column.lobMetadataOnly {
+		prefix, _, err = mar.UnmarshalCLRColumnData(ctx)
+		if err != nil {
+			common.Odl.Error("failed to read prefetched column data",
+				"error", err, "stage", "prefetched-data", "index", unwrapCtx.index)
+			return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
+		}
+		common.Odl.Fine("RXD Unwrap: column data decoded", "col", unwrapCtx.index, "length", len(prefix), "data", prefix)
+	}
 	if lob.LobLocator, _, err = mar.UnmarshalCLRColumnData(ctx); err != nil {
-		common.Odl.Error("unwrapBlobColumn: failed to read LOB locator",
-			"error", err, "stage", "lob-locator", "index", env.index)
+		common.Odl.Error("failed to read LOB locator",
+			"error", err, "stage", "lob-locator", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
-
+	payload := lobColumnPayload(prefix)
 	payload.lob = lob
-
-	return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
-
+	return consumePlSqlOutBindIndicator(ctx, mar, unwrapCtx, payload)
 }
 
 /*
@@ -467,66 +440,66 @@ Description:
 
 	Reads the LOB length, prefetch metadata, OSON bytes, and locator independently
 	of the BLOB reader. A zero LOB length returns NULL data with its LOB context.
-	The native JSON fetch path has no trailing JSON indicators.
+	For PL/SQL OUT binds, the generic indicator follows the JSON fields.
 
 Parameters:
   - ctx: Request context used while reading from the wire.
   - mar: Marshaller positioned at the JSON LOB length field.
-  - env: Column context providing the position used in diagnostics.
+  - unwrapCtx: Column position and PL/SQL OUT-bind status.
 
 Returns:
   - columnPayload: Prefetched JSON bytes and LOB metadata, or nil data for SQL NULL.
-  - error: Non-nil if any required JSON field cannot be read.
+  - error: Non-nil if a required JSON field or OUT-bind indicator cannot be read.
 
 Errors:
   - Returns FailUnmarshal with the underlying read error and an empty payload.
 */
-func unwrapJSONColumn(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
+func unwrapJSONColumn(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
 	var payload columnPayload
 	lob := &lobColumnContext{}
 	var err error
 
 	if lob.LobLength, err = mar.UnmarshalUB4(ctx); err != nil {
 		common.Odl.Error("unwrapJSONColumn: failed to read LOB length",
-			"error", err, "stage", "lob-length", "index", env.index)
+			"error", err, "stage", "lob-length", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	if lob.LobLength == 0 {
 		payload.lob = lob
-		return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
+		return consumePlSqlOutBindIndicator(ctx, mar, unwrapCtx, payload)
 	}
 
 	if lob.PrefetchLength, err = mar.UnmarshalUB8(ctx); err != nil {
 		common.Odl.Error("unwrapJSONColumn: failed to read prefetch length",
-			"error", err, "stage", "prefetch-length", "index", env.index)
+			"error", err, "stage", "prefetch-length", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	if lob.PrefetchChunkSize, err = mar.UnmarshalUB4(ctx); err != nil {
 		common.Odl.Error("unwrapJSONColumn: failed to read prefetch chunk size",
-			"error", err, "stage", "prefetch-chunk-size", "index", env.index)
+			"error", err, "stage", "prefetch-chunk-size", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 
 	colData, length, err := mar.UnmarshalCLRColumnData(ctx)
 	if err != nil {
 		common.Odl.Error("unwrapJSONColumn: failed to read prefetched column data",
-			"error", err, "stage", "prefetched-data", "index", env.index)
+			"error", err, "stage", "prefetched-data", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	common.Odl.Fine("RXD Unwrap: JSON column data decoded",
-		"col", env.index,
+		"col", unwrapCtx.index,
 		"length", length,
 		"data", colData)
 	payload = byteColumnPayload(colData)
 
 	if lob.LobLocator, _, err = mar.UnmarshalCLRColumnData(ctx); err != nil {
 		common.Odl.Error("unwrapJSONColumn: failed to read LOB locator",
-			"error", err, "stage", "lob-locator", "index", env.index)
+			"error", err, "stage", "lob-locator", "index", unwrapCtx.index)
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 
 	payload.lob = lob
-	return consumePlSqlOutBindIndicator(ctx, mar, env, payload)
+	return consumePlSqlOutBindIndicator(ctx, mar, unwrapCtx, payload)
 }
 
 /*
@@ -566,16 +539,15 @@ func lobColumnPayload(data driverCommon.B1Array) columnPayload {
 	return columnPayload{data: data}
 }
 
-// unwrapLongColumn reads short, NULL, or chunked LONG/LONG RAW CLR data with
-// the SQL LONG size limit. It consumes the framing fields used by either a
-// SQL result row or a PL/SQL OUT bind.
-func unwrapLongColumn(ctx context.Context, mar driverCommon.Marshaller, env columnUnwrapContext) (columnPayload, error) {
+// unwrapLongColumn reads a LONG or LONG RAW value in CLR format and consumes
+// the trailing fields for a SQL result row or a PL/SQL OUT bind.
+func unwrapLongColumn(ctx context.Context, mar driverCommon.Marshaller, unwrapCtx columnUnwrapContext) (columnPayload, error) {
 	data, _, err := mar.UnmarshalCLRColumnData(ctx)
 	if err != nil {
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 
-	if env.isPlSql && env.column.isOutBind {
+	if unwrapCtx.isPlSql && unwrapCtx.column.isOutBind {
 		if len(data) == 0 {
 			// A NULL LONG OUT value has an SB2 indicator followed by a UB4 return code.
 			if _, err := mar.UnmarshalSB2(ctx); err != nil {

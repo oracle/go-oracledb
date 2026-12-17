@@ -211,11 +211,18 @@ var testCases = []oracleTest.CategorizedTestCase{
 
 	{Name: "TestDriver_Prepared_Insert_Clob_Small", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Clob_Small},
 	{Name: "TestDriver_Prepared_Insert_Clob_Large", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Clob_Large},
+	{Name: "TestDriver_Prepared_Insert_Nclob_Small", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Nclob_Small},
 	{Name: "TestDriver_Prepared_Insert_Blob_Small", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Blob_Small},
 	{Name: "TestDriver_Prepared_Insert_Blob_Large", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Blob_Large},
+	{Name: "TestDriver_Prepared_Insert_Blob_1GiB", Categories: "functional", Exclusive: true, Fn: TestDriver_Prepared_Insert_Blob_1GiB},
+
 	{Name: "TestDriver_Insert_BlobPayloadBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_Insert_BlobPayloadBindOrdering},
 	{Name: "TestDriver_Insert_ClobPayloadBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_Insert_ClobPayloadBindOrdering},
 	{Name: "TestDriver_Insert_MixedTypeBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_Insert_MixedTypeBindOrdering},
+
+	{Name: "TestDriver_LOBBindLargeAndEmptyValues", Categories: "functional", Exclusive: false, Fn: TestDriver_LOBBindLargeAndEmptyValues},
+	{Name: "TestDriver_TemporaryLOBObjectBindInsert", Categories: "functional", Exclusive: false, Fn: TestDriver_TemporaryLOBObjectBindInsert},
+	{Name: "TestDriver_TemporaryLOBFileBindInsert", Categories: "functional", Exclusive: false, Fn: TestDriver_TemporaryLOBFileBindInsert},
 
 	{Name: "TestReadOnlyTransaction", Categories: "functional", Exclusive: false, Fn: TestReadOnlyTransaction},
 	{Name: "TestConnectionTransactionPoolIsolation", Categories: "functional", Exclusive: false, Fn: TestConnectionTransactionPoolIsolation},
@@ -253,12 +260,40 @@ var testCases = []oracleTest.CategorizedTestCase{
 
 	{Name: "TestDriver_Table_Select_JSON", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_JSON},
 	{Name: "TestDriver_Table_Select_NullJSON", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_NullJSON},
+	{Name: "TestDriver_Table_Insert_Select_JSON_MultiRows", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_Select_JSON_MultiRows},
+
 	{Name: "TestDriver_Table_Select_CLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_CLOB},
 	{Name: "TestDriver_Table_Select_BLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_BLOB},
 	{Name: "TestDriver_EmptyLOBValuesAreNotNull", Categories: "functional", Exclusive: false, Fn: TestDriver_EmptyLOBValuesAreNotNull},
 	{Name: "TestDriver_NullLOBValuesWithStrictNullHandling", Categories: "functional", Exclusive: false, Fn: TestDriver_NullLOBValuesWithStrictNullHandling},
 	{Name: "TestDriver_Table_Insert_Select_CLOB_BLOB_MultiRows", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_Select_CLOB_BLOB_MultiRows},
-	{Name: "TestDriver_Table_Insert_Select_JSON_MultiRows", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_Select_JSON_MultiRows},
+
+	{Name: "TestDriver_TypedLOBQueryRowScans", Categories: "functional", Exclusive: false, Fn: TestDriver_TypedLOBQueryRowScans},
+	{Name: "TestDriver_TypedLOBPersistentGetterAPIs", Categories: "functional", Exclusive: false, Fn: TestDriver_TypedLOBPersistentGetterAPIs},
+	{Name: "TestDriver_TypedLOBTemporaryGetterAPIs", Categories: "functional", Exclusive: false, Fn: TestDriver_TypedLOBTemporaryGetterAPIs},
+	{Name: "TestDriver_TypedLOBTemporaryOpenCloseTrim", Categories: "functional", Exclusive: false, Fn: TestDriver_TypedLOBTemporaryOpenCloseTrim},
+
+	{Name: "TestDriver_TypedLOBStreamingPastPrefetch", Categories: "functional", Exclusive: false, Fn: TestDriver_TypedLOBStreamingPastPrefetch},
+	{Name: "TestDriver_BoundLOBInvalidatesOnPoolReturn", Categories: "functional", Exclusive: false, Fn: TestDriver_BoundLOBInvalidatesOnPoolReturn},
+	{Name: "TestDriver_ValueLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_ValueLOB},
+	{Name: "TestDriver_ValueLOBBind", Categories: "functional", Exclusive: false, Fn: TestDriver_ValueLOBBind},
+	{Name: "TestDriver_SharedTemporaryLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_SharedTemporaryLOB},
+	{Name: "TestDriver_TemporaryLOBsFreedAtPoolReturn", Categories: "functional", Exclusive: false, Fn: TestDriver_TemporaryLOBsFreedAtPoolReturn},
+
+	{Name: "TestDriver_LobTextPrefetchBytes", Categories: "functional", Exclusive: false, Fn: TestDriver_LobTextPrefetchBytes},
+	{Name: "TestDriver_LobTextSurrogatePrefetchBoundary", Categories: "functional", Exclusive: false, Fn: TestDriver_LobTextSurrogatePrefetchBoundary},
+	{Name: "TestDriver_LobWriteBeforeReadingSplitPrefetch", Categories: "functional", Exclusive: false, Fn: TestDriver_LobWriteBeforeReadingSplitPrefetch},
+	{Name: "TestDriver_LobWriteAtReadCursor", Categories: "functional", Exclusive: false, Fn: TestDriver_LobWriteAtReadCursor},
+	{Name: "TestDriver_LobStreamingReadSurrogateChunkBoundary", Categories: "functional", Exclusive: false, Fn: TestDriver_LobStreamingReadSurrogateChunkBoundary},
+	{Name: "TestDriver_LobReadStringSurrogateChunkBoundary", Categories: "functional", Exclusive: false, Fn: TestDriver_LobReadStringSurrogateChunkBoundary},
+
+	{Name: "TestDriver_LOBPrefetchZeroAndOne", Categories: "functional", Exclusive: false, Fn: TestDriver_LOBPrefetchZeroAndOne},
+	{Name: "TestDriver_LOBPrefetchBoundaryBelowDefault", Categories: "functional", Exclusive: false, Fn: TestDriver_LOBPrefetchBoundaryBelowDefault},
+	{Name: "TestDriver_LOBPrefetchBoundaryAboveDefault", Categories: "functional", Exclusive: true, Fn: TestDriver_LOBPrefetchBoundaryAboveDefault},
+	{Name: "TestDriver_LOBMultipleColumnsLowPrefetch", Categories: "functional", Exclusive: false, Fn: TestDriver_LOBMultipleColumnsLowPrefetch},
+	{Name: "TestDriver_LOBMultipleColumnsConfiguredPrefetch", Categories: "functional", Exclusive: true, Fn: TestDriver_LOBMultipleColumnsConfiguredPrefetch},
+
+	{Name: "TestDriver_ImplicitLOBResults", Categories: "functional", Exclusive: false, Fn: TestDriver_ImplicitLOBResults},
 
 	{Name: "TestDriver_DMLReturning_Insert_Ordinal", Categories: "functional", Exclusive: false, Fn: TestDriver_DMLReturning_Insert_Ordinal},
 	{Name: "TestDriver_DMLReturning_Update_Named", Categories: "functional", Exclusive: false, Fn: TestDriver_DMLReturning_Update_Named},
@@ -321,7 +356,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestConnection_ResetSessionOk", Categories: "functional", Exclusive: false, Fn: TestConnection_ResetSessionOk},
 	{Name: "TestConnection_ResetSessionPool", Categories: "functional", Exclusive: false, Fn: TestConnection_ResetSessionPool},
 	{Name: "TestDriver_Prepared_InsertAndSelect_AllTypes_DefaultValuesForNulls_NullScanners", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_InsertAndSelect_AllTypes_DefaultValuesForNulls_NullScanners},
-	{Name: "TestDriver_Prepared_Insert_Nclob_Small", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Nclob_Small},
 	{Name: "TestDriver_Select_NumericFloatTypes_Prepared_Named", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_NumericFloatTypes_Prepared_Named},
 	{Name: "TestDriver_TCPS_DN_Components_WhiteSpaces", Categories: "manual", Exclusive: false, Fn: TestDriver_TCPS_DN_Components_WhiteSpaces},
 	{Name: "TestDriver_TCPS_Handshake_EnforcesDNMatching_WhitespaceMismatchRejection", Categories: "manual", Exclusive: false, Fn: TestDriver_TCPS_Handshake_EnforcesDNMatching_WhitespaceMismatchRejection},
@@ -343,7 +377,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_OSON_ZeroValue", Categories: "unitary", Exclusive: false, Fn: TestDriver_OSON_ZeroValue},
 	{Name: "TestDriver_OSON_NullDistinction", Categories: "functional", Exclusive: false, Fn: TestDriver_OSON_NullDistinction},
 	{Name: "TestDriver_OpenConnectorPreservesQuotedInParameters", Categories: "unitary", Exclusive: false, Fn: TestDriver_OpenConnectorPreservesQuotedInParameters},
-	{Name: "TestDriver_Select_BLOB_Type", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BLOB_Type},
 	{Name: "TestDriver_DRCP_Basic", Categories: "functional,sanity", Exclusive: false, Fn: TestDriver_DRCP_Basic},
 	{Name: "TestDriver_DRCP_ClassAutoGen", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_ClassAutoGen},
 	{Name: "TestDriver_DRCP_SessionChanged", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_SessionChanged},

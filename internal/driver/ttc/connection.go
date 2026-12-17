@@ -55,6 +55,7 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	internallob "github.com/oracle/go-oracledb/v26/internal/lob"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
@@ -224,7 +225,7 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 	defer func() {
 		err := stmt.Close()
 		if err != nil {
-			common.Odl.Warn("Connection.ExecContext: failed to close statement", "error", err)
+			common.Odl.Warn("Connection.QueryContext: failed to close statement", "error", err)
 		}
 	}()
 	result, err := stmt.QueryContext(ctx, args)
@@ -273,7 +274,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 			// If an error occurs during cancellation, mark the connection as
 			// invalid so that it will be dropped form the pool
 			common.Odl.Debug("Statement cancellation failed, invalidate conection")
-			c._isValid = false
+			c.markInvalid()
 			e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
 			return c.shelf.LocalizeError(e)
 		}
@@ -282,7 +283,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 		if err != nil {
 			// If an error occurs while retrieving the response, mark the
 			// connection as invalid so that it will be dropped form the pool
-			c._isValid = false
+			c.markInvalid()
 			if errors.Is(err, cancelContext.Err()) {
 				common.Odl.Debug("The cancellation timed out before the result was received, connection invalidated")
 				// if the context was cancelled, return the original context
@@ -301,7 +302,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 			// after a cancel execution the TTIOER message should be an errror
 			// if it is not, return a protocol violation and invalidate the
 			// connection
-			c._isValid = false
+			c.markInvalid()
 			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, ctx.Err()))
 		}
 		// Return the error to the calling statement
@@ -310,7 +311,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	}
 	// cancellation was not attempted, force disconnect
 	common.Odl.Debug("Statement cancellation timeout is 0, do not try to cancel just invalidate the connection")
-	c._isValid = false
+	c.markInvalid()
 	// ungracefully close the connection
 	c.close(false)
 	return ctx.Err()
@@ -368,9 +369,12 @@ func (c *connection) _handleEndOfCallStatus(msg driverCommon.Message[driverCommo
 	// If the connectionShouldBeDropped flag was received in TTISTA or TTIOER, it means
 	// that the connection is being drained and it should be closed and not
 	// released to the connection pool
-	c._isValid = !msg.(connectionStatusProvider).isBeingDrained()
+	status := msg.(connectionStatusProvider)
+	if status.isBeingDrained() {
+		c.markInvalid()
+	}
 	// check for active transaction
-	transactionState := msg.(connectionStatusProvider).transactionState()
+	transactionState := status.transactionState()
 	currentTransaction := c.shelf.getTransaction()
 	switch transactionState {
 	case active:
@@ -439,10 +443,10 @@ func (c *connection) notify(event eventType, e eventData) {
 	switch event {
 	case streamerStaleEvent:
 		c._logger.Fine("Connection.notify: streamer stale received")
-		c._isValid = false
+		c.markInvalid()
 	case streamerOverFlowEvent:
 		c._logger.Fine("Connection.notify: streamer overflow received")
-		c._isValid = false
+		c.markInvalid()
 	case sessionPropertiesUpdateEvent:
 		common.Odl.Debug("Connection.notify: session properties changed")
 		c.handleSessionPropertyChange(e)
@@ -454,22 +458,46 @@ func (c *connection) notify(event eventType, e eventData) {
 	}
 }
 
-// CheckNamedValue handles binds that need driver-specific conversion.
-func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
-	return c.shelf.LocalizeError(checkNamedValue(nv))
+// markInvalid invalidates the connection, its LOB handles and statement cursors.
+func (c *connection) markInvalid() {
+	if !c._isValid {
+		return
+	}
+	c._isValid = false
+	c.shelf.getLobSession().invalidateAndDiscard()
+	// Statement.Close and Rows.Close must not queue cursor closes on a failed stream.
+	for _, stmt := range c.shelf.GetStatements() {
+		stmt.resetCursor()
+	}
 }
 
-// checkNamedValue preserves driver-native bind values, validates sql.Out
-// destinations, and returns Oracle errors for invalid output binds.
-func checkNamedValue(nv *driver.NamedValue) error {
+// CheckNamedValue handles binds that need driver-specific conversion.
+func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
+	return c.shelf.LocalizeError(checkNamedValue(c.shelf, nv))
+}
+
+// checkNamedValue replaces each typed LOB with a locator snapshot for this
+// execution, preserves native binds, and validates sql.Out destinations.
+// It returns driver.ErrSkip for values that database/sql should convert.
+func checkNamedValue(shelf *ttiShelf[driverCommon.MessageType], nv *driver.NamedValue) error {
 	if nv == nil {
 		return driver.ErrSkip
 	}
 	// Preserve named driver values that require a registered encoder. Add future
 	// native bind types here instead of giving each type its own checker.
-	switch nv.Value.(type) {
+	switch value := nv.Value.(type) {
 	case datatype.VectorFloat64, datatype.VectorFloat32,
-		datatype.VectorInt8, datatype.VectorBinary, datatype.Long, datatype.LongRaw, driver.Rows:
+		datatype.VectorInt8, datatype.VectorBinary, datatype.Long, datatype.LongRaw,
+		// connectionWrapper.Fetch passes an already-decoded driver.Rows to the internal
+		// REF CURSOR statement executor. This is not a REF CURSOR OUT-bind destination.
+		driver.Rows:
+		return nil
+	case internallob.BindProvider:
+		bind, err := newLOBBind(shelf, value)
+		if err != nil {
+			return err
+		}
+		nv.Value = bind
 		return nil
 	}
 	if out, ok := nv.Value.(sql.Out); ok {
@@ -673,5 +701,42 @@ func (c *connection) detachFromResidentPool(ctx context.Context) error {
 
 	c._logger.Debug("DRCP detach done")
 
+	return nil
+}
+
+// LOBSession returns the current session for a typed scan destination.
+func (c *connection) LOBSession() internallob.LOBSession {
+	return c.shelf.getLobSession()
+}
+
+// CreateTemporaryLOB creates and registers a session-duration locator while
+// the caller holds the database/sql connection lock.
+func (c *connection) CreateTemporaryLOB(ctx context.Context, kind internallob.Kind) (internallob.LOBHandle, error) {
+	session := c.shelf.getLobSession()
+	if !session.Active() {
+		return nil, common.NewOracleError(oracleErrors.LobValueInvalidated, nil, "session ended")
+	}
+	locatorBytes, err := session.createTemporary(ctx, kind)
+	if err != nil {
+		return nil, session.handleRPCError(err)
+	}
+	handle, err := session.registerLOBHandle(kind, newLocator(locatorBytes, 1), true)
+	if err != nil {
+		// Oracle has created the resource, but local cleanup could not be registered.
+		session.abandon()
+		return nil, err
+	}
+	return handle, nil
+}
+
+// ValidateLOBHandle checks that the current LOB session owns a live handle.
+func (c *connection) ValidateLOBHandle(value internallob.LOBHandle) error {
+	handle, err := c.shelf.getLobSession().resolveHandle(value)
+	if err != nil {
+		return err
+	}
+	if !handle.IsLive() {
+		return common.NewOracleError(oracleErrors.LobValueInvalidated, nil, "locator handle")
+	}
 	return nil
 }
