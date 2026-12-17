@@ -190,6 +190,12 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
+	dbInfo, err := getRemoteServerDetails()
+	if err != nil {
+		t.Fatalf("get details of DB failed [%v]", err)
+	}
+	t.Logf("DB info: %v", dbInfo)
+
 	// waiting for this to be merged in workflow from main
 	var poolName string = "DRCP_POOL_GOORACLEDB_1"
 	if len(TestingConfig.Database.DrcpPoolName) > 0 {
@@ -230,8 +236,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 				}
 			}()
 
-			dbInfo, _ := getRemoteDBDetails(db)
-			t.Logf("DB info: %v", dbInfo)
+
 
 			db.SetMaxOpenConns(1)
 			t.Logf("Grabbing cnx from DB")
@@ -257,7 +262,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 			if err != nil {
 				t.Fatalf("close of DRCP connection failed: %v", err)
 			}
-			if !isDrcpDettached(t, tt.className, "", "") {
+			if !isDrcpDetached(t, tt.className, "", "") {
 				t.Fatalf("Should be detached now")
 			} else {
 				t.Logf("detached from drcp")
@@ -338,7 +343,7 @@ func isDrcpAttached(t *testing.T, expectedClass string, expectedPool string, exp
 	return checkDrcpAttach(t, expectedClass, expectedPool, expectedPurity)
 }
 
-func isDrcpDettached(t *testing.T, expectedClass string, expectedPool string, expectedPurity string) bool {
+func isDrcpDetached(t *testing.T, expectedClass string, expectedPool string, expectedPurity string) bool {
 	t.Helper()
 
 	// Depending on the version of the remote DB, it seems that DRCP stat views are not immedialty
@@ -347,7 +352,7 @@ func isDrcpDettached(t *testing.T, expectedClass string, expectedPool string, ex
 
 	var attached bool = false
 	for round := range 10 {
-		t.Logf("checking attachment, round [%v]", round)
+		t.Logf("checking detach, round [%v]", round)
 		attached = checkDrcpAttach(t, expectedClass, expectedPool, expectedPurity)
 		if attached {
 			time.Sleep(1)
@@ -356,6 +361,27 @@ func isDrcpDettached(t *testing.T, expectedClass string, expectedPool string, ex
 		}
 	}
 	return false
+}
+
+// getRemoteServerDetails fetch remote DB details using a non-privileged, non-DRCP connection
+
+func getRemoteServerDetails()  (DBInfo, error) {
+	drvConfig := NewOracleDriverConfig()
+
+	drvConfig.Credentials.User = TestingConfig.Credentials.Username
+	drvConfig.Credentials.Password = TestingConfig.Credentials.Password
+	drvConfig.Credentials.LogonMode = TestingConfig.Credentials.LogonMode
+	drvConfig.ConnectDescriptor = TestingConfig.GetConnectionDSN()
+
+	privConnector, err := NewOracleConnector(drvConfig)
+	if err != nil {
+		return DBInfo{}, fmt.Errorf("create detailes connector failed: %v", err)
+	}
+
+	db := sql.OpenDB(privConnector)
+	defer db.Close()
+
+	return getRemoteDBDetails(db)
 }
 
 // isDrcpAttached checks that a DRCP class is attached
@@ -579,18 +605,14 @@ func TestDriver_DRCP_PoolName(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
-	db, err := getDBUsingConfig("", "", "", TestingConfig)
-	if err != nil {
-		t.Fatalf("Cannot get remote db information: %v", err)
-	}
-	dbInfo, _ := getRemoteDBDetails(db)
+	dbInfo, _ := getRemoteServerDetails()
 
 	if dbInfo.Version.Major < 23 {
 		t.Skip("ADD_POOL API not available prioro to 23ai")
 	}
 	testPoolName := "TestDriverDRCPPoolName"
 
-	err = _DRCP_SetupPool(t, testPoolName)
+	err := _DRCP_SetupPool(t, testPoolName)
 	if err != nil {
 		t.Fatalf("setup pool failed: %v", err)
 	}
@@ -666,6 +688,14 @@ func TestDriver_DRCP_WrongPoolName(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
+	dbInfo, err := getRemoteServerDetails()
+	if err != nil {
+		t.Fatalf("get details of DB failed [%v]", err)
+	}
+	if dbInfo.Version.Major <= 19 {
+		t.Skipf("Test not valid prior to 23")
+	}
+
 	tConf := TestingConfig.Clone()
 	tConf.Database.ServerType = common.ServerTypePooled
 
@@ -693,13 +723,7 @@ func TestDriver_DRCP_WrongPoolName(t *testing.T) {
 		}
 	}()
 
-	dbInfo, err := getRemoteDBDetails(db)
-	if err != nil {
-		t.Fatalf("get details of DB failed [%v]", err)
-	}
-	if dbInfo.Version.Major <= 19 {
-		t.Skipf("Test not valid prior to 23")
-	}
+
 
 	_, err = db.Conn(context.Background())
 	if err == nil {
@@ -757,6 +781,8 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 			}
 
 			t.Logf("new connection created [%v]", cnx)
+
+			cnx.PingContext(context.Background())
 
 			// here we are already attached as going out of th pool attaches us.
 			if !isDrcpAttached(t, tt.className, "",

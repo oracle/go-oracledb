@@ -51,7 +51,7 @@ import (
 // - Flushes piggyback messages
 func (c *connection) ResetSession(ctx context.Context) error {
 
-	c._logger.Info("ResetSession called", "cnx", (*c).String())
+	c._logger.Debug("ResetSession called", "cnx", (*c).String())
 
 	if c._isClosed || !c._isValid {
 		return driver.ErrBadConn
