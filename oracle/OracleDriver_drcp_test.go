@@ -196,11 +196,13 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 	}
 	t.Logf("DB info: %v", dbInfo)
 
-	// waiting for this to be merged in workflow from main
-	var poolName string = "DRCP_POOL_GOORACLEDB_1"
-	if len(TestingConfig.Database.DrcpPoolName) > 0 {
-		poolName = TestingConfig.Database.DrcpPoolName
+	poolName := TestingConfig.Database.DrcpPoolName
+	if len(poolName) == 0 {
+		poolName = "SYS_DEFAULT_CONNECTION_POOL"
 	}
+	t.Logf("Testing Pool name: [%v]", poolName)
+
+
 
 	tests := []struct {
 		name      string
@@ -284,11 +286,11 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
-	// waiting for this to be merged in workflow from main
-	var poolName string = "DRCP_POOL_GOORACLEDB_1"
-	if len(TestingConfig.Database.DrcpPoolName) > 0 {
-		poolName = TestingConfig.Database.DrcpPoolName
+	poolName := TestingConfig.Database.DrcpPoolName
+	if len(poolName) == 0 {
+		poolName = "SYS_DEFAULT_CONNECTION_POOL"
 	}
+	t.Logf("Testing Pool name: [%v]", poolName)
 
 	tests := []struct {
 		name  string
@@ -737,6 +739,12 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
+	poolName := TestingConfig.Database.DrcpPoolName
+	if len(poolName) == 0 {
+		poolName = "SYS_DEFAULT_CONNECTION_POOL"
+	}
+	t.Logf("Testing Pool name: [%v]", poolName)
+
 	tests := []struct {
 		name      string
 		cfunc     func(poolName string, className string, purity string, config *TestConfig) (*sql.DB, error)
@@ -764,7 +772,7 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := tt.cfunc("", tt.className, tt.purity, TestingConfig)
+			db, err := tt.cfunc(poolName, tt.className, tt.purity, TestingConfig)
 			defer func() {
 				if err := db.Close(); err != nil {
 					t.Errorf("close db: %v", err)
@@ -799,7 +807,14 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
 	}
-	db, err := getDBUsingConfig("", "", "", TestingConfig)
+
+	poolName := TestingConfig.Database.DrcpPoolName
+	if len(poolName) == 0 {
+		poolName = "SYS_DEFAULT_CONNECTION_POOL"
+	}
+	t.Logf("Testing Pool name: [%v]", poolName)
+
+	db, err := getDBUsingConfig(poolName, "", "", TestingConfig)
 	db.SetMaxOpenConns(10)
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
@@ -867,7 +882,14 @@ func TestDriver_DRCP_SessionChangedBindSelect(t *testing.T) {
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
 	}
-	db, err := getDBUsingConfig("", "", "", TestingConfig)
+
+	poolName := TestingConfig.Database.DrcpPoolName
+	if len(poolName) == 0 {
+		poolName = "SYS_DEFAULT_CONNECTION_POOL"
+	}
+	t.Logf("Testing Pool name: [%v]", poolName)
+
+	db, err := getDBUsingConfig(poolName, "", "", TestingConfig)
 	db.SetMaxOpenConns(10)
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
@@ -937,7 +959,14 @@ func TestDriver_DRCP_SessionChangedPLSQL(t *testing.T) {
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
 	}
-	db, err := getDBUsingConfig("", "", "", TestingConfig)
+
+	poolName := TestingConfig.Database.DrcpPoolName
+	if len(poolName) == 0 {
+		poolName = "SYS_DEFAULT_CONNECTION_POOL"
+	}
+	t.Logf("Testing Pool name: [%v]", poolName)
+
+	db, err := getDBUsingConfig(poolName, "", "", TestingConfig)
 	db.SetMaxOpenConns(10)
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
@@ -1015,7 +1044,13 @@ func TestDriver_DRCP_SessionCheck(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
-	db, err := getDBUsingConfig("", "", "", TestingConfig)
+	poolName := TestingConfig.Database.DrcpPoolName
+	if len(poolName) == 0 {
+		poolName = "SYS_DEFAULT_CONNECTION_POOL"
+	}
+	t.Logf("Testing Pool name: [%v]", poolName)
+
+	db, err := getDBUsingConfig(poolName, "", "", TestingConfig)
 	db.SetMaxOpenConns(2)
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
@@ -1081,7 +1116,13 @@ func TestDriver_DRCP_SessionConcurrentCheck(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
-	db, err := getDBUsingConfig("", "", "", TestingConfig)
+	poolName := TestingConfig.Database.DrcpPoolName
+	if len(poolName) == 0 {
+		poolName = "SYS_DEFAULT_CONNECTION_POOL"
+	}
+	t.Logf("Testing Pool name: [%v]", poolName)
+
+	db, err := getDBUsingConfig(poolName, "", "", TestingConfig)
 	db.SetMaxOpenConns(2)
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
