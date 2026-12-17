@@ -52,6 +52,13 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
+// ------------------------------------------------------------------------------
+// Important requirements:
+//   For These tests to work, the schema used must have the following access rights
+//     EXECUTE on DBMS_CONNECTION_POOL package
+//     SELECT ON SYS.V_$CPOOL_CONN_INFO
+// ------------------------------------------------------------------------------
+
 // getDBUsingConfig gets a DB instance using a OracleDriverConfig object.
 // The connector is based on OracleDriverConfig
 // parameters:
@@ -189,8 +196,6 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 		poolName = TestingConfig.Database.DrcpPoolName
 	}
 
-	var dbInfo *DBInfo = nil
-
 	tests := []struct {
 		name      string
 		cfunc     func(poolName string, className string, purity string, config *TestConfig) (*sql.DB, error)
@@ -225,19 +230,10 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 				}
 			}()
 
+			dbInfo, _ := getRemoteDBDetails(db)
+			t.Logf("DB info: %v", dbInfo)
+
 			db.SetMaxOpenConns(1)
-			if dbInfo == nil {
-				dbi, err := getRemoteDBDetails(db)
-				if err != nil {
-					t.Fatalf("get details of DB failed [%v]", err)
-				}
-				dbInfo = &dbi
-			}
-
-			if !dbInfo.IsPrivileged {
-				t.Skipf("DB connection is not privileged")
-			}
-
 			t.Logf("Grabbing cnx from DB")
 			cnx, err := db.Conn(context.Background())
 			if err != nil {
@@ -319,14 +315,6 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 					t.Errorf("close db: %v", err)
 				}
 			}()
-
-			dbInfo, err := getRemoteDBDetails(db)
-			if err != nil {
-				t.Fatalf("get details of DB failed [%v]", err)
-			}
-			if !dbInfo.IsPrivileged {
-				t.Skipf("DB connection is not privileged")
-			}
 
 			cnx, err := db.Conn(context.Background())
 			if err != nil {
@@ -596,9 +584,7 @@ func TestDriver_DRCP_PoolName(t *testing.T) {
 		t.Fatalf("Cannot get remote db information: %v", err)
 	}
 	dbInfo, _ := getRemoteDBDetails(db)
-	if !dbInfo.IsPrivileged {
-		t.Skip("Need a privileged connection for this test")
-	}
+
 	if dbInfo.Version.Major < 23 {
 		t.Skip("ADD_POOL API not available prioro to 23ai")
 	}
@@ -764,14 +750,6 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 					t.Errorf("close db: %v", err)
 				}
 			}()
-
-			dbInfo, err := getRemoteDBDetails(db)
-			if err != nil {
-				t.Fatalf("get details of DB failed [%v]", err)
-			}
-			if !dbInfo.IsPrivileged {
-				t.Skipf("DB connection is not privileged")
-			}
 
 			cnx, err := db.Conn(context.Background())
 			if err != nil {
