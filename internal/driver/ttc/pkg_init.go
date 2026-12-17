@@ -890,6 +890,18 @@ func init() {
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorBinary(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorBinary)); err != nil {
 		common.Odl.Warn("Failed to register VectorBinary encoder", "error", err)
 	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.SparseVectorFloat64]()}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeSparseVectorFloat64)); err != nil {
+		common.Odl.Warn("Failed to register SparseVectorFloat64 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.SparseVectorFloat32]()}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeSparseVectorFloat32)); err != nil {
+		common.Odl.Warn("Failed to register SparseVectorFloat32 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.SparseVectorInt8]()}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeSparseVectorInt8)); err != nil {
+		common.Odl.Warn("Failed to register SparseVectorInt8 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.SparseVectorBinary]()}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeSparseVectorBinary)); err != nil {
+		common.Odl.Warn("Failed to register SparseVectorBinary encoder", "error", err)
+	}
 	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[converters.BinaryDoubleBind]()}, MinTTCProtocolVersion, newCLRBindEncoder(func(v driver.Value) (driverCommon.B1Array, error) {
 		return converters.EncodeBinaryDouble(float64(v.(converters.BinaryDoubleBind)))
 	})); err != nil {
@@ -1138,6 +1150,10 @@ func init() {
 		reflect.TypeOf(datatype.VectorFloat32(nil)),
 		reflect.TypeOf(datatype.VectorInt8(nil)),
 		reflect.TypeOf(datatype.VectorBinary(nil)),
+		reflect.TypeFor[datatype.SparseVectorFloat64](),
+		reflect.TypeFor[datatype.SparseVectorFloat32](),
+		reflect.TypeFor[datatype.SparseVectorInt8](),
+		reflect.TypeFor[datatype.SparseVectorBinary](),
 	} {
 		if err := BindOacRegistry.Register(vectorType, MinTTCProtocolVersion, bindOacType{
 			bindOacFunc: newTTIOacVectorBind,

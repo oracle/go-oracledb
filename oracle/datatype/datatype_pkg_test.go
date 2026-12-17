@@ -58,7 +58,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-var testCases = []oracleTest.CategorizedTestCase{}
+var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestVectorConversions", Categories: "unitary", Exclusive: false, Fn: TestVectorConversions},
+	{Name: "TestVectorConversionValidation", Categories: "unitary", Exclusive: false, Fn: TestVectorConversionValidation},
+	{Name: "TestVectorConversionOracleErrors", Categories: "unitary", Exclusive: false, Fn: TestVectorConversionOracleErrors},
+}
 
 // TestCategoryExecutor provides the standard categorized-test entry point for
 // this public datatype package.
