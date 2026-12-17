@@ -123,9 +123,17 @@ func (connInstantiator *connectionInstantiator) GetConnection(ctx context.Contex
 
 	sessCtx.GetClientProperties().SetProperty(driverCommon.SessionUuid, connInstantiator.uuid)
 
-	// Add connection properties to shelf for downstream consumers
+	// Add connection properties to the shelf for downstream consumers.
 	shelf.UpdateDriverConfig(connInstantiator.driverConfig)
-	// Register connection services for downstream consumers
+	// Negotiation creates the marshaller before connection properties are
+	// attached to the shelf. Apply the configured LOB prefetch size now so the
+	// marshaller's CLR safety limit follows the connection configuration.
+	if marshalEngine, ok := shelf.GetMarshaller().(*MarshalEngine); ok {
+		marshalEngine.setDefaultLobPrefetchSize(
+			int64(connInstantiator.driverConfig.DriverProperties.GetDefaultLobPrefetchSize()),
+		)
+	}
+	// Register connection services for downstream consumers.
 	shelf.RegisterLocalizationService(connInstantiator.localizationService)
 	shelf.registerProviderRegistry(connInstantiator.providerRegistry)
 

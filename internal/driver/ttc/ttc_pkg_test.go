@@ -444,7 +444,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIrxd_UnmarshalFrom", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_UnmarshalFrom},
 	{Name: "TestTTIrxd_bvc_IntegrationTest", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_bvc_IntegrationTest},
 	{Name: "TestTTIrxd_BvcPresentColumn_UnmarshalError", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_BvcPresentColumn_UnmarshalError},
-	{Name: "TestTTIrxd_BvcCarriedNullKeepsLobContextAligned", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_BvcCarriedNullKeepsLobContextAligned},
+	{Name: "TestTTIrxd_BvcCarriedNullPreservesLobMetadata", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_BvcCarriedNullPreservesLobMetadata},
 	{Name: "TestTTIrxd_BvcCarriedClobPreservesLobContext", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_BvcCarriedClobPreservesLobContext},
 	{Name: "TestTTIrxd_MarshalTo_Success", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_Success},
 	{Name: "TestTTIrxd_LongBindOrderingAndEncoderPairing", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_LongBindOrderingAndEncoderPairing},
@@ -517,6 +517,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestPrepareBindsAndOAC_LargeBindOrderPreservesOACPositions", Categories: "unitary", Exclusive: false, Fn: TestPrepareBindsAndOAC_LargeBindOrderPreservesOACPositions},
 	{Name: "TestStatementExecutor_DML_Insert_Prepared_MarshalAndExec", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutor_DML_Insert_Prepared_MarshalAndExec},
 	{Name: "TestStatementExecutor_Select_Prepared_MarshalAndQuery", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutor_Select_Prepared_MarshalAndQuery},
+	{Name: "TestLobBindPipeline_UsesBindCodecRegistry", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_UsesBindCodecRegistry},
+	{Name: "TestLobBindPipeline_ResendsOACWhenLOBCharsetChanges", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_ResendsOACWhenLOBCharsetChanges},
 
 	{Name: "TestOexfen_New_Getters", Categories: "unitary", Exclusive: false, Fn: TestOexfen_New_Getters},
 	{Name: "TestOexfen_MarshalTo_MatchesGolden", Categories: "unitary", Exclusive: false, Fn: TestOexfen_MarshalTo_MatchesGolden},
@@ -530,10 +532,12 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestBlobExecutor_ReadRejectsAmountOutsideGoBufferRange", Categories: "unitary", Exclusive: false, Fn: TestBlobExecutor_ReadRejectsAmountOutsideGoBufferRange},
 	{Name: "TestBlobExecutor_Write", Categories: "unitary", Exclusive: false, Fn: TestBlobExecutor_Write},
 	{Name: "TestBlobExecutor_Read", Categories: "unitary", Exclusive: false, Fn: TestBlobExecutor_Read},
+	{Name: "TestBlobExecutor_ReadRejectsAmountMismatch", Categories: "unitary", Exclusive: false, Fn: TestBlobExecutor_ReadRejectsAmountMismatch},
 	{Name: "TestBlobExecutor_ReadRejectsOversizedServerResponse", Categories: "unitary", Exclusive: false, Fn: TestBlobExecutor_ReadRejectsOversizedServerResponse},
 	{Name: "TestBlobExecutor_Errors", Categories: "unitary", Exclusive: false, Fn: TestBlobExecutor_Errors},
 	{Name: "TestClobExecutor_CLOBAndNCLOBAmountsUseUCS2Units", Categories: "unitary", Exclusive: false, Fn: TestClobExecutor_CLOBAndNCLOBAmountsUseUCS2Units},
 	{Name: "TestClobExecutor_SupplementaryWriteMarshalsUCS2AmountAndNextOffset", Categories: "unitary", Exclusive: false, Fn: TestClobExecutor_SupplementaryWriteMarshalsUCS2AmountAndNextOffset},
+	{Name: "TestClobExecutor_BoundedReadAmount", Categories: "unitary", Exclusive: false, Fn: TestClobExecutor_BoundedReadAmount},
 	{Name: "TestClobExecutor_ReadRejectsResponseBeyondRequest", Categories: "unitary", Exclusive: false, Fn: TestClobExecutor_ReadRejectsResponseBeyondRequest},
 	{Name: "TestClobExecutor_DecodeReadPayloadRejectsIncompleteCharacter", Categories: "unitary", Exclusive: false, Fn: TestClobExecutor_DecodeReadPayloadRejectsIncompleteCharacter},
 	{Name: "TestClobExecutor_DecodeReadPayloadJoinsPrefetchSurrogate", Categories: "unitary", Exclusive: false, Fn: TestClobExecutor_DecodeReadPayloadJoinsPrefetchSurrogate},
@@ -614,6 +618,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestOTxSeRPA_UnmarshalFrom_FieldFailures", Categories: "unitary", Exclusive: false, Fn: TestOTxSeRPA_UnmarshalFrom_FieldFailures},
 	{Name: "TestOTxSeRPAFactoryRegistration", Categories: "unitary", Exclusive: false, Fn: TestOTxSeRPAFactoryRegistration},
 
+	{Name: "TestQueryRunState_CopiesLobColumn", Categories: "unitary", Exclusive: false, Fn: TestQueryRunState_CopiesLobColumn},
 	{Name: "TestStatementExecutorExec_HandleRXDRow_UsesScannerDestination", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutorExec_HandleRXDRow_UsesScannerDestination},
 	{Name: "TestStatementExecutorExec_HandleRXDRow_PropagatesScannerError", Categories: "unitary", Exclusive: false, Fn: TestStatementExecutorExec_HandleRXDRow_PropagatesScannerError},
 	{Name: "TestNormalizeBindValue_SQLNullTypes", Categories: "unitary", Exclusive: false, Fn: TestNormalizeBindValue_SQLNullTypes},
@@ -752,6 +757,75 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIoac_UnmarshalNormalizesNumberLength", Categories: "unitary", Exclusive: false, Fn: TestTTIoac_UnmarshalNormalizesNumberLength},
 	{Name: "TestTTIrxd_MarshalTo_PreparedBindValue", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_PreparedBindValue},
 	{Name: "TestTTIShelf_StatementDrain", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_StatementDrain},
+
+	// Session-scoped LOB lifecycle.
+	{Name: "TestLobLocator_TemporaryID", Categories: "unitary", Exclusive: false, Fn: TestLobLocator_TemporaryID},
+	{Name: "TestLobLocator_FlagBoundaries", Categories: "unitary", Exclusive: false, Fn: TestLobLocator_FlagBoundaries},
+	{Name: "TestLobLocator_AccessState", Categories: "unitary", Exclusive: false, Fn: TestLobLocator_AccessState},
+	{Name: "TestLobFree_SharedOwners", Categories: "unitary", Exclusive: false, Fn: TestLobFree_SharedOwners},
+	{Name: "TestLobFree_UncountedOwners", Categories: "unitary", Exclusive: false, Fn: TestLobFree_UncountedOwners},
+	{Name: "TestLobFree_RejectsRetiredOwner", Categories: "unitary", Exclusive: false, Fn: TestLobFree_RejectsRetiredOwner},
+	{Name: "TestLobFree_ArrayPiggybackMarshalsWithOrdinaryFunction", Categories: "unitary", Exclusive: false, Fn: TestLobFree_ArrayPiggybackMarshalsWithOrdinaryFunction},
+	{Name: "TestLobFree_LogoffCarriesPendingFrees", Categories: "unitary", Exclusive: false, Fn: TestLobFree_LogoffCarriesPendingFrees},
+	{Name: "TestLobFree_PiggybackBatchesPendingLocators", Categories: "unitary", Exclusive: false, Fn: TestLobFree_PiggybackBatchesPendingLocators},
+	{Name: "TestLobFree_Drain", Categories: "unitary", Exclusive: false, Fn: TestLobFree_Drain},
+	{Name: "TestLobFree_QueueOverflowFailure", Categories: "unitary", Exclusive: false, Fn: TestLobFree_QueueOverflowFailure},
+	{Name: "TestLobFree_FlushFailureDiscardsFrees", Categories: "unitary", Exclusive: false, Fn: TestLobFree_FlushFailureDiscardsFrees},
+	{Name: "TestLobFree_PiggybackIsNotRestoredAfterMainResponseFailure", Categories: "unitary", Exclusive: false, Fn: TestLobFree_PiggybackIsNotRestoredAfterMainResponseFailure},
+	{Name: "TestLobFree_PiggybackPreservesExistingPiggybackOrdering", Categories: "unitary", Exclusive: false, Fn: TestLobFree_PiggybackPreservesExistingPiggybackOrdering},
+	{Name: "TestLobFree_FlushBatches", Categories: "unitary", Exclusive: false, Fn: TestLobFree_FlushBatches},
+	{Name: "TestLobFree_BuildFailureKeepsPending", Categories: "unitary", Exclusive: false, Fn: TestLobFree_BuildFailureKeepsPending},
+	{Name: "TestLobSession_RejectsNonPersistentLocators", Categories: "unitary", Exclusive: false, Fn: TestLobSession_RejectsNonPersistentLocators},
+	{Name: "TestLobSession_Retirement", Categories: "unitary", Exclusive: false, Fn: TestLobSession_Retirement},
+	{Name: "TestLobSession_CreateTemporary", Categories: "unitary", Exclusive: false, Fn: TestLobSession_CreateTemporary},
+	{Name: "TestLobSession_Dispatch", Categories: "unitary", Exclusive: false, Fn: TestLobSession_Dispatch},
+	{Name: "TestLobSession_RejectsInvalidOptions", Categories: "unitary", Exclusive: false, Fn: TestLobSession_RejectsInvalidOptions},
+	{Name: "TestConnection_CreateTemporaryLOB", Categories: "unitary", Exclusive: false, Fn: TestConnection_CreateTemporaryLOB},
+	{Name: "TestConnection_ValidateLOBHandle", Categories: "unitary", Exclusive: false, Fn: TestConnection_ValidateLOBHandle},
+	{Name: "TestConnection_LOBSessionPoolReuse", Categories: "unitary", Exclusive: false, Fn: TestConnection_LOBSessionPoolReuse},
+	{Name: "TestLobHandle_WriteAndMetadata", Categories: "unitary", Exclusive: false, Fn: TestLobHandle_WriteAndMetadata},
+	{Name: "TestLobHandle_TrimErrorHandling", Categories: "unitary", Exclusive: false, Fn: TestLobHandle_TrimErrorHandling},
+	{Name: "TestLobHandle_OpenAndCloseServerPreserveLocatorOwnership", Categories: "unitary", Exclusive: false, Fn: TestLobHandle_OpenAndCloseServerPreserveLocatorOwnership},
+	{Name: "TestLobHandle_CheckoutCleanup", Categories: "unitary", Exclusive: false, Fn: TestLobHandle_CheckoutCleanup},
+	{Name: "TestLobHandle_RejectsInvalidLocatorOperations", Categories: "unitary", Exclusive: false, Fn: TestLobHandle_RejectsInvalidLocatorOperations},
+	{Name: "TestLobHandle_ReadLocatorUpdates", Categories: "unitary", Exclusive: false, Fn: TestLobHandle_ReadLocatorUpdates},
+	{Name: "TestTTIlobPiggyback_GetMsgCode", Categories: "unitary", Exclusive: false, Fn: TestTTIlobPiggyback_GetMsgCode},
+	{Name: "TestConnection_NotifyInvalidatesLOBSession", Categories: "unitary", Exclusive: false, Fn: TestConnection_NotifyInvalidatesLOBSession},
+
+	// Typed LOB query and locator-bind coverage.
+	{Name: "TestRowsResult_StatementOwnership", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_StatementOwnership},
+	{Name: "TestRowsResult_LocatorValueSurvivesRowsNext", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_LocatorValueSurvivesRowsNext},
+	{Name: "TestRowsResult_LOBScanDestinations", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_LOBScanDestinations},
+	{Name: "TestRowsResult_TemporaryOwnership", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_TemporaryOwnership},
+	{Name: "TestRowsResult_ImplicitLOBCleanup", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_ImplicitLOBCleanup},
+	{Name: "TestRowsResult_TemporaryCleanup", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_TemporaryCleanup},
+	{Name: "TestRowsResult_ValueLOB", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_ValueLOB},
+	{Name: "TestRowsResult_DecodeRejectsInvalidLobSource", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_DecodeRejectsInvalidLobSource},
+	{Name: "TestRowsResult_RejectPartialLobRow", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_RejectPartialLobRow},
+	{Name: "TestRowsResult_DecodeNullAndEmptyLobs", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_DecodeNullAndEmptyLobs},
+	{Name: "TestRowsResult_CloseClearsBufferedRowsAndInvalidatesLob", Categories: "unitary", Exclusive: false, Fn: TestRowsResult_CloseClearsBufferedRowsAndInvalidatesLob},
+	{Name: "TestTypeDecoder_DecodeClobUsesLOBCharsetMetadata", Categories: "unitary", Exclusive: false, Fn: TestTypeDecoder_DecodeClobUsesLOBCharsetMetadata},
+	{Name: "TestStreamedLob_PrefetchedValues", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_PrefetchedValues},
+	{Name: "TestStreamedLob_RejectsInvalidSource", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_RejectsInvalidSource},
+	{Name: "TestStreamedLob_ReadRefill", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_ReadRefill},
+	{Name: "TestStreamedLob_ReadSurrogateAtChunkBoundary", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_ReadSurrogateAtChunkBoundary},
+	{Name: "TestStreamedLob_ReadRejectsEmptyRefill", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_ReadRejectsEmptyRefill},
+	{Name: "TestStreamedLob_TakeLocator", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_TakeLocator},
+	{Name: "TestStreamedLob_ValueTransferFailure", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_ValueTransferFailure},
+	{Name: "TestStreamedLob_RejectsInvalidTransfer", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_RejectsInvalidTransfer},
+	{Name: "TestStreamedLob_RejectsUnavailableSource", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_RejectsUnavailableSource},
+	{Name: "TestStreamedLob_ReadRPCFailure", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_ReadRPCFailure},
+	{Name: "TestStreamedLob_ReadFlushFailure", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_ReadFlushFailure},
+	{Name: "TestStreamedLob_ReadTerminalOracleErrorCanRetry", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_ReadTerminalOracleErrorCanRetry},
+	{Name: "TestStreamedLob_CloseDuringRead", Categories: "unitary", Exclusive: false, Fn: TestStreamedLob_CloseDuringRead},
+	{Name: "TestLobBindPipeline_CheckNamedValueAcceptsLocator", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_CheckNamedValueAcceptsLocator},
+	{Name: "TestLobBindPipeline_PrepareTypedLOBLocatorBinds", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_PrepareTypedLOBLocatorBinds},
+	{Name: "TestLobBindPipeline_RejectsInvalidLocatorMetadata", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_RejectsInvalidLocatorMetadata},
+	{Name: "TestLobBindPipeline_InvalidatesHandlesAcrossCheckouts", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_InvalidatesHandlesAcrossCheckouts},
+	{Name: "TestLobBindPipeline_PrepareLOBLocatorBindsSkipsOrdinaryValues", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_PrepareLOBLocatorBindsSkipsOrdinaryValues},
+	{Name: "TestLobBindPipeline_LocalBindErrorKeepsSession", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_LocalBindErrorKeepsSession},
+	{Name: "TestLobBindPipeline_HandleLOBBindError", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_HandleLOBBindError},
+	{Name: "TestLobBindPipeline_RejectsFreedTemporaryLocator", Categories: "unitary", Exclusive: false, Fn: TestLobBindPipeline_RejectsFreedTemporaryLocator},
 }
 
 // ArrayBasedDataBuffer is an implementation of DataBuffer for testing purposes.
@@ -1257,6 +1331,13 @@ type mockNetworkSession struct {
 	remotePort      int
 }
 
+// newTestShelf supplies the LOB state normally installed by TTC negotiation.
+func newTestShelf() *ttiShelf[common.MessageType] {
+	shelf := newShelf[common.MessageType]()
+	shelf.registerLobSession(newLobSession(shelf, newTestSessionContext()))
+	return shelf
+}
+
 // newTestConnection creates a connection without querying DBTIMEZONE. Tests that
 // exercise connection behavior independently of initialization use this helper.
 func newTestConnection(
@@ -1264,6 +1345,14 @@ func newTestConnection(
 	sessCtx *common.SessionContext,
 	ns common.NetworkSession,
 ) *connection {
+	// Some connection fixtures skip negotiation and supply only a raw shelf.
+	if shelf.getLobSession() == nil {
+		lobCtx := sessCtx
+		if lobCtx == nil {
+			lobCtx = newTestSessionContext()
+		}
+		shelf.registerLobSession(newLobSession(shelf, lobCtx))
+	}
 	conn := &connection{
 		shelf:     shelf,
 		sessCtx:   sessCtx,

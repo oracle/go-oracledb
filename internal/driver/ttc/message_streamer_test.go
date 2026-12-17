@@ -221,7 +221,7 @@ func TestMessageStreamer_QueueOverflow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	buffer := NewArrayDataBuffer(2048)
-	shelf := newShelf[common.MessageType]()
+	shelf := newTestShelf()
 	shelf.RegisterMarshaller(NewNativeMarshalEngine(buffer, common.LITTLE_ENDIAN))
 	streamer := NewMessageStreamer(shelf)
 
@@ -816,7 +816,7 @@ func TestMessageStreamer_UnmarshallError(t *testing.T) {
 func TestMessageStreamer_PullReturnsErrorForNonUnmarshallableFunction(t *testing.T) {
 	t.Parallel()
 	marshaller := newMockMarshaller()
-	shelf := newShelf[common.MessageType]()
+	shelf := newTestShelf()
 	shelf.RegisterMarshaller(marshaller)
 
 	messageRegistry := NewRegistry[common.MessageType]()

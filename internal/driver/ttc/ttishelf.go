@@ -46,6 +46,7 @@ import (
 
 	internalCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	common "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	internallob "github.com/oracle/go-oracledb/v26/internal/lob"
 	"github.com/oracle/go-oracledb/v26/oracle/errors"
 	"github.com/oracle/go-oracledb/v26/oracle/providers"
 )
@@ -76,6 +77,7 @@ type ttiShelf[T any] struct {
 	_serverTimeZoneDurationSet bool
 	_eventService              *eventService
 	_validatorRegistry         internalCommon.Registry[stateValidator]
+	_lobSession                *lobSession
 }
 
 // newShelf creates a new TTC shelf wrapping a fresh common.Shelf[T].
@@ -274,4 +276,29 @@ func (s *ttiShelf[T]) AddStatement(statement *Statement) {
 //	statement the statement to be removed
 func (s *ttiShelf[T]) RemoveStatement(statement *Statement) {
 	delete(s._statements, statement)
+}
+
+// registerLobSession installs the initial LOB session or its replacement on pool reuse.
+func (s *ttiShelf[T]) registerLobSession(session *lobSession) {
+	s._lobSession = session
+}
+
+// getLobSession returns the connection's LOB session, or nil before registration.
+func (s *ttiShelf[T]) getLobSession() *lobSession {
+	return s._lobSession
+}
+
+// lobHandleForSession checks the handle's immutable session identity.
+// The caller checks handle state with HandleLive or locatorSnapshot.
+func (s *ttiShelf[T]) lobHandleForSession(value internallob.LOBHandle) (*lobHandle, error) {
+	handle, _ := value.(*lobHandle)
+	switch {
+	case handle == nil || handle.session == nil:
+		return nil, internalCommon.NewOracleError(errors.InvalidLobSource, nil, "missing LOB handle")
+	case !handle.session.Active():
+		return nil, internalCommon.NewOracleError(errors.LobValueInvalidated, nil, "LOB session ended")
+	case handle.session != s.getLobSession():
+		return nil, internalCommon.NewOracleError(errors.InvalidLobSource, nil, "LOB locator connection")
+	}
+	return handle, nil
 }

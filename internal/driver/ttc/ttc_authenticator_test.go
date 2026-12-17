@@ -96,7 +96,7 @@ func newAuthTestShelf(bufSize int) (*ttiShelf[driverCommon.MessageType], *Messag
 	buf := NewArrayDataBuffer(bufSize)
 	mar := NewMarshalEngine(buf, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
 
-	shelf := newShelf[driverCommon.MessageType]()
+	shelf := newTestShelf()
 	shelf.RegisterMarshaller(mar)
 
 	// Function registry for TTIFUN implementors used by the authenticator.

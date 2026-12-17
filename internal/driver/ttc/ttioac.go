@@ -268,6 +268,29 @@ func newTTIOacLongRawDefine(_ columnContext, _ driverCommon.UB4) driverCommon.Ma
 	return oac
 }
 
+// newTTIOacBlobBind creates an OAC descriptor for BLOB locator binds.
+func newTTIOacBlobBind() driverCommon.Marshallable {
+	oac := newTTIoac(DtyBlob, max_lob_length)
+	// BLOBs are binary and do not carry character-set metadata.
+	oac.characterSetID = 0
+	oac.characterSetForm = 0
+	return oac
+}
+
+// newTTIOacClobBind creates a CLOB bind descriptor with the AL32UTF8 defaults.
+func newTTIOacClobBind() driverCommon.Marshallable {
+	return newTTIoac(DtyClob, max_lob_length)
+}
+
+// newTTIOacNClobBind creates an NCLOB bind descriptor using AL16UTF16.
+// NCLOB shares the CLOB TTC datatype code and uses the national character form.
+func newTTIOacNClobBind() driverCommon.Marshallable {
+	oac := newTTIoac(DtyClob, max_lob_length)
+	oac.characterSetID = al16Utf16CharSet
+	oac.characterSetForm = FormNChar
+	return oac
+}
+
 // newTTIOacNull creates an OAC descriptor for null bind values using the driver's null placeholder length.
 func newTTIOacNull() driverCommon.Marshallable {
 	return newTTIoac(DtyVCS, converters.MaxNullLength)

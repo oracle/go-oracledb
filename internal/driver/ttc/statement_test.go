@@ -222,7 +222,7 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 func TestStatementExecutorExecRunExecReturnsPullCancellation(t *testing.T) {
 	t.Parallel()
 	mockStr := &mockStreamer{pullErr: context.Canceled}
-	shelf := newShelf[driverCommon.MessageType]()
+	shelf := newTestShelf()
 	shelf.RegisterMessageStreamer(mockStr)
 	cancelExecutionCalled := false
 	shelf.registerCancelExecution(func(ctx context.Context) error {
@@ -246,7 +246,7 @@ func TestStatementExecutorExecRunExecReturnsPullCancellation(t *testing.T) {
 func TestStatementExecutorSelectRunQueryReturnsPullCancellation(t *testing.T) {
 	t.Parallel()
 	mockStr := &mockStreamer{pullErr: context.Canceled}
-	shelf := newShelf[driverCommon.MessageType]()
+	shelf := newTestShelf()
 	shelf.RegisterMessageStreamer(mockStr)
 	cancelExecutionCalled := false
 	shelf.registerCancelExecution(func(ctx context.Context) error {

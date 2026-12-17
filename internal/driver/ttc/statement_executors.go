@@ -241,9 +241,18 @@ func (e *refCursorExecutor) Fetch(ctx context.Context, rows *ttcRowsRefCursor) e
 	// The statement is already executed, the next operation is fetch only.
 	e.selectExecutor.opts = fetchRows | noPLSQLMode
 	e.selectExecutor.al8i4 = buildAl8i4(_maxfetchSize, true, 0, 0)
-	// Create an OALL8 message with the cursor ID.
+	// LOB decoders expect prefetch metadata even when the payload is empty.
+	// Define these cursors just as a SELECT would before its first fetch.
+	config := executionMessageConfig{functionType: oAll8}
+	for _, column := range e.selectExecutor.resultMetadata.columns {
+		if column.DataType == DtyBlob || column.DataType == DtyClob {
+			e.selectExecutor.opts |= defineColumnsProvided
+			config.defineOACs = e.selectExecutor.buildDefineOACs()
+			break
+		}
+	}
 	messages, err := e.selectExecutor.createMessages(
-		&qualifiedSQLStatement{cursorID: e.cursorID}, nil, executionMessageConfig{functionType: oAll8},
+		&qualifiedSQLStatement{cursorID: e.cursorID}, nil, config,
 	)
 	if err != nil {
 		return common.NewOracleError(oracleErrors.RunQueryError, err, "create-messages")
@@ -255,6 +264,7 @@ func (e *refCursorExecutor) Fetch(ctx context.Context, rows *ttcRowsRefCursor) e
 	}
 	if state != nil && state.rows != nil {
 		rows.rowData = state.rows.rowData
+		rows.temporaryLOBs = state.rows.temporaryLOBs
 		rows.numOfRows = state.rows.numOfRows
 	}
 	return nil
@@ -296,6 +306,14 @@ type runExecResult struct {
 	cursorID     driverCommon.SB4
 	result       driver.Result
 	implicitRows []*ttcRowsRefCursor
+}
+
+// freePrefetchedLOBs accounts for shared locators across all prefetched
+// results before releasing them, even if one locator was invalid.
+func (r *runExecResult) freePrefetchedLOBs() error {
+	err := retainPrefetchedLOBs(r.implicitRows)
+	releaseImplicitLOBs(r.implicitRows)
+	return err
 }
 
 // initializeImplicitResultRows attaches REF CURSORs decoded by TTIIMPLRES to
@@ -886,8 +904,11 @@ func (e *statementProcessor) needToSendOACs(currentOacs []driverCommon.Marshalla
 		return true
 	}
 	for position := 0; position < len(currentOacs); position++ {
-		if e.previousOacs[position].(*tTIoac).dataType != currentOacs[position].(*tTIoac).dataType ||
-			e.previousOacs[position].(*tTIoac).maxLength < currentOacs[position].(*tTIoac).maxLength {
+		previous := e.previousOacs[position].(*tTIoac)
+		current := currentOacs[position].(*tTIoac)
+		if previous.dataType != current.dataType || previous.maxLength < current.maxLength ||
+			(current.dataType == driverCommon.UB1(DtyClob) &&
+				(previous.characterSetForm != current.characterSetForm || previous.characterSetID != current.characterSetID)) {
 			return true
 		}
 	}
@@ -918,12 +939,12 @@ func (e *statementProcessor) getMaxLengthForOac(position int, currLength int) dr
 // queryRunState, registers callbacks that capture that state, and returns the
 // completed state so QueryContext can inspect or return its rows. Fatal errors
 // return a nil state; NoDataFound retains state because it marks end-of-fetch.
-func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []driverCommon.Message[driverCommon.MessageType]) (*queryRunState, driverCommon.SB4, error) {
+func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []driverCommon.Message[driverCommon.MessageType]) (_ *queryRunState, _ driverCommon.SB4, err error) {
 	message := messages[0]
 	bindMessages := messages[1:]
 	e.logger.Fine("runQuery: start", "msgCode", message.GetMsgCode())
-	var err error
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
+	defer func() { handleLOBBindError(e.shelf, bindMessages, err) }()
 
 	if err = stmr.Push(ctx, message); err != nil {
 		// map push failure -> OGD-00053 RunQueryError("push")
@@ -1009,6 +1030,16 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 	e.logger.Fine("runQuery: End of function")
 	if state.rows != nil {
 		state.rows.numOfRows = len(state.rows.rowData)
+		lobErr := state.rows.retainTemporaryLOBs()
+		if err != nil && !isNoDataFoundError(err) {
+			_ = state.rows.Close()
+		} else if lobErr != nil {
+			_ = state.rows.Close()
+			// The bind exchange completed successfully. The deferred bind
+			// error handler must not abandon the session for a local row error.
+			bindMessages = nil
+			return nil, -1, lobErr
+		}
 	}
 	return state, returnedCursorID, err
 }
@@ -1062,6 +1093,9 @@ func (e *statementExecutorPlSql) ExecContext(ctx context.Context, query *qualifi
 		return nil, err
 	}
 	query.cursorID = execResult.cursorID
+	if err := execResult.freePrefetchedLOBs(); err != nil {
+		return nil, err
+	}
 	return execResult.result, nil
 }
 
@@ -1142,7 +1176,7 @@ Returns:
     implicit REF CURSOR result sets.
   - error: non-nil if sending, receiving, or processing the execution fails.
 */
-func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCommon.Message[driverCommon.MessageType]) (*runExecResult, error) {
+func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCommon.Message[driverCommon.MessageType]) (_ *runExecResult, err error) {
 	message := messages[0]
 	bindMessages := messages[1:]
 	var rowsAffected int64
@@ -1150,6 +1184,13 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 	e.logger.Finest("runExec: start", "msg", message)
 	e.logger.Finest("runExec: start", "binds", bindMessages)
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
+	defer func() {
+		if err != nil {
+			// Preserve the execution error if a prefetched locator is also invalid.
+			_ = execResult.freePrefetchedLOBs()
+			handleLOBBindError(e.shelf, bindMessages, err)
+		}
+	}()
 
 	if err := stmr.Push(ctx, message); err != nil {
 		e.logger.Error("runExec: Push failed", "error", err, "stage", "push", "msgCode", message.GetMsgCode())

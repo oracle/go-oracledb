@@ -55,7 +55,7 @@ const (
 
 var (
 	nclobExpectedString = strings.Repeat(nclobTestPhrase, 10)
-	nclobReadNumChars   = driverCommon.UB8(32523) //common.UB8(len([]rune(nclobExpectedString)))
+	nclobReadNumChars   = driverCommon.UB8(32523)
 )
 
 const nclobReadIsNCLOB = true
@@ -78,15 +78,13 @@ func TestClobExecutor_ReadNCLOB(t *testing.T) {
 		t.Fatalf("expected read to return a positive amount")
 	}
 	decoded := string(payload)
-	// Update once NCLOB response payload is available.
-	// Skip the first five characters rather than five bytes so multi-byte runes are
-	// handled correctly when slicing the expected NCLOB payload.
-	expectedRunes := []rune(nclobExpectedString)
-	expected := string(expectedRunes[5:])
+	// The captured response starts after five single-unit Japanese characters.
+	expectedRunes := []rune(nclobExpectedString)[nclobReadOffset-1:]
+	expected := string(expectedRunes)
 	if decoded != expected {
 		t.Fatalf("decoded payload mismatch:\n got: %q\nwant: %q", decoded, expected)
 	}
-	if wantLogical := driverCommon.UB8(lobCharacterUnits([]rune(expected))); logical != wantLogical {
+	if wantLogical := driverCommon.UB8(len(utf16.Encode(expectedRunes))); logical != wantLogical {
 		t.Fatalf("logical units = %d, want %d", logical, wantLogical)
 	}
 
@@ -121,14 +119,12 @@ func TestClobExecutor_WriteNCLOB(t *testing.T) {
 	}
 
 	lobExec := newClobExecutorWithShelf(shelf, newTestSessionContext())
-	inputRunes := []rune(nclobExpectedString)
-
-	written, err := lobExec.write(ctx, newLocator(locator, driverCommon.UB8(1)), true, inputRunes, len(inputRunes))
+	written, err := lobExec.write(ctx, newLocator(locator, driverCommon.UB8(1)), true, []byte(nclobExpectedString))
 	if err != nil {
 		t.Fatalf("Write failed: %v", err)
 	}
 
-	expectedCodeUnits := len(utf16.Encode(inputRunes))
+	expectedCodeUnits := len(utf16.Encode([]rune(nclobExpectedString)))
 	if written != driverCommon.UB8(expectedCodeUnits) {
 		t.Fatalf("unexpected written amount: got %d want %d", written, expectedCodeUnits)
 	}

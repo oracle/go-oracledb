@@ -41,17 +41,17 @@ package ttc
 import (
 	"context"
 	"log/slog"
+	"math"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
-// tTIlob is the TTIFUN wrapper emitted for OLOBOPS requests.
-//
-// It combines a generic TTIFUN header with per-request LOB metadata so the
-// marshalling layer can stream OLOBOPS invocations to the database.
+// tTIlob carries an OLOBOPS request as a standalone TTC function (TTIFUN)
+// or as a piggyback (TTIPFN) on another request.
 type tTIlob struct {
+	messageType driverCommon.MessageType
 	// header is the TTC-compatible envelope that emits the oLobOps function
 	// metadata.
 	header driverCommon.Marshallable
@@ -67,8 +67,28 @@ type tTIlob struct {
 // Returns:
 //   - *tTIlob: message with a TTIFUN header targeting the oLobOps function.
 func newTTIlob() driverCommon.Message[driverCommon.MessageType] {
+	return newTTIlobWithMessageType(TTIFUN)
+}
+
+// newTTIlobPiggyback creates an OLOBOPS message carried by another TTC function.
+//
+// Returns:
+//   - *tTIlob: OLOBOPS message with a TTIPFN envelope.
+func newTTIlobPiggyback() *tTIlob {
+	return newTTIlobWithMessageType(TTIPFN)
+}
+
+// newTTIlobWithMessageType creates an OLOBOPS message with the given envelope.
+//
+// Parameters:
+//   - messageType: TTIFUN for a standalone request or TTIPFN for a piggyback.
+//
+// Returns:
+//   - *tTIlob: OLOBOPS message ready to receive a definition.
+func newTTIlobWithMessageType(messageType driverCommon.MessageType) *tTIlob {
 	return &tTIlob{
-		header: &ttiFunHeader18{ttiFunHeader: &ttiFunHeader{_funcType: oLobOps}},
+		messageType: messageType,
+		header:      &ttiFunHeader18{ttiFunHeader: &ttiFunHeader{_funcType: oLobOps}},
 	}
 }
 
@@ -76,13 +96,10 @@ func newTTIlob() driverCommon.Message[driverCommon.MessageType] {
 // marshalling.
 //
 // Parameters:
-//   - lobDef (*lobDefinition): execution metadata describing source/destination
-//     locators, offsets, and buffers. The pointer must be non-nil;
+//   - lobDef: execution metadata describing locators, offsets, and buffers.
 //
-// Error:
-//
-//		passing a nil definition returns an InvalidLOBBuffer oracle error indicating the
-//	    definition is missing.
+// Returns:
+//   - error: InvalidLOBBuffer if lobDef is nil.
 func (m *tTIlob) SetDefinition(lobDef *lobDefinition) error {
 	if lobDef == nil {
 		common.Odl.Error("TTILob.SetDefinition: nil lobDefinition provided")
@@ -93,13 +110,12 @@ func (m *tTIlob) SetDefinition(lobDef *lobDefinition) error {
 	return nil
 }
 
-// GetMsgCode reports the TTC message identifier associated with TTIFUN
-// envelopes.
+// GetMsgCode reports the outer TTC message identifier for this OLOBOPS payload.
 //
 // Returns:
-//   - common.MessageType: TTIFUN, indicating a function wrapper message.
+//   - driverCommon.MessageType: TTIFUN for an ordinary function or TTIPFN for a piggyback.
 func (m *tTIlob) GetMsgCode() driverCommon.MessageType {
-	return TTIFUN
+	return m.messageType
 }
 
 // GetFuncCode exposes the TTC function opcode emitted for this message.
@@ -255,7 +271,7 @@ func (m *tTIlob) MarshalTo(ctx context.Context, engine driverCommon.Marshaller) 
 
 	sourceOffset := driverCommon.UB8(0)
 	if src := m.lobPayloadDefinition.getSourceLocator(); src != nil {
-		sourceOffset = src.getOffset()
+		sourceOffset = src.offset
 	}
 
 	if err := engine.MarshalUB8(ctx, sourceOffset); err != nil {
@@ -269,7 +285,7 @@ func (m *tTIlob) MarshalTo(ctx context.Context, engine driverCommon.Marshaller) 
 
 	destinationOffset := driverCommon.UB8(0)
 	if dst := m.lobPayloadDefinition.getDestinationLocator(); dst != nil {
-		destinationOffset = dst.getOffset()
+		destinationOffset = dst.offset
 	}
 
 	if err := engine.MarshalUB8(ctx, destinationOffset); err != nil {
@@ -446,4 +462,32 @@ func (m *tTIlob) _marshalPointer(ctx context.Context, engine driverCommon.Marsha
 		return common.NewOracleError(oracleErrors.FailMarshal, err, TTCMsgTypeDescription[m.GetMsgCode()])
 	}
 	return nil
+}
+
+// newLobFreePiggyback encodes one TTC array-free message for a batch of locators.
+func newLobFreePiggyback(frees []*tempLOB) (*tTIlob, error) {
+	// OLOBOPS encodes the payload size as a signed 32-bit integer.
+	payloadBytes := 0
+	for _, entry := range frees {
+		loc := entry.freeLocator
+		if len(loc) > math.MaxInt32-payloadBytes {
+			return nil, common.NewOracleError(
+				oracleErrors.InvalidLOBBuffer, nil, "temporary-lob-free", "lob", "array-free payload too large",
+			)
+		}
+		payloadBytes += len(loc)
+	}
+	payload := make(driverCommon.B1Array, 0, payloadBytes)
+	for _, entry := range frees {
+		payload = append(payload, entry.freeLocator...)
+	}
+	piggyback := newTTIlobPiggyback()
+	err := piggyback.SetDefinition(&lobDefinition{
+		sourceLocator: newLocator(payload, 0),
+		operation:     kplobArrayTmpFree,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return piggyback, nil
 }
