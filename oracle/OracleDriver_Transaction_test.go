@@ -235,14 +235,14 @@ func TestRollbackThroughContextServerSleep(t *testing.T) {
 		t.Fatalf("Is context error")
 	}
 	if err == nil {
-		t.Fatalf("Expected error ORA-01013")
+		t.Fatalf("Expected error " + UserRequestCancelErrorCode)
 	}
 	sqlError, ok := err.(oracleErrors.SQLError)
 	if !ok {
 		t.Fatalf("Error should be SQLError, but was %v", err)
 	}
-	if sqlError.ErrorCode() != "ORA-01013" {
-		t.Fatalf("Error code should be %s, but was %s, %v", "ORA-01013", sqlError.ErrorCode(), err)
+	if sqlError.ErrorCode() != UserRequestCancelErrorCode {
+		t.Fatalf("Error code should be %s, but was %s, %v", UserRequestCancelErrorCode, sqlError.ErrorCode(), err)
 	}
 
 	// After the transaction is rolled back the line inserted above should not be

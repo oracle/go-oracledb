@@ -41,7 +41,6 @@ package ttc
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -119,8 +118,8 @@ func (p *tTIrxh) UnmarshalFrom(ctx context.Context, mar driverCommon.Marshaller)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[p.GetMsgCode()])
 	}
 
-	if common.Odl.Enabled(common.BackgroundContext, slog.LevelDebug) {
-		common.Odl.Debug("TTIrxh: fully unmarshalled", "struct", fmt.Sprintf("%+v", p))
+	if common.Odl.Enabled(common.BackgroundContext, common.OlFine) {
+		common.Odl.Fine("TTIrxh: fully unmarshalled", "struct", fmt.Sprintf("%+v", p))
 	}
 	return nil
 }
