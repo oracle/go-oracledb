@@ -64,10 +64,10 @@ type OracleDriverProperties struct {
 	// When enabled, SQL NULL values are returned as nil. When disabled, legacy
 	// or type-specific zero-value handling may be used depending on the decoder.
 	StrictNullValueHandling bool `default:"true" help:"if true, NULLs column values are returned as nil"`
-	// DefaultLobPrefetchSize sets the default amount of LOB data, in bytes, to
-	// prefetch when reading LOB columns.
+	// DefaultLobPrefetchSize sets the default LOB prefetch count in bytes for
+	// BLOBs and UTF-16 code units for CLOBs and NCLOBs.
 	//
-	// The default is 32 MiB.
+	// The default count is 33,554,432.
 	DefaultLobPrefetchSize int `default:"33554432" validator:"validateZeroOrPositive"  help:"default prefetch size"`
 	// StatementCancellationTimeout sets the timeout, in seconds, for cancelling
 	// a statement after its context is cancelled.

@@ -40,13 +40,16 @@ package ttc
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	internallob "github.com/oracle/go-oracledb/v26/internal/lob"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -68,52 +71,29 @@ type lobCharacterSetPolicy struct {
 // bytesPerUTF16CodeUnit is the number of bytes consumed by a UTF-16 code unit.
 const bytesPerUTF16CodeUnit = 2
 
-// lobCharacterUnits returns Oracle's logical unit count for CLOB and NCLOB
-// LOB operations. Oracle defines their offsets and amounts in UCS-2 units for
-// every database and national character set. Supplementary characters therefore
-// occupy two units, just as they do in UTF-16.
-func lobCharacterUnits(runes []rune) int {
-	units := len(runes)
-	for _, r := range runes {
-		if r >= 0x10000 && r <= utf8.MaxRune {
-			units++
-		}
-	}
-	return units
-}
+// clobWriteBufferSize fits a full public write chunk. ASCII expands to two
+// bytes per UTF-8 input byte, which is the largest UTF-16 output for that chunk.
+const clobWriteBufferSize = bytesPerUTF16CodeUnit * internallob.DefaultBlobLobChunkBytes
+
+// clobWriteBuffers reuses wire storage across CLOB and NCLOB write requests.
+var clobWriteBuffers = sync.Pool{New: func() any { return new([clobWriteBufferSize]byte) }}
 
 // boundedClobReadAmount converts a public refill request to a safe CLOB
 // character request.
 //
 // Parameters:
-//   - requested: requested refill capacity in bytes.
+//   - requested: requested refill capacity in UTF-16 code units.
 //
 // Returns:
 //   - driverCommon.UB8: character amount capped at the driver's CLOB read
 //     limit. A supplementary code point can require four bytes in both TTC
 //     UTF-16 and returned UTF-8.
 func boundedClobReadAmount(requested driverCommon.UB8) driverCommon.UB8 {
-	maximum := driverCommon.UB8(DefaultCharacterLobChunkChars)
+	maximum := driverCommon.UB8(internallob.DefaultCharacterLobChunkChars)
 	if requested > maximum {
 		return maximum
 	}
 	return requested
-}
-
-// logicalAmount returns the Oracle locator offset units represented by runes.
-// Oracle defines CLOB and NCLOB LOB-operation offsets and amounts in UCS-2
-// units, independent of their database or national character-set encodings.
-// It is used by streamed binds to verify each TTIRPA acknowledgement before
-// advancing a locator offset.
-//
-// Parameters:
-//   - runes: Unicode code points whose locator offset units are required.
-//
-// Returns:
-//   - driverCommon.UB8: Oracle offset units for runes.
-//   - error: always nil.
-func (c *clobExecutor) logicalAmount(runes []rune) (driverCommon.UB8, error) {
-	return driverCommon.UB8(lobCharacterUnits(runes)), nil
 }
 
 // newClobExecutor wires a clobExecutor with the default base executor. The
@@ -222,24 +202,22 @@ func (c *clobExecutor) createTemporaryLob(ctx context.Context, cache bool, durat
 	return def.sourceLocator.locatorBytes, nil
 }
 
-// write mirrors the database CLOB write path, converting characters according
-// to the current LOB character-set policy before delegating to the shared
-// lobExecutor write helper.
+// write converts CLOB and NCLOB input directly to UTF-16 in the locator's
+// byte order, then sends the encoded bytes through the shared LOB executor.
 //
 // Parameters:
 //   - ctx: request-scoped context for cancellation and deadlines.
 //   - locator: destination locator to write into.
 //   - isNCLOB: indicates whether the locator represents an NCLOB.
-//   - inBuffer: rune slice containing source characters to write.
-//   - numChars: number of characters to write from the buffer.
+//   - inBuffer: UTF-8 bytes to write.
 //
 // Returns:
-//   - driverCommon.UB8: number of characters reported written to the LOB.
+//   - driverCommon.UB8: number of UTF-16 code units reported written to the LOB.
 //   - error: nil on success.
 //
 // Errors:
 //   - Propagates validation failures from validateLobOperation.
-//   - Returns conversion-related errors when byte buffer sizing or encoding fails.
+//   - Returns InvalidLOBBuffer for malformed UTF-8.
 //   - Propagates execution errors from the underlying lobExecutor.
 //
 // Assumptions:
@@ -250,8 +228,7 @@ func (c *clobExecutor) write(
 	ctx context.Context,
 	lobLocator *locator,
 	isNCLOB bool,
-	inBuffer []rune,
-	numChars int,
+	inBuffer []byte,
 ) (driverCommon.UB8, error) {
 	// validateLobOperation ensures mutating operations honor locator capabilities.
 	if err := validateLobOperation(lobLocator, kplobWrite); err != nil {
@@ -261,63 +238,37 @@ func (c *clobExecutor) write(
 		return 0, err
 	}
 
-	// first see if variable length character set.
-	// Temporary CLOB locators do not reliably carry the variable-width flag
-	// before their first write. For database CLOBs, use the configured driver
-	// character-set policy; NCLOB retains locator-derived AL16UTF16 semantics.
-	varWidthChar := lobLocator.isLobCharsetVariableWidth()
-	if !isNCLOB && c.policy.driverCS == al32Utf8CharSet {
-		varWidthChar = true
-	}
-	littleEndian := lobLocator.isLobCharsetLittleEndian()
-
-	// Estimate byte buffer size based on the requested characters.
-	byteBufferSize := getByteBufferSizeForConversion(varWidthChar, numChars)
-	binaryWriteBuffer := make([]byte, byteBufferSize)
-
-	bytesConverted, codeUnits, _ := c.encodeLobCharPayload(
-		inBuffer,
-		0,
-		numChars,
-		binaryWriteBuffer,
-		varWidthChar,
-		littleEndian,
-	)
-	if bytesConverted < 0 {
-		err := common.NewOracleError(
-			oracleErrors.InvalidLOBBuffer,
-			nil,
-			"write",
-			"clob",
-			"character encoding failed",
-		)
-		common.Odl.Error("clobExecutor.write: encodeLobCharPayload failed",
-			"error", err,
-			"isNCLOB", isNCLOB,
-		)
-		return 0, err
+	scratch := clobWriteBuffers.Get().(*[clobWriteBufferSize]byte)
+	wire, valid := appendLobUTF16(scratch[:0], inBuffer, lobLocator.isLobCharsetLittleEndian())
+	if !valid {
+		clobWriteBuffers.Put(scratch)
+		lobKind := "CLOB"
+		if isNCLOB {
+			lobKind = "NCLOB"
+		}
+		return 0, common.NewOracleError(oracleErrors.InvalidLOBBuffer, nil, "write", lobKind, "invalid UTF-8")
 	}
 
 	// Oracle defines CLOB and NCLOB LOB-operation amounts in UCS-2 units,
 	// independent of the negotiated character set and payload encoding.
-	lobAmt := driverCommon.UB8(codeUnits)
+	lobAmt := driverCommon.UB8(len(wire) / bytesPerUTF16CodeUnit)
 
-	writeBuffer := driverCommon.B1Array(binaryWriteBuffer[:bytesConverted])
 	def := newLobDefinitionForWriteOperation(lobLocator, lobAmt)
-	def.sendLobAmt = true
 
 	if common.Odl.Enabled(ctx, slog.LevelDebug) {
 		common.Odl.Debug(
 			"clobExecutor.write: prepared definition",
 			"offset", lobLocator.offset,
 			"isNCLOB", isNCLOB,
-			"bytesConverted", bytesConverted,
+			"bytesConverted", len(wire),
 			"lobAmt", lobAmt,
 			"sendLobAmt", true,
 		)
 	}
 
-	if err := c.lobExecutor.executeWrite(ctx, def, writeBuffer); err != nil {
+	if err := c.lobExecutor.executeWrite(ctx, def, wire); err != nil {
+		// A failed flush can leave TTILOBD queued with a reference to wire.
+		// Keep that buffer out of the pool so another write cannot overwrite it.
 		common.Odl.Error("clobExecutor.write: executeWrite failed",
 			"error", err,
 			"offset", lobLocator.offset,
@@ -326,6 +277,7 @@ func (c *clobExecutor) write(
 		)
 		return 0, err
 	}
+	clobWriteBuffers.Put(scratch)
 
 	if common.Odl.Enabled(ctx, slog.LevelDebug) {
 		common.Odl.Debug(
@@ -374,7 +326,7 @@ func (c *clobExecutor) write(
 //
 // Errors:
 //   - Propagates read errors from the underlying lobExecutor.
-//   - Propagates conversion errors from decodeLobCharPayload.
+//   - Propagates decoding errors from decodeReadPayload.
 func (c *clobExecutor) read(
 	ctx context.Context,
 	lobLocator *locator,
@@ -427,7 +379,7 @@ func (c *clobExecutor) read(
 		true,
 	)
 	if err != nil {
-		common.Odl.Error("clobExecutor.read: decodeLobCharPayload failed",
+		common.Odl.Error("clobExecutor.read: payload decoding failed",
 			"error", err,
 			"bytesTransferred", bytesTransferred,
 			"isNCLOB", isNCLOB,
@@ -520,7 +472,7 @@ func (c *clobExecutor) read(
 //   - allowTrailingHighSurrogate: whether a final high surrogate may be returned as carry.
 //
 // Returns:
-//   - []byte: decoded UTF-8 payload.
+//   - []byte: UTF-8 payload. When the input is UTF-8, this is the input slice.
 //   - driverCommon.UB8: Oracle UTF-16 logical-unit count for this payload.
 //   - uint16: trailing high surrogate to carry into the next read, or zero.
 //   - error: decoding error, including malformed or incomplete character data.
@@ -551,7 +503,15 @@ func (c *clobExecutor) decodeReadPayload(
 		return nil, 0, 0, nil
 	}
 	variableWidth := lobLocator.isLobCharsetVariableWidth()
-	if prefixHighSurrogate != 0 && !variableWidth && !isNCLOB {
+	if variableWidth || isNCLOB {
+		return decodeUTF16Payload(
+			payload,
+			lobLocator.isLobCharsetLittleEndian(),
+			prefixHighSurrogate,
+			allowTrailingHighSurrogate,
+		)
+	}
+	if prefixHighSurrogate != 0 {
 		// A carried UTF-16 surrogate is only valid for UTF-16 encoded payloads.
 		err := common.NewOracleError(
 			oracleErrors.InvalidLOBBuffer,
@@ -568,42 +528,27 @@ func (c *clobExecutor) decodeReadPayload(
 		)
 		return nil, 0, 0, err
 	}
-	if !variableWidth && !isNCLOB && !utf8.Valid(payload) {
-		// Reject malformed UTF-8 before decoding can replace invalid bytes.
-		err := common.NewOracleError(
-			oracleErrors.InvalidLOBBuffer,
-			nil,
-			"read",
-			"clob",
-			"invalid UTF-8 payload",
-		)
-		common.Odl.Error("clobExecutor.decodeReadPayload: invalid UTF-8 payload",
-			"payloadBytes", len(payload),
-			"error", err,
-		)
-		return nil, 0, 0, err
+	var logical driverCommon.UB8
+	for remaining := payload; len(remaining) > 0; {
+		r, size := utf8.DecodeRune(remaining)
+		if r == utf8.RuneError && size == 1 {
+			err := common.NewOracleError(
+				oracleErrors.InvalidLOBBuffer,
+				nil,
+				"read",
+				"clob",
+				"invalid UTF-8 payload",
+			)
+			common.Odl.Error("clobExecutor.decodeReadPayload: invalid UTF-8 payload",
+				"payloadBytes", len(payload),
+				"error", err,
+			)
+			return nil, 0, 0, err
+		}
+		logical += driverCommon.UB8(utf16.RuneLen(r))
+		remaining = remaining[size:]
 	}
-	if variableWidth || isNCLOB {
-		return decodeUTF16Payload(
-			payload,
-			lobLocator.isLobCharsetLittleEndian(),
-			prefixHighSurrogate,
-			allowTrailingHighSurrogate,
-		)
-	}
-	runes := make([]rune, len(payload))
-	decoded, err := c.decodeLobCharPayload(payload, runes, 0, variableWidth, isNCLOB, lobLocator.isLobCharsetLittleEndian())
-	if err != nil {
-		common.Odl.Error("clobExecutor.decodeReadPayload: character payload decode failed",
-			"payloadBytes", len(payload),
-			"isNCLOB", isNCLOB,
-			"variableWidth", variableWidth,
-			"error", err,
-		)
-		return nil, 0, 0, err
-	}
-	runes = runes[:decoded]
-	return []byte(string(runes)), driverCommon.UB8(lobCharacterUnits(runes)), 0, nil
+	return payload, logical, 0, nil
 }
 
 // decodeUTF16Payload decodes a UTF-16 payload while optionally joining a high
@@ -668,7 +613,8 @@ func decodeUTF16Payload(
 		nextHighSurrogate = units[len(units)-1]
 		units = units[:len(units)-1]
 	}
-	if err := validateCompleteUTF16Units(units); err != nil {
+	byteLen, err := utf8LenOfUTF16(units)
+	if err != nil {
 		// Any unpaired surrogate left after handling the optional carry is invalid.
 		common.Odl.Error("clobExecutor.decodeUTF16Payload: incomplete surrogate pair",
 			"payloadUnits", len(units),
@@ -677,7 +623,16 @@ func decodeUTF16Payload(
 		)
 		return nil, 0, 0, err
 	}
-	return []byte(string(utf16.Decode(units))), logical, nextHighSurrogate, nil
+	output := make([]byte, 0, byteLen)
+	for i := 0; i < len(units); i++ {
+		r := rune(units[i])
+		if isUTF16HighSurrogate(units[i]) {
+			r = utf16.DecodeRune(r, rune(units[i+1]))
+			i++
+		}
+		output = utf8.AppendRune(output, r)
+	}
+	return output, logical, nextHighSurrogate, nil
 }
 
 // isUTF16HighSurrogate reports whether unit is in the UTF-16 high-surrogate range.
@@ -716,23 +671,19 @@ func validateCompleteUTF16Payload(payload []byte, littleEndian bool) error {
 	if err != nil {
 		return err
 	}
-	return validateCompleteUTF16Units(units)
+	_, err = utf8LenOfUTF16(units)
+	return err
 }
 
-// validateCompleteUTF16Units rejects unpaired high or low surrogates in units.
-//
-// Parameters:
-//   - units: UTF-16 code units to validate.
-//
-// Returns:
-//   - error: an invalid-LOB-buffer error if a surrogate is unpaired; otherwise nil.
-func validateCompleteUTF16Units(units []uint16) error {
+// utf8LenOfUTF16 validates the surrogate pairs and returns the encoded UTF-8 length.
+func utf8LenOfUTF16(units []uint16) (int, error) {
+	var byteLen int
 	for index := 0; index < len(units); index++ {
 		unit := units[index]
 		switch {
 		case isUTF16HighSurrogate(unit):
 			if index+1 >= len(units) || !isUTF16LowSurrogate(units[index+1]) {
-				return common.NewOracleError(
+				return 0, common.NewOracleError(
 					oracleErrors.InvalidLOBBuffer,
 					nil,
 					"read",
@@ -740,27 +691,25 @@ func validateCompleteUTF16Units(units []uint16) error {
 					"invalid UTF-16 surrogate pair",
 				)
 			}
+			byteLen += utf8.UTFMax
 			index++
 		case isUTF16LowSurrogate(unit):
-			return common.NewOracleError(
+			return 0, common.NewOracleError(
 				oracleErrors.InvalidLOBBuffer,
 				nil,
 				"read",
 				"clob",
 				"invalid UTF-16 surrogate pair",
 			)
+		default:
+			byteLen += utf8.RuneLen(rune(unit))
 		}
 	}
-	return nil
+	return byteLen, nil
 }
 
-// getByteBufferSizeForConversion calculates the byte buffer size required for TTC conversions.
-//
-// Description:
-//
-//	The current TTC conversion paths encode both variable-width and fixed-width locator payloads
-//	as UTF-16 code units. A supplementary Unicode code point requires a surrogate pair, so every
-//	requested rune needs capacity for as many as two two-byte code units.
+// getByteBufferSizeForConversion sizes the TTC character LOB read buffer.
+// A supplementary rune may require four bytes in UTF-8 or UTF-16.
 //
 // Parameters:
 //   - variableWidth: true when the locator uses variable-width storage.
@@ -781,276 +730,29 @@ func getByteBufferSizeForConversion(variableWidth bool, numChars int) int {
 	return numChars * utf8.UTFMax
 }
 
-// encodeLobCharPayload converts rune slices into the TTC network representation expected by the
-// database.
-//
-// Description:
-//
-//	Uses locator metadata to choose the TTC payload conversion path and byte
-//	order. That transport conversion is independent of CLOB and NCLOB LOB
-//	amounts, which are always counted in UCS-2 units.
-//
-// Parameters:
-//   - source: rune slice containing characters to encode.
-//   - offset: index within the rune slice where encoding begins.
-//   - numChars: number of characters to encode.
-//   - destinationBuffer: byte buffer that receives the encoded payload.
-//   - variableWidth: true when the locator expects variable-width encoding.
-//   - littleEndian: toggles byte ordering for UTF-16 output.
-//
-// Returns:
-//   - int: number of bytes written into destinationBuffer (-1 when the buffer lacks capacity.)
-//   - int: number of UTF-16 code units generated (or -1 when not applicable).
-//   - int: number of Unicode code points processed from source.
-func (c *clobExecutor) encodeLobCharPayload(
-	source []rune,
-	offset int,
-	numChars int,
-	destinationBuffer []byte,
-	variableWidth bool,
-	littleEndian bool,
-) (int, int, int) {
-	// Clamp the upper bound so slicing never exceeds the source length; callers may request
-	// more characters than remain in the buffer when writing the final chunk.
-	end := offset + numChars
-	if end > len(source) {
-		end = len(source)
+// appendLobUTF16 decodes UTF-8 directly into the UTF-16 wire buffer. It
+// appends both units of a supplementary character in the locator's byte
+// order, and reports malformed UTF-8 before the caller sends any bytes.
+func appendLobUTF16(dst, src []byte, littleEndian bool) ([]byte, bool) {
+	var order binary.AppendByteOrder = binary.BigEndian
+	if littleEndian {
+		order = binary.LittleEndian
 	}
-
-	// Slice the runes that should be encoded. When the requested window falls outside the source
-	// (e.g. offset == len(source)), we return early to avoid invoking conversion helpers with an
-	// empty slice.
-	runesToEncode := source[offset:end]
-	if len(runesToEncode) == 0 {
-		return 0, 0, 0
-	}
-
-	if variableWidth {
-		return c.encodeVariableWidthCharSet(runesToEncode, destinationBuffer, littleEndian)
-	}
-
-	bytesWritten, codeUnits := c.encodeFixedWidthCharSet(runesToEncode, destinationBuffer, littleEndian)
-	return bytesWritten, codeUnits, len(runesToEncode)
-}
-
-// encodeVariableWidthCharSet emits UTF-16 code units for this TTC payload path.
-//
-// Description:
-//
-//	Produces UTF-16 code units, respecting the locator byte-order flag. The
-//	transport representation does not determine the Oracle LOB amount unit.
-//
-// Parameters:
-//   - runes: characters to encode.
-//   - destinationBuffer: byte buffer that receives UTF-16 encoded data.
-//   - littleEndian: toggles byte ordering for the UTF-16 emission.
-//
-// Returns:
-//   - int: number of bytes copied into destinationBuffer, or -1 when the buffer lacks capacity.
-//   - int: number of UTF-16 code units produced, or -1 when emission fails.
-//   - int: number of Unicode code points consumed from runes.
-func (c *clobExecutor) encodeVariableWidthCharSet(
-	runes []rune,
-	destinationBuffer []byte,
-	littleEndian bool,
-) (int, int, int) {
-	// Encode the rune slice into UTF-16 code units for the TTC payload.
-	codeUnits := utf16.Encode(runes)
-
-	// write the UTF-16 code units into the destination buffer, honouring the locator
-	// endianness. The helper returns -1 when the supplied buffer is too small.
-	bytesWritten := writeUTF16ToBuffer(codeUnits, destinationBuffer, littleEndian)
-	if bytesWritten < 0 {
-		return -1, -1, len(runes)
-	}
-
-	// Surface the number of code units and runes produced. LOB amounts use the
-	// code-unit count under Oracle's UCS-2 LOB API semantics.
-	return bytesWritten, len(codeUnits), len(runes)
-}
-
-// encodeFixedWidthCharSet emits UTF-16 code units for fixed-width locator encodings.
-//
-// Description:
-//
-//	The emitted bytes follow locator encoding metadata. CLOB data is stored in
-//	the database character set and NCLOB data in the national character set;
-//	this conversion is separate from the UCS-2 unit rule for LOB amounts.
-//
-// Parameters:
-//   - runes: characters to encode.
-//   - destinationBuffer: byte buffer that receives UTF-16 encoded data.
-//   - littleEndian: toggles byte ordering for the UTF-16 emission.
-//
-// Returns:
-//   - int: number of bytes copied into destinationBuffer, or -1 when the buffer lacks capacity.
-//   - int: number of UTF-16 code units emitted, or -1 when encoding fails.
-func (c *clobExecutor) encodeFixedWidthCharSet(
-	runes []rune,
-	destinationBuffer []byte,
-	littleEndian bool,
-) (int, int) {
-	// Encode the runes into UTF-16 code units so they can be emitted in the locator's fixed-width
-	// representation.
-	codeUnits := utf16.Encode(runes)
-
-	// Serialise the UTF-16 code units into the destination buffer, respecting the endianness flag
-	// advertised by the locator. writeUTF16ToBuffer returns -1 when the buffer is too small.
-	bytesWritten := writeUTF16ToBuffer(codeUnits, destinationBuffer, littleEndian)
-	if bytesWritten < 0 {
-		return -1, -1
-	}
-
-	return bytesWritten, len(codeUnits)
-}
-
-// decodeLobCharPayload converts TTC-encoded bytes into runes using the same
-// locator-metadata-based character-set rules as encodeLobCharPayload.
-//
-// Description:
-//
-//	Selects the decoding routine based on the locator metadata: variable-width payloads are treated
-//	as UTF-16 code units while fixed-width or NCLOB payloads pass through the fixed-width helper.
-//	Both branches populate the caller-provided rune slice starting at the requested offset and
-//	return the number of decoded runes.
-//
-// Parameters:
-//   - source: TTC byte payload read from the server.
-//   - charOutBuffer: rune slice that receives decoded characters.
-//   - offsetInOutBuffer: index in charOutBuffer where decoded runes should be written.
-//   - variableWidth: true when the locator/database character set uses UTF-16 payloads.
-//   - isNCLOB: indicates whether the locator represents an NCLOB; currently informational only.
-//   - littleEndian: true when UTF-16 payloads are stored in little-endian order.
-//
-// Returns:
-//   - int: number of Unicode code points written to charOutBuffer.
-//   - error: non-nil when decoding fails or the destination buffer is undersized.
-//
-// Errors:
-//   - Returns InvalidLOBBuffer when charOutBuffer cannot hold the decoded runes.
-//   - Propagates errors from decodeVariableWidthCharSet and decodeFixedWidthCharSet.
-func (c *clobExecutor) decodeLobCharPayload(
-	source []byte,
-	charOutBuffer []rune,
-	offsetInOutBuffer int,
-	variableWidth bool,
-	isNCLOB bool,
-	littleEndian bool,
-) (int, error) {
-	if variableWidth {
-		return c.decodeVariableWidthCharSet(source, charOutBuffer, offsetInOutBuffer, littleEndian)
-	}
-
-	return c.decodeFixedWidthCharSet(source, charOutBuffer, offsetInOutBuffer, isNCLOB, littleEndian)
-}
-
-// decodeVariableWidthCharSet decodes UTF-16 TTC payloads into runes.
-//
-// Description:
-//
-//	The input is interpreted as a sequence of UTF-16 code units using the indicated endianness. The
-//	resulting runes are written into charOutBuffer at offsetInOutBuffer, preserving any existing
-//	content before that position. Buffer bounds are enforced before writing so callers receive an
-//	error instead of partially written output.
-//
-// Parameters:
-//   - source: TTC byte payload containing UTF-16 code units.
-//   - charOutBuffer: destination rune slice for decoded characters.
-//   - offsetInOutBuffer: index in charOutBuffer where decoding begins.
-//   - littleEndian: true when code units are stored in little-endian order.
-//
-// Returns:
-//   - int: number of runes decoded into charOutBuffer.
-//   - error: non-nil when decoding fails or the destination buffer is undersized.
-//
-// Errors:
-//   - Returns InvalidLOBBuffer when the output slice cannot accommodate the decoded runes.
-//   - Propagates readUTF16CodeUnits errors for odd byte lengths or malformed UTF-16 payloads.
-func (c *clobExecutor) decodeVariableWidthCharSet(
-	source []byte,
-	charOutBuffer []rune,
-	offsetInOutBuffer int,
-	littleEndian bool,
-) (int, error) {
-	codeUnits, err := readUTF16CodeUnits(source, littleEndian)
-	if err != nil {
-		return 0, err
-	}
-	runes := utf16.Decode(codeUnits)
-	if offsetInOutBuffer+len(runes) > len(charOutBuffer) {
-		return 0, common.NewOracleError(
-			oracleErrors.InvalidLOBBuffer,
-			nil,
-			"read",
-			"clob",
-			fmt.Sprintf("output buffer too small: need %d runes", len(runes)),
-		)
-	}
-	copy(charOutBuffer[offsetInOutBuffer:], runes)
-	return len(runes), nil
-}
-
-// decodeFixedWidthCharSet decodes fixed-width CLOB payloads that arrive in the session character
-// set and produces runes in the caller-provided buffer. NCLOB payloads are always emitted as UTF-16
-// code units on the wire, so they reuse decodeVariableWidthCharSet to handle endianness and surrogate
-// pairs without duplicating logic.
-//
-// Parameters:
-//   - source: TTC byte payload containing character data.
-//   - charOutBuffer: destination rune slice for decoded characters.
-//   - offsetInOutBuffer: index in charOutBuffer where decoded runes should be written.
-//   - isNCLOB: true when the payload was read from an NCLOB locator.
-//   - littleEndian: indicates whether UTF-16 payloads are little endian; ignored for UTF-8 paths.
-//
-// Returns:
-//   - int: number of runes written to charOutBuffer.
-//   - error: non-nil when decoding fails or the destination buffer is undersized.
-//
-// Errors:
-//   - Returns InvalidLOBBuffer when charOutBuffer cannot hold the decoded runes.
-//   - Propagates errors from decodeVariableWidthCharSet for NCLOB payloads.
-func (c *clobExecutor) decodeFixedWidthCharSet(
-	source []byte,
-	charOutBuffer []rune,
-	offsetInOutBuffer int,
-	isNCLOB bool,
-	littleEndian bool,
-) (int, error) {
-	if isNCLOB {
-		// NCLOB data is always delivered as UTF-16 code units, so reuse the UTF-16 decoder to respect
-		// locator byte ordering and surrogate handling without duplicating logic here.
-		return c.decodeVariableWidthCharSet(source, charOutBuffer, offsetInOutBuffer, littleEndian)
-	}
-
-	decoded := []rune(string(source))
-	if offsetInOutBuffer+len(decoded) > len(charOutBuffer) {
-		return 0, common.NewOracleError(
-			oracleErrors.InvalidLOBBuffer,
-			nil,
-			"read",
-			"clob",
-			fmt.Sprintf("output buffer too small: need %d runes", len(decoded)),
-		)
-	}
-
-	copy(charOutBuffer[offsetInOutBuffer:], decoded)
-
-	// Ensure invalid UTF-8 sequences produce a replacement rune instead of silently dropping bytes.
-	// Iterating with DecodeRune guarantees progress even when source contains malformed UTF-8.
-	count := len(decoded)
-	if !utf8.Valid(source) {
-		// Re-count using explicit decoding so callers receive the number of runes actually written,
-		// which includes replacement runes for invalid sequences.
-		count = 0
-		tmp := source
-		for len(tmp) > 0 {
-			_, size := utf8.DecodeRune(tmp)
-			count++
-			tmp = tmp[size:]
+	for len(src) > 0 {
+		r, size := utf8.DecodeRune(src)
+		if r == utf8.RuneError && size == 1 {
+			return nil, false
+		}
+		src = src[size:]
+		if r <= 0xFFFF {
+			dst = order.AppendUint16(dst, uint16(r))
+		} else {
+			hi, lo := utf16.EncodeRune(r)
+			dst = order.AppendUint16(dst, uint16(hi))
+			dst = order.AppendUint16(dst, uint16(lo))
 		}
 	}
-
-	return count, nil
+	return dst, true
 }
 
 // readUTF16CodeUnits interprets TTC payload bytes as UTF-16 code units.
@@ -1088,47 +790,4 @@ func readUTF16CodeUnits(data []byte, littleEndian bool) ([]uint16, error) {
 		}
 	}
 	return codeUnits, nil
-}
-
-// writeUTF16ToBuffer serialises UTF-16 code units into a destination byte buffer.
-//
-// Description:
-//
-//	Iterates over the provided code units, emitting bytes in the requested endianness. When the
-//	destination buffer is too small the function returns -1 without writing partial data.
-//
-// Parameters:
-//   - codeUnits: UTF-16 code units to serialise.
-//   - destinationBuffer: byte buffer that receives the encoded payload.
-//   - littleEndian: toggles byte ordering for encoding.
-//
-// Returns:
-//   - int: number of bytes written, or -1 when the destination lacks sufficient capacity.
-//
-// Errors:
-//   - None.
-
-func writeUTF16ToBuffer(codeUnits []uint16, destinationBuffer []byte, littleEndian bool) int {
-	bytesNeeded := len(codeUnits) * bytesPerUTF16CodeUnit
-	if bytesNeeded > len(destinationBuffer) {
-		return -1
-	}
-
-	if littleEndian {
-		for i, cu := range codeUnits {
-			base := i * bytesPerUTF16CodeUnit
-			// Emit the low byte first followed by the high byte to match little-endian UTF-16 layout.
-			destinationBuffer[base] = byte(cu)
-			destinationBuffer[base+1] = byte(cu >> 8)
-		}
-	} else {
-		for i, cu := range codeUnits {
-			base := i * bytesPerUTF16CodeUnit
-			// Emit the high byte first for big-endian UTF-16 encodings.
-			destinationBuffer[base] = byte(cu >> 8)
-			destinationBuffer[base+1] = byte(cu)
-		}
-	}
-
-	return bytesNeeded
 }

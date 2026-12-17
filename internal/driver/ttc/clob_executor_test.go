@@ -46,8 +46,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	internallob "github.com/oracle/go-oracledb/v26/internal/lob"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -233,7 +235,7 @@ func TestClobExecutor_CreateTemporaryLob(t *testing.T) {
 }
 
 // TestClobExecutor_Write confirms text writes marshal the expected payload and
-// report the number of runes persisted.
+// report the number of UTF-16 units persisted.
 func TestClobExecutor_Write(t *testing.T) {
 	t.Parallel()
 
@@ -256,15 +258,14 @@ func TestClobExecutor_Write(t *testing.T) {
 
 	lobExec := newClobExecutorWithShelf(shelf, newTestSessionContext())
 	inputText := strings.Repeat("This is a large text example. ", 20)
-	inputRunes := []rune(inputText)
 
-	written, err := lobExec.write(ctx, newLocator(locator, driverCommon.UB8(1)), false, inputRunes, len(inputRunes))
+	written, err := lobExec.write(ctx, newLocator(locator, driverCommon.UB8(1)), false, []byte(inputText))
 	if err != nil {
 		t.Fatalf("Write failed: %v", err)
 	}
 
-	if written != driverCommon.UB8(len(inputRunes)) {
-		t.Fatalf("unexpected written amount: got %d want %d", written, len(inputRunes))
+	if written != driverCommon.UB8(len(inputText)) {
+		t.Fatalf("unexpected written amount: got %d want %d", written, len(inputText))
 	}
 
 	gotMarshal := dbuf.bytes[marshalWritePosition:dbuf.currentWritePosition]
@@ -273,18 +274,32 @@ func TestClobExecutor_Write(t *testing.T) {
 	}
 }
 
-// TestClobExecutor_CLOBAndNCLOBAmountsUseUCS2Units verifies Oracle CLOB and NCLOB
-// operations count supplementary characters as two UCS-2 units.
+// TestClobExecutor_CLOBAndNCLOBAmountsUseUCS2Units checks that the decoder
+// reports three Oracle units for A followed by a supplementary character,
+// regardless of whether the wire payload uses UTF-8 or UTF-16.
 func TestClobExecutor_CLOBAndNCLOBAmountsUseUCS2Units(t *testing.T) {
 	t.Parallel()
-
-	const want = 3 // A (one UCS-2 unit) + 🙂 (surrogate pair)
-	got := lobCharacterUnits([]rune("A🙂"))
-	if got != want {
-		t.Fatalf("lobCharacterUnits(A🙂) = %d, want %d UCS-2 units", got, want)
+	const text = "A🙂"
+	utf16Payload := []byte{0x00, 0x41, 0xD8, 0x3D, 0xDE, 0x42}
+	tests := []struct {
+		name          string
+		variableWidth bool
+		nclob         bool
+		payload       []byte
+	}{
+		{name: "UTF-8 CLOB", payload: []byte(text)},
+		{name: "UTF-16 CLOB", variableWidth: true, payload: utf16Payload},
+		{name: "UTF-16 NCLOB", nclob: true, payload: utf16Payload},
 	}
-	if got == len([]rune("A🙂")) {
-		t.Fatalf("lobCharacterUnits used rune/code-point count %d instead of UCS-2 units", got)
+	executor := newClobExecutor()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			loc := newLocator(newTestLocator(test.variableWidth), 1)
+			got, units, carry, err := executor.decodeReadPayload(loc, test.nclob, test.payload, 0, false)
+			if err != nil || string(got) != text || units != 3 || carry != 0 {
+				t.Fatalf("decodeReadPayload = (%q, %d, %d, %v), want (%q, 3, 0, nil)", got, units, carry, err, text)
+			}
+		})
 	}
 }
 
@@ -326,8 +341,7 @@ func TestClobExecutor_SupplementaryWriteMarshalsUCS2AmountAndNextOffset(t *testi
 	executor := newClobExecutorWithShelf(shelf, newTestSessionContext())
 	loc := newLocator(newSrcLocator(), 1)
 	firstMarshalStart := dbuf.currentWritePosition
-	firstText := []rune("A🙂")
-	firstWrite, err := executor.write(ctx, loc, false, firstText, len(firstText))
+	firstWrite, err := executor.write(ctx, loc, false, []byte("A🙂"))
 	if err != nil {
 		t.Fatalf("write supplementary CLOB text: %v", err)
 	}
@@ -351,7 +365,7 @@ func TestClobExecutor_SupplementaryWriteMarshalsUCS2AmountAndNextOffset(t *testi
 	nextExecutor := newClobExecutorWithShelf(nextShelf, newTestSessionContext())
 	nextLocator := newLocator(newSrcLocator(), loc.offset)
 	nextMarshalStart := nextDBuf.currentWritePosition
-	nextWrite, err := nextExecutor.write(ctx, nextLocator, false, []rune("B"), 1)
+	nextWrite, err := nextExecutor.write(ctx, nextLocator, false, []byte("B"))
 	if err != nil {
 		t.Fatalf("write following CLOB text: %v", err)
 	}
@@ -397,13 +411,35 @@ func TestClobExecutor_Read(t *testing.T) {
 	if decoded != expected {
 		t.Fatalf("decoded payload mismatch:\n got: %q\nwant: %q", decoded, expected)
 	}
-	if wantLogical := driverCommon.UB8(lobCharacterUnits([]rune(expected))); logical != wantLogical {
+	if wantLogical := driverCommon.UB8(len(utf16.Encode([]rune(expected)))); logical != wantLogical {
 		t.Fatalf("logical units = %d, want %d", logical, wantLogical)
 	}
 
 	gotMarshal := dbuf.bytes[marshalWritePosition:dbuf.currentWritePosition]
 	if !bytes.Equal(gotMarshal, wantMarshal) {
 		t.Fatalf("marshal payload mismatch:\n got: % X\nwant: % X", gotMarshal, wantMarshal)
+	}
+}
+
+// TestClobExecutor_BoundedReadAmount verifies that the executor preserves
+// requests within the UTF-16 chunk limit and caps larger requests.
+func TestClobExecutor_BoundedReadAmount(t *testing.T) {
+	t.Parallel()
+	const limit = internallob.DefaultCharacterLobChunkChars
+	tests := []struct {
+		name          string
+		request, want driverCommon.UB8
+	}{
+		{name: "below the limit", request: 3, want: 3},
+		{name: "exactly one chunk", request: limit, want: limit},
+		{name: "above the limit", request: limit + 1, want: limit},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := boundedClobReadAmount(test.request); got != test.want {
+				t.Fatalf("boundedClobReadAmount(%d) = %d, want %d", test.request, got, test.want)
+			}
+		})
 	}
 }
 
@@ -489,78 +525,50 @@ func TestClobExecutor_DecodeReadPayloadJoinsPrefetchSurrogate(t *testing.T) {
 	}
 }
 
-// TestClobExecutor_CharacterConversionHelpers verifies both byte orders,
-// surrogate handling, and destination validation without a TTC exchange.
+// TestClobExecutor_CharacterConversionHelpers verifies UTF-16 byte order and
+// surrogate validation, plus UTF-8 buffer reuse and Oracle logical-unit counts.
 func TestClobExecutor_CharacterConversionHelpers(t *testing.T) {
 	t.Parallel()
 
 	executor := newClobExecutorWithShelf(newShelf[driverCommon.MessageType]().Shelf, newTestSessionContext())
-	runes := []rune("A🙂")
 	bigEndian := []byte{0x00, 0x41, 0xD8, 0x3D, 0xDE, 0x42}
 	littleEndian := []byte{0x41, 0x00, 0x3D, 0xD8, 0x42, 0xDE}
 
 	for _, test := range []struct {
-		name     string
-		variable bool
-		little   bool
-		want     []byte
+		name   string
+		little bool
+		want   []byte
 	}{
-		{name: "fixed big endian", want: bigEndian},
-		{name: "fixed little endian", little: true, want: littleEndian},
-		{name: "variable big endian", variable: true, want: bigEndian},
-		{name: "variable little endian", variable: true, little: true, want: littleEndian},
+		{name: "big endian", want: bigEndian},
+		{name: "little endian", little: true, want: littleEndian},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			encoded := make([]byte, len(test.want))
-			bytesWritten, units, processed := executor.encodeLobCharPayload(runes, 0, len(runes), encoded, test.variable, test.little)
-			if bytesWritten != len(test.want) || units != 3 || processed != len(runes) || !bytes.Equal(encoded, test.want) {
-				t.Fatalf("encoded = (%d, %d, %d, % X), want (%d, 3, 2, % X)", bytesWritten, units, processed, encoded, len(test.want), test.want)
+			scratch := make([]byte, len(test.want))
+			encoded, valid := appendLobUTF16(scratch[:0], []byte("A🙂"), test.little)
+			if !valid || !bytes.Equal(encoded, test.want) || &encoded[0] != &scratch[0] {
+				t.Fatalf("encode into scratch = (% X, %t), want % X in the original buffer", encoded, valid, test.want)
+			}
+			// Reusing the buffer for a shorter value must omit the previous suffix.
+			encoded, valid = appendLobUTF16(scratch[:0], []byte("A"), test.little)
+			if !valid || !bytes.Equal(encoded, test.want[:2]) {
+				t.Fatalf("encode shorter value = (% X, %t), want (% X, true)", encoded, valid, test.want[:2])
 			}
 
-			decoded := make([]rune, 3)
-			decoded[0] = 'x'
-			count, err := executor.decodeVariableWidthCharSet(test.want, decoded, 1, test.little)
-			if err != nil || count != 2 || string(decoded) != "xA🙂" {
-				t.Fatalf("decoded = (%q, %d, %v), want (xA🙂, 2, nil)", string(decoded), count, err)
+			decoded, units, carry, err := decodeUTF16Payload(test.want, test.little, 0, false)
+			if err != nil || units != 3 || carry != 0 || string(decoded) != "A🙂" {
+				t.Fatalf("decoded = (%q, %d, %#x, %v), want (A🙂, 3, 0, nil)", decoded, units, carry, err)
 			}
 		})
 	}
 
-	for _, test := range []struct {
-		name string
-		call func() (int, int, int)
-	}{
-		{
-			name: "empty source window",
-			call: func() (int, int, int) {
-				return executor.encodeLobCharPayload(runes, len(runes), 1, make([]byte, 4), false, false)
-			},
-		},
-		{
-			name: "variable buffer too small",
-			call: func() (int, int, int) {
-				return executor.encodeLobCharPayload(runes, 0, len(runes), make([]byte, 1), true, false)
-			},
-		},
-		{
-			name: "fixed buffer too small",
-			call: func() (int, int, int) {
-				return executor.encodeLobCharPayload(runes, 0, len(runes), make([]byte, 1), false, false)
-			},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			bytesWritten, units, processed := test.call()
-			if test.name == "empty source window" {
-				if bytesWritten != 0 || units != 0 || processed != 0 {
-					t.Fatalf("empty window result = (%d, %d, %d), want zeros", bytesWritten, units, processed)
-				}
-				return
-			}
-			if bytesWritten != -1 || units != -1 || processed != len(runes) {
-				t.Fatalf("short buffer result = (%d, %d, %d), want (-1, -1, 2)", bytesWritten, units, processed)
-			}
-		})
+	if encoded, valid := appendLobUTF16(nil, nil, false); !valid || len(encoded) != 0 {
+		t.Fatalf("encode empty input = (% X, %t), want empty valid output", encoded, valid)
+	}
+	if encoded, valid := appendLobUTF16(nil, []byte("\uFFFD"), false); !valid || !bytes.Equal(encoded, []byte{0xFF, 0xFD}) {
+		t.Fatalf("encode U+FFFD = (% X, %t), want (FF FD, true)", encoded, valid)
+	}
+	if _, valid := appendLobUTF16(nil, []byte{'A', 0xF0, 0x9F}, false); valid {
+		t.Fatal("accepted truncated UTF-8")
 	}
 
 	for _, test := range []struct {
@@ -577,10 +585,6 @@ func TestClobExecutor_CharacterConversionHelpers(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(units, test.want) {
 				t.Fatalf("readUTF16CodeUnits = (%v, %v), want (%v, nil)", units, err, test.want)
 			}
-			encoded := make([]byte, len(test.data))
-			if written := writeUTF16ToBuffer(test.want, encoded, test.little); written != len(encoded) || !bytes.Equal(encoded, test.data) {
-				t.Fatalf("writeUTF16ToBuffer = (%d, % X), want (%d, % X)", written, encoded, len(encoded), test.data)
-			}
 		})
 	}
 
@@ -590,26 +594,24 @@ func TestClobExecutor_CharacterConversionHelpers(t *testing.T) {
 	if got := getByteBufferSizeForConversion(true, -1); got != 0 {
 		t.Fatalf("negative-character buffer size = %d, want 0", got)
 	}
-	if got, err := executor.logicalAmount(runes); err != nil || got != 3 {
-		t.Fatalf("logicalAmount = (%d, %v), want (3, nil)", got, err)
-	}
 
-	for _, test := range []struct {
-		name string
-		data []byte
-		want []rune
-	}{
-		{name: "fixed UTF-8", data: []byte("A🙂"), want: []rune("A🙂")},
-		{name: "fixed malformed UTF-8", data: []byte{0xFF}, want: []rune(string([]byte{0xEF, 0xBF, 0xBD}))},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			out := make([]rune, len(test.want))
-			count, err := executor.decodeFixedWidthCharSet(test.data, out, 0, false, false)
-			if err != nil || count != len(test.want) || !reflect.DeepEqual(out, test.want) {
-				t.Fatalf("decodeFixedWidthCharSet = (%q, %d, %v), want (%q, %d, nil)", string(out), count, err, string(test.want), len(test.want))
-			}
-		})
-	}
+	t.Run("UTF-8 reuses input", func(t *testing.T) {
+		const want = "Aé🙂\uFFFD"
+		source := []byte(want)
+		loc := newLocator(newTestLocator(false), 1)
+		decoded, units, carry, err := executor.decodeReadPayload(loc, false, source, 0, false)
+		if err != nil || units != 5 || carry != 0 || string(decoded) != want {
+			t.Fatalf("decoded = (%q, %d, %#x, %v), want (%q, 5, 0, nil)", decoded, units, carry, err, want)
+		}
+		if &decoded[0] != &source[0] {
+			t.Fatal("decoder copied the UTF-8 input")
+		}
+	})
+	t.Run("malformed UTF-8", func(t *testing.T) {
+		loc := newLocator(newTestLocator(false), 1)
+		_, _, _, err := executor.decodeReadPayload(loc, false, []byte{0xFF}, 0, false)
+		requireErrorCode(t, err, oracleErrors.InvalidLOBBuffer)
+	})
 
 	for _, test := range []struct {
 		name string
@@ -627,24 +629,8 @@ func TestClobExecutor_CharacterConversionHelpers(t *testing.T) {
 		})
 	}
 
-	if _, err := executor.decodeVariableWidthCharSet(bigEndian, make([]rune, 1), 0, false); err == nil {
-		t.Fatal("decodeVariableWidthCharSet accepted an undersized output buffer")
-	} else {
-		requireErrorCode(t, err, oracleErrors.InvalidLOBBuffer)
-	}
-	if _, err := executor.decodeVariableWidthCharSet([]byte{0x00}, make([]rune, 1), 0, false); err == nil {
-		t.Fatal("decodeVariableWidthCharSet accepted an odd UTF-16 payload")
-	} else {
-		requireErrorCode(t, err, oracleErrors.InvalidLOBBuffer)
-	}
-	if _, err := executor.decodeFixedWidthCharSet([]byte("A🙂"), make([]rune, 1), 0, false, false); err == nil {
-		t.Fatal("decodeFixedWidthCharSet accepted an undersized output buffer")
-	} else {
-		requireErrorCode(t, err, oracleErrors.InvalidLOBBuffer)
-	}
-	if got := writeUTF16ToBuffer([]uint16{1}, make([]byte, 1), false); got != -1 {
-		t.Fatalf("short UTF-16 write = %d, want -1", got)
-	}
+	_, _, _, err := decodeUTF16Payload([]byte{0x00}, false, 0, false)
+	requireErrorCode(t, err, oracleErrors.InvalidLOBBuffer)
 }
 
 // TestClobExecutor_OpenRejectsBFileMode verifies CLOB executors reject the
@@ -960,39 +946,48 @@ func TestClobExecutor_WriteErrors(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
 		name              string
-		setup             func() (*clobExecutor, driverCommon.B1Array, driverCommon.UB8, bool, []rune, int, int)
+		setup             func() (*clobExecutor, driverCommon.B1Array, []byte)
 		expectErrContains string
 		expectErrCode     string
 	}{
 		{
 			name: "value based locator",
-			setup: func() (*clobExecutor, driverCommon.B1Array, driverCommon.UB8, bool, []rune, int, int) {
+			setup: func() (*clobExecutor, driverCommon.B1Array, []byte) {
 				exec := newClobExecutorWithShelf(&driverCommon.Shelf[driverCommon.MessageType]{}, newTestSessionContext())
 				locator := newTestLocator(false)
 				locator[koll1FlagOffset] = kolblValueBasedLocatorFlag
-				return exec, locator, 1, false, []rune("a"), 0, 1
+				return exec, locator, []byte("a")
 			},
 			expectErrCode:     string(oracleErrors.InvalidLOBBuffer),
 			expectErrContains: "value-based locator not supported",
 		},
 		{
 			name: "read only locator",
-			setup: func() (*clobExecutor, driverCommon.B1Array, driverCommon.UB8, bool, []rune, int, int) {
+			setup: func() (*clobExecutor, driverCommon.B1Array, []byte) {
 				exec := newClobExecutorWithShelf(&driverCommon.Shelf[driverCommon.MessageType]{}, newTestSessionContext())
 				locator := newTestLocator(false)
 				locator[koll3FlagOffset] = kolblReadOnlyFlag
-				return exec, locator, 1, false, []rune("a"), 0, 1
+				return exec, locator, []byte("a")
 			},
 			expectErrCode:     string(oracleErrors.InvalidLOBBuffer),
 			expectErrContains: "locator is read-only",
 		},
 		{
+			name: "invalid UTF-8 before exchange",
+			setup: func() (*clobExecutor, driverCommon.B1Array, []byte) {
+				exec := newClobExecutorWithShelf(&driverCommon.Shelf[driverCommon.MessageType]{}, newTestSessionContext())
+				return exec, newTestLocator(false), []byte{'a', 0xFF}
+			},
+			expectErrCode:     string(oracleErrors.InvalidLOBBuffer),
+			expectErrContains: "invalid UTF-8",
+		},
+		{
 			name: "base execute error",
-			setup: func() (*clobExecutor, driverCommon.B1Array, driverCommon.UB8, bool, []rune, int, int) {
+			setup: func() (*clobExecutor, driverCommon.B1Array, []byte) {
 				scenario := lobExecutorScenario{flushErr: errors.New("flush failed")}
 				ts := newClobExecutorWithStub(scenario)
 				locator := newTestLocator(false)
-				return ts.clob, locator, 1, false, []rune("hi"), 0, 2
+				return ts.clob, locator, []byte("hi")
 			},
 			expectErrCode: string(oracleErrors.LobExecError),
 		},
@@ -1000,8 +995,8 @@ func TestClobExecutor_WriteErrors(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			exec, locator, offset, isNCLOB, inBuffer, _, numChars := tc.setup()
-			_, err := exec.write(ctx, newLocator(locator, offset), isNCLOB, inBuffer, numChars)
+			exec, locator, inBuffer := tc.setup()
+			_, err := exec.write(ctx, newLocator(locator, 1), false, inBuffer)
 			if err == nil {
 				t.Fatalf("expected error")
 			}

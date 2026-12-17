@@ -54,6 +54,8 @@ type Statement struct {
 	queryStatementExecutor QueryWithContext
 	execStatementExecutor  ExecWithContext
 	_rows                  driver.Rows // reference on created Rows.
+	closed                 bool
+	sessionContext         *driverCommon.SessionContext
 }
 
 /*
@@ -64,9 +66,8 @@ It performs the one-time parsing/classification work needed by subsequent execut
   - parses and records bind placeholders (positional and/or named)
   - selects the appropriate query/exec executors for the sqlKind and injects the shelf when supported
 
-The returned Statement is safe to hand to database/sql as a driver.Stmt; cancellation
-support is provided by an after-function installed on per-execution sub-contexts
-(see createSubContextWithCancelAfterfunction).
+The returned Statement is safe to hand to database/sql as a driver.Stmt. Each
+execution inherits the caller's context through its execution sub-context.
 
 Parameters:
   - shelf: the per-connection TTC shelf used by downstream executor implementations.
@@ -102,6 +103,7 @@ func newStatement(
 	}
 	stmt := &Statement{
 		shelf:                  shelf,
+		sessionContext:         sessionCtx,
 		qualifiedQuery:         classifiedQ,
 		queryStatementExecutor: queryExecutor,
 		execStatementExecutor:  execExecutor,
@@ -136,14 +138,19 @@ driver.StmtQueryContext.
 
 Implementation details:
   - Validates args against the parsed bind placeholders (count and names).
-  - Creates a child context with a cancellation after-function that can attempt
-    a server-side break/reset when ctx is canceled or times out.
+  - Converts caller-owned typed LOB locators to TTC bind values.
+  - Creates an execution context derived from the caller's context.
   - Delegates execution to the queryStatementExecutor, which performs the TTC
     pipeline and returns a driver.Rows implementation.
+  - Discards the session after an incomplete exchange or fatal Oracle error involving a LOB bind.
 
 Callers must fully consume and Close the returned Rows.
 */
 func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	preparedArgs, err := prepareLOBBinds(s.shelf, s.sessionContext, args)
+	if err != nil {
+		return nil, s.shelf.LocalizeError(err)
+	}
 	subContext, cancelSubContext := context.WithCancel(ctx)
 	defer cancelSubContext()
 
@@ -156,16 +163,46 @@ func (s *Statement) QueryContext(ctx context.Context, args []driver.NamedValue) 
 		})
 		defer stopTransAfterFunction()
 	}
-	selectedRows, e := s.queryStatementExecutor.QueryContext(subContext, s.qualifiedQuery, args)
-	if e == nil {
-		s._rows = selectedRows
+	selectedRows, executionErr := s.queryStatementExecutor.QueryContext(subContext, s.qualifiedQuery, preparedArgs)
+	if executionErr != nil && selectedRows != nil {
+		_ = selectedRows.Close()
+		selectedRows = nil
+	}
+	if executionErr == nil {
+		// Attach the caller's Rows lifetime before cleanup cancels the exchange
+		// context, which is too short-lived for later locator reads.
+		switch rows := selectedRows.(type) {
+		case *ttcRows:
+			// Locator-backed values outlive this exchange, so derive their lifetime
+			// from the original query context.
+			rows.setContext(ctx)
+			rows.attachStatement(s)
+			s._rows = rows
+		case *ttcRowsRefCursor:
+			// REF CURSOR wrapper queries return Rows already owned by the originating
+			// connection and do not attach to this wrapper Statement.
+			rows.ttcRows.setContext(ctx)
+		case *ttcRowsRefCursorImplicitFetch:
+			// Implicit results are owned and closed through their wrapper. Rebind its
+			// child cursor rows to the public query context before the exchange
+			// context is canceled, then attach the wrapper itself to the Statement.
+			rows.setContext(ctx)
+			rows.attachStatement(s)
+			s._rows = rows
+		}
 	}
 
 	if err := s.shelf.checkCurrentState(ctx); err != nil {
+		if selectedRows != nil {
+			_ = selectedRows.Close()
+		}
 		return nil, err
 	}
 
-	return selectedRows, s.shelf.LocalizeError(e)
+	if executionErr != nil {
+		return nil, s.shelf.LocalizeError(executionErr)
+	}
+	return selectedRows, nil
 }
 
 // resetCursor reset the cursor to its original state
@@ -199,18 +236,61 @@ func (s *Statement) _closeCursor() error {
 	return nil
 }
 
-// Close implements driver.Stmt.Close.
+// Close implements driver.Stmt.Close. It closes attached Rows, queues cursor
+// cleanup when Rows cleanup succeeds, and unregisters the statement. Rows that
+// own this Statement call closeFromStatement to avoid recursive Close calls.
 func (s *Statement) Close() error {
-	var finalErr oracleErrors.SQLError
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	rows := s._rows
+	s._rows = nil
 
-	// close cursors
-	err := s._closeCursor()
-	if err != nil {
-		common.Odl.Debug("Failed to close statement", "error", err)
-		finalErr = s.shelf.LocalizeError(common.NewOracleError(oracleErrors.StatementCloseFailed, err)).(oracleErrors.SQLError)
+	var finalErr error
+
+	// Mark associated Rows closed without allowing it to recursively close this
+	// Statement. The cursor is closed below exactly once.
+	if rows != nil {
+		switch typedRows := rows.(type) {
+		case *ttcRows:
+			finalErr = typedRows.closeFromStatement(s)
+		case *ttcRowsRefCursorImplicitFetch:
+			finalErr = typedRows.closeFromStatement(s)
+		default:
+			finalErr = rows.Close()
+		}
+		if finalErr != nil {
+			common.Odl.Debug("Failed to close rows", "error", finalErr)
+			s.shelf.getEventService().post(streamerStaleEvent, nil)
+			finalErr = s.shelf.LocalizeError(common.NewOracleError(oracleErrors.RowsCloseFailed, finalErr))
+		}
+	}
+	// If Rows cleanup failed, its cursor-close requests may have left the TTC
+	// stream in an uncertain state. Connection teardown will release this cursor.
+	if finalErr == nil {
+		err := s._closeCursor()
+		if err != nil {
+			common.Odl.Debug("Failed to close statement", "error", err)
+			// The cursor-close exchange did not complete. Do not allow database/sql to
+			// reuse a session whose outgoing TTC state may be ambiguous.
+			s.shelf.getEventService().post(streamerStaleEvent, nil)
+			finalErr = s.shelf.LocalizeError(common.NewOracleError(oracleErrors.StatementCloseFailed, err))
+		}
 	}
 	s.shelf.RemoveStatement(s)
 	return finalErr
+}
+
+// detachRows clears only the matching result, allowing a prepared Statement to
+// remain open and reusable after its Rows close.
+//
+// Parameters:
+//   - rows: result being detached.
+func (s *Statement) detachRows(rows driver.Rows) {
+	if s._rows == rows {
+		s._rows = nil
+	}
 }
 
 // NumInput implements driver.Stmt.NumInput. -1 indicates unknown/variadic.
@@ -218,7 +298,7 @@ func (s *Statement) NumInput() int {
 	return len(s.qualifiedQuery.binds.bindNames)
 }
 
-// CheckNamedValue handles binds that need driver-specific conversion.
+// CheckNamedValue preserves driver-specific bind values for prepared statements.
 func (s *Statement) CheckNamedValue(nv *driver.NamedValue) error {
 	return s.shelf.LocalizeError(checkNamedValue(nv))
 }
@@ -231,14 +311,19 @@ driver.StmtExecContext.
 
 Implementation details:
   - Validates args against the parsed bind placeholders (count and names).
-  - Creates a child context with a cancellation after-function that can attempt
-    a server-side break/reset when ctx is canceled or times out.
+  - Converts caller-owned typed LOB locators to TTC bind values.
+  - Creates an execution context derived from the caller's context.
   - Delegates execution to the execStatementExecutor, which performs the TTC
     operations and returns a driver.Result.
+  - Discards the session after an incomplete exchange or fatal Oracle error involving a LOB bind.
 
 The returned Result may expose rows-affected metadata when the server provides it.
 */
 func (s *Statement) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	preparedArgs, err := prepareLOBBinds(s.shelf, s.sessionContext, args)
+	if err != nil {
+		return nil, s.shelf.LocalizeError(err)
+	}
 	subContext, cancelSubContext := context.WithCancel(ctx)
 	defer cancelSubContext()
 
@@ -251,7 +336,8 @@ func (s *Statement) ExecContext(ctx context.Context, args []driver.NamedValue) (
 		})
 		defer stopTransAfterFunction()
 	}
-	result, err := s.execStatementExecutor.ExecContext(subContext, s.qualifiedQuery, args)
+
+	result, err := s.execStatementExecutor.ExecContext(subContext, s.qualifiedQuery, preparedArgs)
 	if err := s.shelf.checkCurrentState(ctx); err != nil {
 		return nil, err
 	}

@@ -53,6 +53,12 @@ func newCLRBindEncoder(encode encoderFunc) *typeEncoder {
 	return newTypeEncoder(encode, wrapCLRColumn)
 }
 
+// newLOBBindEncoder adapts a LOB locator encoder to TTC's LOB bind
+// representation.
+func newLOBBindEncoder(encode encoderFunc) *typeEncoder {
+	return newTypeEncoder(encode, wrapLOBColumn)
+}
+
 // wrapCLRColumn writes payload as an ordinary TTC CLR bind. A nil payload is
 // written as TTC's null length indicator.
 func wrapCLRColumn(ctx context.Context, mar driverCommon.Marshaller, payload driverCommon.B1Array) error {
@@ -109,6 +115,28 @@ func wrapVectorColumn(ctx context.Context, engine driverCommon.Marshaller, paylo
 	if err := engine.MarshalCLR(ctx, payload, 0, len(payload)); err != nil {
 		common.Odl.Error("Failed to marshal VECTOR payload", "error", err)
 		return err
+	}
+	return nil
+}
+
+// wrapLOBColumn writes a UB4 byte length followed by the locator's CLR
+// representation. The codec factory routes SQL NULLs to the null encoder.
+//
+// Parameters:
+//   - ctx: Context used by the marshaller for the write.
+//   - mar: Marshaller positioned at the beginning of the bind column.
+//   - payload: Locator bytes from a live LOB handle.
+//
+// Returns:
+//   - error: A FailMarshal error if writing the length or locator bytes fails.
+func wrapLOBColumn(ctx context.Context, mar driverCommon.Marshaller, payload driverCommon.B1Array) error {
+	if err := mar.MarshalUB4(ctx, driverCommon.UB4(len(payload))); err != nil {
+		common.Odl.Error("wrapLOBColumn: failed to write locator length", "error", err, "stage", "locator-length")
+		return common.NewOracleError(oracleErrors.FailMarshal, err)
+	}
+	if err := mar.MarshalCLR(ctx, payload, 0, len(payload)); err != nil {
+		common.Odl.Error("wrapLOBColumn: failed to write locator CLR", "error", err, "stage", "locator-clr")
+		return common.NewOracleError(oracleErrors.FailMarshal, err)
 	}
 	return nil
 }

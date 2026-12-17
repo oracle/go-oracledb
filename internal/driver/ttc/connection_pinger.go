@@ -83,7 +83,9 @@ const (
 // It returns false if the connection is invalid or a callback returns
 // driver.ErrBadConn.
 func (c *connection) IsValid() bool {
-
+	// database/sql waits for active operations before returning the connection.
+	lobs := c.shelf.lobState
+	lobs.endCheckout()
 	if !c.isValid() {
 		return false
 	}
@@ -95,16 +97,26 @@ func (c *connection) IsValid() bool {
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
 	common.Odl.Debug("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
-		c._isValid = false
+		c.markInvalid()
 		return false
 	}
-
+	// A rollback callback may have sent the frees already. Otherwise carry
+	// them with a ping so an idle connection does not retain temporary LOBs.
+	if c._isValid && lobs.hasPendingFrees() {
+		if err := c.Ping(ctx); err != nil {
+			common.Odl.Warn("Could not flush temporary LOB frees at pool return", "error", err)
+			c.markInvalid()
+			return false
+		}
+	}
 	return c._isValid
 }
 
 // isValid checks connection status without ending active transactions
 func (c *connection) isValid() bool {
 	// Check if inband notification has been received.
-	c._isValid = c._isValid && !c.ns.CheckInbandNotification()
+	if c._isValid && c.ns.CheckInbandNotification() {
+		c.markInvalid()
+	}
 	return c._isValid
 }

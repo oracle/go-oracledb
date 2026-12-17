@@ -42,11 +42,6 @@ package ttc
 // follows the lifecycle of a locator: binary layout, flag semantics, high-level modes,
 // character-set hints, and finally temporary LOB handling constants.
 
-// DefaultCharacterLobChunkChars is the bounded text chunk capacity used by
-// CLOB/NCLOB reads and streamed character binds. Locator amounts for character
-// LOBs remain measured in UTF-16 code units.
-const DefaultCharacterLobChunkChars = 32 * 1024
-
 // -----------------------------------------------------------------------------
 // Locator layout and structural limits
 // -----------------------------------------------------------------------------
@@ -57,13 +52,17 @@ const (
 	kolbLocatorLengthHeaderBytes = 2
 	// kolbVersionOffset is the byte offset of the locator version (KOLBLVSNB).
 	kolbVersionOffset = 2
+	// kolbLobIDOffset is the byte offset where a locator's stable LOB identity begins.
+	kolbLobIDOffset = 10
+	// kolbLobIDLength is the number of bytes in that stable identity.
+	kolbLobIDLength = 10
 	// Offset of the flags in the locator (KOLL* values mirror koll.h definitions).
 	koll1FlagOffset = 0x04
 	koll2FlagOffset = koll1FlagOffset + 1
 	koll3FlagOffset = koll1FlagOffset + 2
 	koll4FlagOffset = koll1FlagOffset + 3
 
-	// quasiLocatorVersion identifies the version associated with value-based locators (a.k.a V4).
+	// quasiLocatorVersion identifies version 4 value-based and read-only locators.
 	quasiLocatorVersion = 0x04
 
 	// kolblTempLocatorMaxLength mirrors Oracle's maximum temporary/abstract LOB locator size definition.
@@ -88,7 +87,7 @@ const (
 	// Byte 1 --- basic locator type information.
 	kolblBlobFlag              byte = 0x01 // Identifies a binary LOB when present in the first flag byte.
 	kolblClobFlag              byte = 0x02 // Identifies a character LOB when present in the first flag byte.
-	kolblValueBasedLocatorFlag byte = 0x20 // Indicates a quasi/value-based locator (V4 locator).
+	kolblValueBasedLocatorFlag byte = 0x20 // Marks a value-based LOB locator (KOLBLVBL).
 	kolblAbstractLocatorFlag   byte = 0x40 // Denotes an abstract LOB locator in the first flag byte.
 
 	// Byte 2 --- initialization state and character-set metadata.
@@ -102,7 +101,7 @@ const (
 	kolblMemoryFlag        byte = 0x02 // Indicates the LOB is in-memory (KOLBLMEM).
 	kolblDataInLocatorFlag byte = 0x08 // Signals data plus inode are embedded in the locator (KOLBLDIL).
 	kolblIovOffFlag        byte = 0x10 // Requests server to disable IOV when reading the locator (KOLBLIOVOF).
-	kolblVaryingWidthFlag  byte = 0x80 // Denotes varying-width text data (KOLBLVAR).
+	kolblVaryingWidthFlag  byte = 0x80 // Indicates a variable-width LOB character set (KOLBLVAR).
 
 	// Byte 4 --- temporary LOB details and encoding variations.
 	kolblTemporaryFlagByte            byte = 0x01 // Marks a temporary LOB (KOLBLTMP).

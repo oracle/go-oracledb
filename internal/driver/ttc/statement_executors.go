@@ -201,6 +201,7 @@ func (e *statementExecutorSelect) newQueryRunState() *queryRunState {
 	}
 	rows := newTTCRows(e.resultMetadata.columns)
 	rows.SetShelf(e.shelf)
+	rows.setSessionContext(e.sessCtx)
 	return &queryRunState{rows: rows}
 }
 
@@ -255,6 +256,7 @@ func (e *refCursorExecutor) Fetch(ctx context.Context, rows *ttcRowsRefCursor) e
 	}
 	if state != nil && state.rows != nil {
 		rows.rowData = state.rows.rowData
+		rows.temporaryLOBs = state.rows.temporaryLOBs
 		rows.numOfRows = state.rows.numOfRows
 	}
 	return nil
@@ -886,8 +888,11 @@ func (e *statementProcessor) needToSendOACs(currentOacs []driverCommon.Marshalla
 		return true
 	}
 	for position := 0; position < len(currentOacs); position++ {
-		if e.previousOacs[position].(*tTIoac).dataType != currentOacs[position].(*tTIoac).dataType ||
-			e.previousOacs[position].(*tTIoac).maxLength < currentOacs[position].(*tTIoac).maxLength {
+		previous := e.previousOacs[position].(*tTIoac)
+		current := currentOacs[position].(*tTIoac)
+		if previous.dataType != current.dataType || previous.maxLength < current.maxLength ||
+			(current.dataType == driverCommon.UB1(DtyClob) &&
+				(previous.characterSetForm != current.characterSetForm || previous.characterSetID != current.characterSetID)) {
 			return true
 		}
 	}
@@ -918,12 +923,12 @@ func (e *statementProcessor) getMaxLengthForOac(position int, currLength int) dr
 // queryRunState, registers callbacks that capture that state, and returns the
 // completed state so QueryContext can inspect or return its rows. Fatal errors
 // return a nil state; NoDataFound retains state because it marks end-of-fetch.
-func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []driverCommon.Message[driverCommon.MessageType]) (*queryRunState, driverCommon.SB4, error) {
+func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []driverCommon.Message[driverCommon.MessageType]) (_ *queryRunState, _ driverCommon.SB4, err error) {
 	message := messages[0]
 	bindMessages := messages[1:]
 	e.logger.Fine("runQuery: start", "msgCode", message.GetMsgCode())
-	var err error
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
+	defer func() { handleLOBBindError(e.shelf, bindMessages, err) }()
 
 	if err = stmr.Push(ctx, message); err != nil {
 		// map push failure -> OGD-00053 RunQueryError("push")
@@ -1009,6 +1014,16 @@ func (e *statementExecutorSelect) runQuery(ctx context.Context, messages []drive
 	e.logger.Fine("runQuery: End of function")
 	if state.rows != nil {
 		state.rows.numOfRows = len(state.rows.rowData)
+		lobErr := state.rows.retainTemporaryLOBs()
+		if err != nil && !isNoDataFoundError(err) {
+			_ = state.rows.Close()
+		} else if lobErr != nil {
+			_ = state.rows.Close()
+			// The bind exchange completed successfully. The deferred bind
+			// error handler must not abandon the session for a local row error.
+			bindMessages = nil
+			return nil, -1, lobErr
+		}
 	}
 	return state, returnedCursorID, err
 }
@@ -1142,7 +1157,7 @@ Returns:
     implicit REF CURSOR result sets.
   - error: non-nil if sending, receiving, or processing the execution fails.
 */
-func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCommon.Message[driverCommon.MessageType]) (*runExecResult, error) {
+func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCommon.Message[driverCommon.MessageType]) (_ *runExecResult, err error) {
 	message := messages[0]
 	bindMessages := messages[1:]
 	var rowsAffected int64
@@ -1150,6 +1165,7 @@ func (e *statementExecutorExec) runExec(ctx context.Context, messages []driverCo
 	e.logger.Finest("runExec: start", "msg", message)
 	e.logger.Finest("runExec: start", "binds", bindMessages)
 	stmr := e.shelf.GetMessageStreamer().(MessageStreamerInterface)
+	defer func() { handleLOBBindError(e.shelf, bindMessages, err) }()
 
 	if err := stmr.Push(ctx, message); err != nil {
 		e.logger.Error("runExec: Push failed", "error", err, "stage", "push", "msgCode", message.GetMsgCode())
@@ -1253,6 +1269,7 @@ func (e *statementExecutorSelect) handleDCB(state *queryRunState, msg driverComm
 	rows := newTTCRows(columns)
 	rows.SetShelf(e.shelf)
 	state.rows = rows
+	state.rows.setSessionContext(e.sessCtx)
 	return nil
 }
 

@@ -52,6 +52,7 @@ import (
 // It combines a generic TTIFUN header with per-request LOB metadata so the
 // marshalling layer can stream OLOBOPS invocations to the database.
 type tTIlob struct {
+	messageType driverCommon.MessageType
 	// header is the TTC-compatible envelope that emits the oLobOps function
 	// metadata.
 	header driverCommon.Marshallable
@@ -67,8 +68,28 @@ type tTIlob struct {
 // Returns:
 //   - *tTIlob: message with a TTIFUN header targeting the oLobOps function.
 func newTTIlob() driverCommon.Message[driverCommon.MessageType] {
+	return newTTIlobWithMessageType(TTIFUN)
+}
+
+// newTTIlobPiggyback creates an OLOBOPS message carried by another TTC function.
+//
+// Returns:
+//   - *tTIlob: OLOBOPS message with a TTIPFN envelope.
+func newTTIlobPiggyback() *tTIlob {
+	return newTTIlobWithMessageType(TTIPFN)
+}
+
+// newTTIlobWithMessageType creates an OLOBOPS message with the given envelope.
+//
+// Parameters:
+//   - messageType: TTIFUN for a standalone request or TTIPFN for a piggyback.
+//
+// Returns:
+//   - *tTIlob: OLOBOPS message ready to receive a definition.
+func newTTIlobWithMessageType(messageType driverCommon.MessageType) *tTIlob {
 	return &tTIlob{
-		header: &ttiFunHeader18{ttiFunHeader: &ttiFunHeader{_funcType: oLobOps}},
+		messageType: messageType,
+		header:      &ttiFunHeader18{ttiFunHeader: &ttiFunHeader{_funcType: oLobOps}},
 	}
 }
 
@@ -93,13 +114,12 @@ func (m *tTIlob) SetDefinition(lobDef *lobDefinition) error {
 	return nil
 }
 
-// GetMsgCode reports the TTC message identifier associated with TTIFUN
-// envelopes.
+// GetMsgCode reports the outer TTC message identifier for this OLOBOPS payload.
 //
 // Returns:
-//   - common.MessageType: TTIFUN, indicating a function wrapper message.
+//   - driverCommon.MessageType: TTIFUN for an ordinary function or TTIPFN for a piggyback.
 func (m *tTIlob) GetMsgCode() driverCommon.MessageType {
-	return TTIFUN
+	return m.messageType
 }
 
 // GetFuncCode exposes the TTC function opcode emitted for this message.
@@ -255,7 +275,7 @@ func (m *tTIlob) MarshalTo(ctx context.Context, engine driverCommon.Marshaller) 
 
 	sourceOffset := driverCommon.UB8(0)
 	if src := m.lobPayloadDefinition.getSourceLocator(); src != nil {
-		sourceOffset = src.getOffset()
+		sourceOffset = src.offset
 	}
 
 	if err := engine.MarshalUB8(ctx, sourceOffset); err != nil {
@@ -269,7 +289,7 @@ func (m *tTIlob) MarshalTo(ctx context.Context, engine driverCommon.Marshaller) 
 
 	destinationOffset := driverCommon.UB8(0)
 	if dst := m.lobPayloadDefinition.getDestinationLocator(); dst != nil {
-		destinationOffset = dst.getOffset()
+		destinationOffset = dst.offset
 	}
 
 	if err := engine.MarshalUB8(ctx, destinationOffset); err != nil {

@@ -42,6 +42,7 @@ import (
 	"container/list"
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -117,6 +118,11 @@ type MessageStreamer struct {
 	postUCallbacks map[driverCommon.MessageType]StreamerPostUnmarshallCallback
 	preUCallbacks  map[driverCommon.MessageType]StreamerPreUnmarshallCallback
 	logger         *common.OracleLogger
+
+	// Only queued batches can be returned to the pending free queue. Marshaling
+	// can write to the network before the final transport flush.
+	queuedLobFrees    []*tempLOB
+	marshaledLobFrees bool
 }
 
 // Safety net for memory.
@@ -157,8 +163,20 @@ func (ms *MessageStreamer) Push(ctx context.Context, msg driverCommon.Message[dr
 			ms.logger.Warn("MessageStreamer: failed to marshal queued messages, draining outgoing queue", "error", err)
 			// TODO: Check whether a partial message write should invalidate the connection.
 			ms.Drain(common.BackgroundContext, driverCommon.OUT)
+			if ms.shelf.lobState.isInvalid() {
+				return err
+			}
 		}
 	}
+
+	// Reserve cleanup after the overflow check so the piggyback and its
+	// ordinary function stay in the same transport flush.
+	if msg.GetMsgCode() == TTIFUN {
+		if err := ms.queueLobFreePiggyback(); err != nil {
+			return err
+		}
+	}
+
 	ms.outgoingMessages.PushBack(msg)
 	return nil
 }
@@ -339,15 +357,26 @@ func (ms *MessageStreamer) Flush(ctx context.Context) error {
 	err := ms.shelf.GetMarshaller().Flush(ctx)
 	if err != nil {
 		common.Odl.Warn("Failed to flush, can't flush underlying layer", "error", err)
+		ms.abortLobFrees()
 		return common.NewOracleError(oracleErrors.StreamerWriteError, err, nil)
 	}
-	return err
+	if len(ms.queuedLobFrees) != 0 {
+		ms.shelf.lobState.finishFrees(ms.queuedLobFrees, false)
+		ms.queuedLobFrees = nil
+		ms.marshaledLobFrees = false
+	}
+	return nil
 }
 
-// marshalQueuedMessages frees queued messages without ending the current request.
+// marshalQueuedMessages encodes queued messages without ending the current request.
 func (ms *MessageStreamer) marshalQueuedMessages(ctx context.Context) error {
 	var err error
 	var next *list.Element
+	// The whole queue is marshaled together, including on queue overflow.
+	// Keep reservations until the final transport flush succeeds.
+	if len(ms.queuedLobFrees) != 0 {
+		ms.marshaledLobFrees = true
+	}
 	for outgoing := ms.outgoingMessages.Front(); outgoing != nil; outgoing = next {
 		next = outgoing.Next()
 		outgoingMsg := outgoing.Value.(driverCommon.Message[driverCommon.MessageType])
@@ -359,12 +388,14 @@ func (ms *MessageStreamer) marshalQueuedMessages(ctx context.Context) error {
 		err = header.MarshalTo(ctx, ms.shelf.GetMarshaller())
 		if err != nil {
 			ms.logger.Warn("Failed to flush, can't marshall message code", "error", err)
+			ms.abortLobFrees()
 			return common.NewOracleError(oracleErrors.StreamerWriteError, err, nil)
 		}
 
 		err = marshalable.MarshalTo(ctx, ms.shelf.GetMarshaller())
 		if err != nil {
 			ms.logger.Warn("Failed to flush, can't mashall message", "error", err)
+			ms.abortLobFrees()
 			return common.NewOracleError(oracleErrors.StreamerWriteError, err, nil)
 		}
 		ms.outgoingMessages.Remove(outgoing)
@@ -387,7 +418,15 @@ func (ms *MessageStreamer) Drain(ctx context.Context, direction driverCommon.Str
 	}
 	if direction == driverCommon.OUT || direction == driverCommon.INOUT {
 		oRes = ms.outgoingMessages.Len()
-		ms.outgoingMessages.Init()
+		if ms.marshaledLobFrees {
+			ms.abortLobFrees()
+		} else {
+			if len(ms.queuedLobFrees) != 0 {
+				ms.shelf.lobState.finishFrees(ms.queuedLobFrees, true)
+				ms.queuedLobFrees = nil
+			}
+			ms.outgoingMessages.Init()
+		}
 	}
 
 	return iRes, oRes
@@ -412,4 +451,63 @@ func (ms *MessageStreamer) isValid(ctx context.Context) bool {
 		"remaining messageCount", msgIn)
 	ms.shelf.getEventService().post(streamerStaleEvent, nil)
 	return false
+}
+
+// queueLobFreePiggyback queues pending temporary frees before their carrying
+// TTC function. Shared LOB IDs stay reserved until flush or drain.
+func (ms *MessageStreamer) queueLobFreePiggyback() error {
+	session := ms.shelf.lobState
+	frees := session.reservePendingFrees()
+	if len(frees) == 0 {
+		return nil
+	}
+
+	piggyback, err := newLobFreePiggyback(frees)
+	if err != nil {
+		session.finishFrees(frees, true)
+		return err
+	}
+	ms.outgoingMessages.PushBack(piggyback)
+	ms.queuedLobFrees = append(frees, ms.queuedLobFrees...)
+	return nil
+}
+
+// newLobFreePiggyback encodes one TTC array-free message for a batch of locators.
+func newLobFreePiggyback(frees []*tempLOB) (*tTIlob, error) {
+	// OLOBOPS encodes the payload size as a signed 32-bit integer.
+	payloadBytes := 0
+	for _, entry := range frees {
+		loc := entry.freeLocator
+		if len(loc) > math.MaxInt32-payloadBytes {
+			return nil, common.NewOracleError(
+				oracleErrors.InvalidLOBBuffer, nil, "temporary-lob-free", "lob", "array-free payload too large",
+			)
+		}
+		payloadBytes += len(loc)
+	}
+	payload := make(driverCommon.B1Array, 0, payloadBytes)
+	for _, entry := range frees {
+		payload = append(payload, entry.freeLocator...)
+	}
+	piggyback := newTTIlobPiggyback()
+	err := piggyback.SetDefinition(&lobDefinition{
+		sourceLocator: newLocator(payload, 0),
+		operation:     kplobArrayTmpFree,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return piggyback, nil
+}
+
+// abortLobFrees drops pending cleanup and makes the physical session unusable
+// after a failed or canceled send leaves the free's delivery uncertain.
+func (ms *MessageStreamer) abortLobFrees() {
+	if !ms.marshaledLobFrees && len(ms.queuedLobFrees) == 0 {
+		return
+	}
+	ms.marshaledLobFrees = false
+	ms.queuedLobFrees = nil
+	ms.outgoingMessages.Init()
+	abandonLobSession(ms.shelf)
 }

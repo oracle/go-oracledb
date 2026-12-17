@@ -48,7 +48,24 @@ import (
 	"testing"
 
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
+	"github.com/oracle/go-oracledb/v26/oracle/datatype/lob"
 )
+
+// deferLongTableCleanup drops the table through a fresh connection. Callers
+// defer closing their execution pools so they release any locks before cleanup.
+func deferLongTableCleanup(t *testing.T, config *TestConfig, table string) {
+	t.Helper()
+	t.Cleanup(func() {
+		connector, err := openTestConnectorWithConfig(config)
+		if err != nil {
+			t.Errorf("create cleanup connector for %s: %v", table, err)
+			return
+		}
+		db := sql.OpenDB(connector)
+		defer db.Close()
+		dropFunctionalTestTable(t, db, table)
+	})
+}
 
 // TestDriver_LongSelect covers materialized LONG bind and fetch behavior.
 // Cases:
@@ -69,7 +86,7 @@ func TestDriver_LongSelect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	defer db.Close()
 
 	ctx := context.Background()
 	table := createObjectName("select_long")
@@ -80,25 +97,7 @@ func TestDriver_LongSelect(t *testing.T) {
 	if _, err := db.ExecContext(ctx, createSQL); err != nil {
 		t.Fatalf("create LONG table failed: %v", err)
 	}
-	t.Cleanup(func() {
-		cleanupDB, err := openTestDBWithConfig(testConfig)
-		if err != nil {
-			if t.Failed() {
-				t.Logf("cleanup could not open a fresh connection to drop %s after test failure: %v", table, err)
-			} else {
-				t.Errorf("cleanup could not open a fresh connection to drop %s: %v", table, err)
-			}
-			return
-		}
-		defer cleanupDB.Close()
-		if err := dropTable(ctx, cleanupDB, table); err != nil {
-			if t.Failed() {
-				t.Logf("cleanup drop table %s failed after test failure: %v", table, err)
-			} else {
-				t.Errorf("cleanup drop table %s failed: %v", table, err)
-			}
-		}
-	})
+	deferLongTableCleanup(t, testConfig, table)
 
 	tests := []struct {
 		name                    string
@@ -205,7 +204,7 @@ func TestDriver_LongRawSelect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	defer db.Close()
 
 	ctx := context.Background()
 	table := createObjectName("select_long_raw")
@@ -216,25 +215,7 @@ func TestDriver_LongRawSelect(t *testing.T) {
 	if _, err := db.ExecContext(ctx, createSQL); err != nil {
 		t.Fatalf("create LONG RAW table failed: %v", err)
 	}
-	t.Cleanup(func() {
-		cleanupDB, err := openTestDBWithConfig(testConfig)
-		if err != nil {
-			if t.Failed() {
-				t.Logf("cleanup could not open a fresh connection to drop %s after test failure: %v", table, err)
-			} else {
-				t.Errorf("cleanup could not open a fresh connection to drop %s: %v", table, err)
-			}
-			return
-		}
-		defer cleanupDB.Close()
-		if err := dropTable(ctx, cleanupDB, table); err != nil {
-			if t.Failed() {
-				t.Logf("cleanup drop table %s failed after test failure: %v", table, err)
-			} else {
-				t.Errorf("cleanup drop table %s failed: %v", table, err)
-			}
-		}
-	})
+	deferLongTableCleanup(t, testConfig, table)
 
 	makeRawValue := func(size int) []byte {
 		value := make([]byte, size)
@@ -396,26 +377,7 @@ func createPLSQLLongBindTable(t *testing.T, db *sql.DB, tc plsqlLongBindCase) st
 	if _, err := db.ExecContext(ctx, createSQL); err != nil {
 		t.Fatalf("create %s table failed: %v", tc.columnType, err)
 	}
-	t.Cleanup(func() {
-		// An OUT-bind decode error may leave the execution connection unusable.
-		cleanupDB, err := openTestDBWithConfig(TestingConfig)
-		if err != nil {
-			if t.Failed() {
-				t.Logf("open cleanup connection for %s after test failure: %v", table, err)
-			} else {
-				t.Errorf("open cleanup connection for %s: %v", table, err)
-			}
-			return
-		}
-		defer cleanupDB.Close()
-		if err := dropTable(ctx, cleanupDB, table); err != nil {
-			if t.Failed() {
-				t.Logf("drop table %s after test failure: %v", table, err)
-			} else {
-				t.Errorf("drop table %s: %v", table, err)
-			}
-		}
-	})
+	deferLongTableCleanup(t, TestingConfig, table)
 
 	return table
 }
@@ -462,7 +424,7 @@ func TestDriver_LongPLSQLInsertSQLSelect(t *testing.T) {
 				if err != nil {
 					t.Fatalf("failed to open test DB: %v", err)
 				}
-				t.Cleanup(func() { _ = db.Close() })
+				defer db.Close()
 
 				ctx := context.Background()
 				table := createPLSQLLongBindTable(t, db, tc)
@@ -500,7 +462,7 @@ func TestDriver_LongPLSQLSelectOut(t *testing.T) {
 				if err != nil {
 					t.Fatalf("failed to open test DB: %v", err)
 				}
-				t.Cleanup(func() { _ = db.Close() })
+				defer db.Close()
 
 				ctx := context.Background()
 				// Seed the row through SQL so this test isolates PL/SQL OUT-bind
@@ -672,7 +634,7 @@ func TestDriver_LongBindOrdering(t *testing.T) {
 			if err != nil {
 				t.Fatalf("open test DB failed: %v", err)
 			}
-			t.Cleanup(func() { _ = db.Close() })
+			defer db.Close()
 
 			table := createObjectName("long_bind_order")
 			createSQL := fmt.Sprintf(`CREATE TABLE %s (
@@ -682,28 +644,7 @@ func TestDriver_LongBindOrdering(t *testing.T) {
 			if _, err := db.ExecContext(ctx, createSQL); err != nil {
 				t.Fatalf("create %s table failed: %v", payloadCase.columnType, err)
 			}
-			t.Cleanup(func() {
-				// Close the execution pool before dropping the table, in case a
-				// failed protocol exchange left its session holding a table lock.
-				_ = db.Close()
-				cleanupDB, err := openTestDBWithConfig(TestingConfig)
-				if err != nil {
-					if t.Failed() {
-						t.Logf("cleanup could not open a fresh connection to drop %s after test failure: %v", table, err)
-					} else {
-						t.Errorf("cleanup could not open a fresh connection to drop %s: %v", table, err)
-					}
-					return
-				}
-				defer cleanupDB.Close()
-				if err := dropTable(ctx, cleanupDB, table); err != nil {
-					if t.Failed() {
-						t.Logf("cleanup drop table %s failed after test failure: %v", table, err)
-					} else {
-						t.Errorf("cleanup drop table %s failed: %v", table, err)
-					}
-				}
-			})
+			deferLongTableCleanup(t, TestingConfig, table)
 
 			for _, orderCase := range orderCases {
 				orderCase := orderCase
@@ -733,8 +674,8 @@ func TestDriver_LongBindOrdering(t *testing.T) {
 }
 
 // TestDriver_LongClobNclobSelect verifies that LONG, CLOB, and NCLOB columns
-// can be selected and scanned together. It creates a table with one row and
-// checks that all three sql.NullString destinations contain the inserted text.
+// can be selected and scanned together. It checks the inserted text using
+// sql.NullString for LONG and lob.Text for CLOB and NCLOB.
 func TestDriver_LongClobNclobSelect(t *testing.T) {
 	if TestingConfig == nil {
 		t.Skip("No configuration available")
@@ -744,6 +685,8 @@ func TestDriver_LongClobNclobSelect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
 	}
+
+	defer db.Close()
 
 	ctx := context.Background()
 	table := createObjectName("select_long_clob_nclob")
@@ -756,20 +699,7 @@ func TestDriver_LongClobNclobSelect(t *testing.T) {
 	if _, err := db.ExecContext(ctx, createSQL); err != nil {
 		t.Fatalf("create LONG/CLOB/NCLOB table failed: %v", err)
 	}
-	t.Cleanup(func() {
-		// Close the query pool before dropping the table in case a failed read
-		// left its session holding a lock.
-		_ = db.Close()
-		cleanupDB, err := openTestDBWithConfig(testConfig)
-		if err != nil {
-			t.Errorf("open cleanup connection: %v", err)
-			return
-		}
-		defer cleanupDB.Close()
-		if err := dropTable(ctx, cleanupDB, table); err != nil {
-			t.Errorf("drop table %s: %v", table, err)
-		}
-	})
+	deferLongTableCleanup(t, testConfig, table)
 
 	const (
 		longValue  = "long value"
@@ -783,17 +713,18 @@ func TestDriver_LongClobNclobSelect(t *testing.T) {
 	}
 
 	query := fmt.Sprintf("SELECT long_col, clob_col, nclob_col FROM %s WHERE pk = 1", table)
-	var long, clob, nclob sql.NullString
+	var long sql.NullString
+	var clob, nclob lob.Text
 	if err := db.QueryRowContext(ctx, query).Scan(&long, &clob, &nclob); err != nil {
 		t.Fatalf("select/scan LONG, CLOB, and NCLOB failed: %v", err)
 	}
 	if !long.Valid || long.String != longValue {
 		t.Errorf("LONG = (%q, valid=%t), want (%q, valid=true)", long.String, long.Valid, longValue)
 	}
-	if !clob.Valid || clob.String != clobValue {
-		t.Errorf("CLOB = (%q, valid=%t), want (%q, valid=true)", clob.String, clob.Valid, clobValue)
+	if clob != clobValue {
+		t.Errorf("CLOB = %q, want %q", clob, clobValue)
 	}
-	if !nclob.Valid || nclob.String != nclobValue {
-		t.Errorf("NCLOB = (%q, valid=%t), want (%q, valid=true)", nclob.String, nclob.Valid, nclobValue)
+	if nclob != nclobValue {
+		t.Errorf("NCLOB = %q, want %q", nclob, nclobValue)
 	}
 }
