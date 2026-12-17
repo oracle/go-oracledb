@@ -45,13 +45,14 @@ import (
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
+	driverConf "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
 // connectionNegotiator implements the Negotiator interface for TTC connections.
 type connectionNegotiator struct {
 	_dataBuffer           driverCommon.DataBuffer
-	_connectionProperties driverCommon.DriverProperties
+	_connectionProperties *driverConf.OracleDriverConfig
 }
 
 // newConnectionNegotiator creates a new instance of connectionNegotiator.
@@ -67,7 +68,7 @@ func (cn *connectionNegotiator) Negotiate(ctx context.Context) (*driverCommon.Se
 	common.Odl.Fine("connectionNegotiator: Negotiation start")
 	// 1. Create Shelf & Session Context and install connection properties
 	shelf, sessCtx := _createShelfAndSessionContext()
-	shelf.UpdateConnectionProperties(cn._connectionProperties)
+	shelf.UpdateDriverConfig(cn._connectionProperties)
 
 	// 2. Fetch new Marshaller & TTC Msg Streamer
 	_createAndRegisterMarshaller(cn._dataBuffer, shelf, true)
@@ -140,7 +141,7 @@ func (cn *connectionNegotiator) SetDataBuffer(buf driverCommon.DataBuffer) {
 }
 
 // SetConnectionProperties sets the connection properties used during negotiation.
-func (cn *connectionNegotiator) SetConnectionProperties(properties driverCommon.DriverProperties) {
+func (cn *connectionNegotiator) SetConnectionProperties(properties *driverConf.OracleDriverConfig) {
 	cn._connectionProperties = properties
 }
 
@@ -303,9 +304,9 @@ func _createAndRegisterMarshaller(
 		mar = NewMarshalEngine(buf, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
 		common.Odl.Fine("connectionNegotiator: Creating TTC Marshaller")
 	}
-	if props := shelf.GetConnectionProperties(); props != nil {
+	if props := shelf.GetDriverConfig(); props != nil {
 		if marshalEngine, ok := mar.(*MarshalEngine); ok {
-			marshalEngine.setDefaultLobPrefetchSize(int64(props.GetDefaultLobPrefetchSize()))
+			marshalEngine.setDefaultLobPrefetchSize(int64(props.DriverProperties.GetDefaultLobPrefetchSize()))
 		}
 	}
 	shelf.RegisterMarshaller(mar)

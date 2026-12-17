@@ -151,8 +151,9 @@ func TestConnection_cancelCurrentExecution(t *testing.T) {
 			}
 			shelf := newShelf[driverCommon.MessageType]()
 			if !tt.noProperties {
-				properties := oracleconfig.OracleDriverProperties{StatementCancellationTimeout: tt.timeout}
-				shelf.UpdateConnectionProperties(&properties)
+				conf := oracleconfig.NewOracleDriverConfig()
+				conf.DriverProperties.StatementCancellationTimeout = tt.timeout
+				shelf.UpdateDriverConfig(conf)
 			}
 			shelf.RegisterMessageStreamer(mockStr)
 
@@ -230,10 +231,11 @@ func TestStatementExecutorExecRunExecReturnsPullCancellation(t *testing.T) {
 	})
 	exec := &statementExecutorExec{}
 	exec.SetShelf(shelf)
+	exec.logger = &common.Odl
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	exec.runExec(ctx, []driverCommon.Message[driverCommon.MessageType]{NewOall18()})
+	exec.runExec(ctx, []driverCommon.Message[driverCommon.MessageType]{newOall18()})
 	if !cancelExecutionCalled {
 		t.Fatal("runExec did not cancel the execution")
 	}
@@ -253,10 +255,11 @@ func TestStatementExecutorSelectRunQueryReturnsPullCancellation(t *testing.T) {
 	})
 	exec := &statementExecutorSelect{}
 	exec.SetShelf(shelf)
+	exec.logger = &common.Odl
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	exec.runQuery(ctx, []driverCommon.Message[driverCommon.MessageType]{NewOall18()})
+	exec.runQuery(ctx, []driverCommon.Message[driverCommon.MessageType]{newOall18()})
 	if !cancelExecutionCalled {
 		t.Fatal("runQuery did not cancel the execution")
 	}

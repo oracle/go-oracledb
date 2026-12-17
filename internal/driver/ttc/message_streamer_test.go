@@ -492,12 +492,7 @@ func _prepareShelf() *ttiShelf[common.MessageType] {
 	messageRegistry.Register(TTIRPA, -1, NewMockTTIRpa)
 	functionRegistry.Register(functionRegistryKey{messageType: TTISPF, functionType: oauth}, -1, NewMockSPFOauth)
 	functionRegistry.Register(functionRegistryKey{messageType: TTISPF, functionType: oSesskey}, -1, NewMockSPFOSesskey)
-	f := &SimpleFactory{
-		ttcVersion:   -1,
-		msgregistry:  messageRegistry,
-		funcregistry: functionRegistry,
-	}
-	shelf.RegisterMessageFactory(f)
+	shelf.RegisterMessageFactory(createTestFactory(-1, messageRegistry, functionRegistry))
 	return shelf
 }
 
@@ -529,11 +524,7 @@ func TestMessageStreamer_Drain(t *testing.T) {
 	var messageRegistry = NewRegistry[common.MessageType]()
 	messageRegistry.Register(TTIPRO, -1, NewMockTTIpro)
 	messageRegistry.Register(TTIDTY, -1, NewMockTTIdty)
-	shelf.RegisterMessageFactory(&SimpleFactory{
-		ttcVersion:   -1,
-		msgregistry:  messageRegistry,
-		funcregistry: nil,
-	})
+	shelf.RegisterMessageFactory(createTestFactory(-1, messageRegistry, nil))
 	streamer := NewMessageStreamer(shelf)
 
 	// Add some messages
@@ -800,11 +791,7 @@ func TestMessageStreamer_UnmarshallError(t *testing.T) {
 	messageRegistry.Register(TTIPRO, -1, func() common.Message[common.MessageType] {
 		return tMsg
 	})
-	shelf.RegisterMessageFactory(&SimpleFactory{
-		ttcVersion:   -1,
-		msgregistry:  messageRegistry,
-		funcregistry: nil,
-	})
+	shelf.RegisterMessageFactory(createTestFactory(-1, messageRegistry, nil))
 
 	streamer := NewMessageStreamer(shelf)
 
@@ -845,11 +832,7 @@ func TestMessageStreamer_PullReturnsErrorForNonUnmarshallableFunction(t *testing
 		t.Fatalf("failed to register function: %v", err)
 	}
 
-	shelf.RegisterMessageFactory(&SimpleFactory{
-		ttcVersion:   -1,
-		msgregistry:  messageRegistry,
-		funcregistry: functionRegistry,
-	})
+	shelf.RegisterMessageFactory(createTestFactory(-1, messageRegistry, functionRegistry))
 
 	streamer := NewMessageStreamer(shelf)
 	if err := streamer.Push(context.Background(), marshalOnly); err != nil {

@@ -46,6 +46,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
 
@@ -425,7 +426,7 @@ func TestColumnUnwrapExecutors(t *testing.T) {
 	messageFactory := NewMessageFactoryForProtocol(20, nil).(*SimpleFactory)
 	messageFactory.codecFactory.(*CodecFactoryImpl).decoders = registry
 	shelf.RegisterMessageFactory(messageFactory)
-	processor := statementProcessor{shelf: shelf, sessCtx: driverCommon.NewSessionContext()}
+	processor := statementProcessor{shelf: shelf, sessCtx: driverCommon.NewSessionContext(), logger: &common.Odl}
 	exec := statementExecutorExec{statementProcessor: processor, outDestPtrs: []any{new(string)}, outColumnContexts: []columnContext{{DataType: DtyCur}}}
 	plsql := &statementExecutorPlSql{statementExecutorExec: exec}
 	dml := &statementExecutorDML{statementExecutorExec: exec}
@@ -459,7 +460,8 @@ func TestColumnUnwrapExecutors(t *testing.T) {
 			t.Fatal("RXD did not retain its injected codec factory")
 		}
 	}
-	shelf.RegisterMessageFactory(&SimpleFactory{msgregistry: NewRegistry[driverCommon.MessageType]()})
+
+	shelf.RegisterMessageFactory(createTestFactory(-1, NewRegistry[driverCommon.MessageType](), nil))
 	for _, makeRXD := range create {
 		if _, err := makeRXD(nil); err == nil {
 			t.Fatal("expected message factory error")
