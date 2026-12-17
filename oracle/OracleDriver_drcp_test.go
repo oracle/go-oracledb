@@ -236,8 +236,6 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 				}
 			}()
 
-
-
 			db.SetMaxOpenConns(1)
 			t.Logf("Grabbing cnx from DB")
 			cnx, err := db.Conn(context.Background())
@@ -365,7 +363,7 @@ func isDrcpDetached(t *testing.T, expectedClass string, expectedPool string, exp
 
 // getRemoteServerDetails fetch remote DB details using a non-privileged, non-DRCP connection
 
-func getRemoteServerDetails()  (DBInfo, error) {
+func getRemoteServerDetails() (DBInfo, error) {
 	drvConfig := NewOracleDriverConfig()
 
 	drvConfig.Credentials.User = TestingConfig.Credentials.Username
@@ -722,8 +720,6 @@ func TestDriver_DRCP_WrongPoolName(t *testing.T) {
 			t.Errorf("close db: %v", err)
 		}
 	}()
-
-
 
 	_, err = db.Conn(context.Background())
 	if err == nil {
