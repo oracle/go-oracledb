@@ -123,7 +123,7 @@ func _createAndRegisterMessageStreamer(
 	shelf *ttiShelf[driverCommon.MessageType],
 	marshallerFactory *MarshallerFactory,
 ) *MessageStreamer {
-	msgStmr := NewMessageStreamer(shelf, marshallerFactory)
+	msgStmr := newMessageStreamer(shelf, marshallerFactory)
 	shelf.RegisterMessageStreamer(msgStmr)
 	common.Odl.Fine("connectionNegotiator: MessageStreamer created and registered")
 	return msgStmr
@@ -164,7 +164,7 @@ func _createMarshallerFactory(
 		native.setDefaultLobPrefetchSize(size)
 		universal.setDefaultLobPrefetchSize(size)
 	}
-	factory := NewMarshallerFactory(universal)
+	factory := newMarshallerFactory(universal)
 	factory.RegisterMarshaller(native, TTIPRO, TTIDTY, TTIINIT)
 	common.Odl.Fine("connectionNegotiator: Marshaller created/updated and registered")
 	return factory

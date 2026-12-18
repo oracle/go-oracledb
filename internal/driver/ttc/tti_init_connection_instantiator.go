@@ -56,8 +56,8 @@ type ttiInitConnectionInstantiator struct {
 // NewTTIInitConnectionInstantiator combines negotiation with the first authentication request.
 func NewTTIInitConnectionInstantiator(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider]) (driverCommon.ConnectionInstantiator, error) {
 	buffer := ns.(driverCommon.DataBuffer)
-	negotiator := GetNegotiator(buffer, config, driverCommon.ConnectionTTIInit, false)
-	authenticator, err := GetAuthenticator(config, providerRegistry, driverCommon.ConnectionTTIInit)
+	negotiator := GetNegotiator(buffer, config, connectionTTIInit, false)
+	authenticator, err := GetAuthenticator(config, providerRegistry, connectionTTIInit)
 	if err != nil {
 		return nil, err
 	}

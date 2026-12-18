@@ -46,10 +46,10 @@ import (
 	oracleProviders "github.com/oracle/go-oracledb/v26/oracle/providers"
 )
 
-// GetConnectionInstantiator selects the TTC connection path. When serverProPending
+// GetConnectionInstantiator selects the TTC connection path. When isReneg
 // is true, normal negotiation starts by reading the server's pending TTIPRO.
-func GetConnectionInstantiator(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
-	if serverProPending {
+func GetConnectionInstantiator(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], isReneg bool) (driverCommon.ConnectionInstantiator, error) {
+	if isReneg {
 		common.OdlT(uuid).Fine("Selecting normal TTC instantiator for server-requested renegotiation")
 		return ttc.NewTTCConnectionInstantiator(uuid, config, ns, providerRegistry, true)
 	}

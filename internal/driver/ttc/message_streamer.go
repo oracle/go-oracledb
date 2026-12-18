@@ -128,9 +128,9 @@ const outgoingMessagesListMaxLength = 50
 // or that a caller let more than 1024 messages to be parked.
 const incomingMessagesListMaxLength = 1024
 
-// NewMessageStreamer creates a message streamer, associates it with shelf, and
+// newMessageStreamer creates a message streamer, associates it with shelf, and
 // registers it as a connection validator.
-func NewMessageStreamer(shelf *ttiShelf[driverCommon.MessageType], marshallerFactory *MarshallerFactory) *MessageStreamer {
+func newMessageStreamer(shelf *ttiShelf[driverCommon.MessageType], marshallerFactory *MarshallerFactory) *MessageStreamer {
 	streamer := &MessageStreamer{
 		marshallerFactory: marshallerFactory,
 		incomingMessages:  list.New(),

@@ -473,7 +473,7 @@ func TestConnectionNegotiatorReadsPendingPRO(t *testing.T) {
 		b.WriteBuf([]byte{byte(TTIDTY), 0, 0})
 	}
 
-	negotiator := GetNegotiator(buffer, nil, common.ConnectionNormal, true)
+	negotiator := GetNegotiator(buffer, nil, connectionNormal, true)
 	_, _, err := negotiator.Negotiate(context.Background())
 
 	if err != nil {

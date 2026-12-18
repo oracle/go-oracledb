@@ -90,7 +90,7 @@ func newLobTestShelf(bufSize int) (*driverCommon.Shelf[driverCommon.MessageType]
 
 	ttiShelf.RegisterMessageFactory(factory)
 
-	streamer := NewMessageStreamer(ttiShelf, NewMarshallerFactory(mar))
+	streamer := newMessageStreamer(ttiShelf, newMarshallerFactory(mar))
 	// The captured LOB fixtures contain the data and RPA payloads. Add a zero-status
 	// OER after a successfully decoded RPA so the fixture includes the terminal frame.
 	streamer.RegisterPostUnmarshallCallback(TTIRPA, func(

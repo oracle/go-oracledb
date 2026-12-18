@@ -141,17 +141,25 @@ func buildRequestBoundaryCallbacks(conn *connection) *requestCallbacks {
 	return callbacks
 }
 
+// connectionMode selects the connection establishment workflow.
+type connectionMode uint8
+
+const (
+	connectionNormal  connectionMode = iota // Normal TTC negotiation and authentication.
+	connectionTTIInit                       // Combine TTC negotiation with the first authentication request.
+)
+
 // *** Negotiator Factory ***
 
 // GetNegotiator selects normal or TTIINIT negotiation.
-// serverProPending indicates a pending server TTIPRO during normal fallback.
-func GetNegotiator(buffer driverCommon.DataBuffer, config *oracleconfig.OracleDriverConfig, mode driverCommon.ConnectionMode, serverProPending bool) Negotiator {
+// isReneg indicates a pending server TTIPRO during normal fallback.
+func GetNegotiator(transport driverCommon.DataBuffer, config *oracleconfig.OracleDriverConfig, mode connectionMode, isReneg bool) Negotiator {
 	var negotiator Negotiator
 	switch mode {
-	case driverCommon.ConnectionTTIInit:
-		negotiator = newTTIInitConnectionNegotiator(buffer, config)
-	case driverCommon.ConnectionNormal:
-		negotiator = newConnectionNegotiator(buffer, config, serverProPending)
+	case connectionTTIInit:
+		negotiator = newTTIInitConnectionNegotiator(transport, config)
+	case connectionNormal:
+		negotiator = newConnectionNegotiator(transport, config, isReneg)
 	}
 	return negotiator
 }
@@ -169,7 +177,7 @@ func GetNegotiator(buffer driverCommon.DataBuffer, config *oracleconfig.OracleDr
 // Returns:
 //   - the authenticator matching the supplied configuration.
 //   - an error if no suitable authenticator can be created.
-func GetAuthenticator(parameters *oracleconfig.OracleDriverConfig, providerRegistry common.Registry[oracleProviders.Provider], mode driverCommon.ConnectionMode) (Authenticator, error) {
+func GetAuthenticator(parameters *oracleconfig.OracleDriverConfig, providerRegistry common.Registry[oracleProviders.Provider], mode connectionMode) (Authenticator, error) {
 	common.Odl.Debug("New authenticator requested for", "parameters", parameters)
 
 	if parameters == nil {
@@ -194,9 +202,9 @@ func GetAuthenticator(parameters *oracleconfig.OracleDriverConfig, providerRegis
 		if provider != nil {
 			tokenProvider := provider.(oracleProviders.TokenAuthenticationProvider)
 			switch mode {
-			case driverCommon.ConnectionTTIInit:
+			case connectionTTIInit:
 				return newTTIInitTokenAuthenticator(tokenProvider), nil
-			case driverCommon.ConnectionNormal:
+			case connectionNormal:
 				return newTokenAuthenticator(tokenProvider), nil
 			}
 		}
@@ -207,7 +215,7 @@ func GetAuthenticator(parameters *oracleconfig.OracleDriverConfig, providerRegis
 
 // createPasswordAuthenticator resolves the configured logon mode and selects the password authenticator for the connection path.
 // It returns an error for an invalid logon mode or an unsupported connection mode.
-func createPasswordAuthenticator(parameters *oracleconfig.OracleDriverConfig, connectionMode driverCommon.ConnectionMode) (Authenticator, error) {
+func createPasswordAuthenticator(parameters *oracleconfig.OracleDriverConfig, mode connectionMode) (Authenticator, error) {
 	var logonMode common.LogonMode
 	if len(parameters.Credentials.LogonMode) > 0 {
 		var err error
@@ -220,13 +228,13 @@ func createPasswordAuthenticator(parameters *oracleconfig.OracleDriverConfig, co
 
 	// Resolving the logon mode first avoids separate default and explicit logon
 	// branches for each connection path.
-	switch connectionMode {
-	case driverCommon.ConnectionTTIInit:
+	switch mode {
+	case connectionTTIInit:
 		return newTTIInitPasswordAuthenticator(parameters.Credentials.User,
 			parameters.Credentials.Password,
 			logonMode,
 			parameters.ConnectDescriptor), nil
-	case driverCommon.ConnectionNormal:
+	case connectionNormal:
 		return newPasswordAuthenticator(parameters.Credentials.User,
 			parameters.Credentials.Password,
 			logonMode,

@@ -51,7 +51,7 @@ func TestMarshallerFactory_GetMarshallerForMessageType(t *testing.T) {
 	t.Parallel()
 	marshaller := newMockMarshaller()
 	defaultMarshaller := newMockMarshaller()
-	factory := NewMarshallerFactory(defaultMarshaller)
+	factory := newMarshallerFactory(defaultMarshaller)
 	factory.RegisterMarshaller(marshaller, TTIPRO, TTIDTY)
 
 	for _, messageType := range []common.MessageType{TTIPRO, TTIDTY} {

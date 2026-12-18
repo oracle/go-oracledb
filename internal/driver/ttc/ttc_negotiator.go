@@ -51,17 +51,17 @@ import (
 // connectionNegotiator implements the Negotiator interface for TTC connections.
 type connectionNegotiator struct {
 	*connectionNegotiatorCommon
-	_serverProPending bool
+	_isReneg bool
 }
 
 // newConnectionNegotiator creates a new instance of connectionNegotiator.
-func newConnectionNegotiator(buffer driverCommon.DataBuffer, config *oracleconfig.OracleDriverConfig, serverProPending bool) *connectionNegotiator {
+func newConnectionNegotiator(buffer driverCommon.DataBuffer, config *oracleconfig.OracleDriverConfig, isReneg bool) *connectionNegotiator {
 	return &connectionNegotiator{
 		connectionNegotiatorCommon: &connectionNegotiatorCommon{
 			_dataBuffer:   buffer,
 			_driverConfig: config,
 		},
-		_serverProPending: serverProPending,
+		_isReneg: isReneg,
 	}
 }
 
@@ -74,7 +74,7 @@ func (cn *connectionNegotiator) Negotiate(ctx context.Context) (*driverCommon.Se
 
 	// 4. Negotiate Protocol
 	var err error
-	if cn._serverProPending {
+	if cn._isReneg {
 		// After TTIRENEG, read the pending TTIPRO without sending another protocol request.
 		pro, err = cn.readProtocolResponse(ctx, msgStmr)
 	} else {

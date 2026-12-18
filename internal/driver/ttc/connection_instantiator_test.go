@@ -55,7 +55,7 @@ import (
 func TestAuthenticationFactoryWithNilParameters(t *testing.T) {
 	t.Parallel()
 
-	auth, err := GetAuthenticator(nil, nil, driverCommon.ConnectionNormal)
+	auth, err := GetAuthenticator(nil, nil, connectionNormal)
 	if err == nil {
 		t.Fatalf("get authenticator test failed %v", err)
 	}
@@ -69,10 +69,10 @@ func TestAuthenticationFactoryBasic(t *testing.T) {
 	t.Parallel()
 	for _, path := range []struct {
 		name string
-		mode driverCommon.ConnectionMode
+		mode connectionMode
 	}{
-		{name: "normal", mode: driverCommon.ConnectionNormal},
-		{name: "ttiinit", mode: driverCommon.ConnectionTTIInit},
+		{name: "normal", mode: connectionNormal},
+		{name: "ttiinit", mode: connectionTTIInit},
 	} {
 		for _, tc := range []struct {
 			name string
@@ -95,13 +95,13 @@ func TestAuthenticationFactoryBasic(t *testing.T) {
 				}
 				var shared *passwordAuthenticatorCommon
 				switch path.mode {
-				case driverCommon.ConnectionNormal:
+				case connectionNormal:
 					pa, ok := auth.(*passwordAuthenticator)
 					if !ok {
 						t.Fatalf("authenticator = %T, want normal password authenticator", auth)
 					}
 					shared = pa.passwordAuthenticatorCommon
-				case driverCommon.ConnectionTTIInit:
+				case connectionTTIInit:
 					pa, ok := auth.(*ttiInitPasswordAuthenticator)
 					if !ok {
 						t.Fatalf("authenticator = %T, want TTIINIT password authenticator", auth)
@@ -125,7 +125,7 @@ func TestAuthenticationFactoryRejectsInvalidLogonMode(t *testing.T) {
 	config.Credentials.Password = "bar"
 	config.Credentials.LogonMode = "SYSOPRE"
 
-	for _, mode := range []driverCommon.ConnectionMode{driverCommon.ConnectionNormal, driverCommon.ConnectionTTIInit} {
+	for _, mode := range []connectionMode{connectionNormal, connectionTTIInit} {
 		authenticator, err := GetAuthenticator(config, nil, mode)
 		if err == nil || authenticator != nil {
 			t.Errorf("connection mode %v: got (%T, %v), want a logon mode error and no authenticator", mode, authenticator, err)
@@ -247,7 +247,7 @@ func TestTTIInitGetConnectionCleansUpOnReneg(t *testing.T) {
 	t.Parallel()
 
 	shelf := newShelf[driverCommon.MessageType]()
-	streamer := NewMessageStreamer(shelf, nil)
+	streamer := newMessageStreamer(shelf, nil)
 	shelf.RegisterMessageStreamer(streamer)
 	sessCtx := driverCommon.NewSessionContext()
 	negotiator := &ttiInitConnectionNegotiator{}

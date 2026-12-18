@@ -53,7 +53,7 @@ func TestTTIFOB_MessageStreamerFlushesOnlyMessageCode(t *testing.T) {
 	buf := NewArrayDataBuffer(8)
 	mar := NewMarshalEngine(buf, common.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
 	shelf := newShelf[common.MessageType]()
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(mar))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(mar))
 
 	msg := newTTIfob()
 	if msg.GetMsgCode() != TTIFOB {

@@ -309,14 +309,14 @@ func TestDriver_TTIInitConnectionTiming(t *testing.T) {
 
 	disabled, enabled := newConnector(false), newConnector(true)
 	factory := enabled.connInstantiatorFactory
-	enabled.connInstantiatorFactory = func(sessionUid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, registry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
+	enabled.connInstantiatorFactory = func(sessionUid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, registry common.Registry[oracleProviders.Provider], isReneg bool) (driverCommon.ConnectionInstantiator, error) {
 		if !ns.SupportsFastAuthentication() {
 			return nil, noFastAuth
 		}
-		if serverProPending {
+		if isReneg {
 			return nil, errors.New("server rejected TTIINIT and requested normal negotiation")
 		}
-		return factory(sessionUid, config, ns, registry, serverProPending)
+		return factory(sessionUid, config, ns, registry, isReneg)
 	}
 
 	measureConnection := func(label string, c *oracleConnector) time.Duration {

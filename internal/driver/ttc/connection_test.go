@@ -270,7 +270,7 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 		currentWritePosition: 4,
 	}
 	marshaller := NewMarshalEngine(databuffer, driverCommon.BIG_ENDIAN, newTypeRep().nativeTypesRepresentation)
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(marshaller))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(marshaller))
 	shelf.RegisterMessageFactory(mockFactoryWithList)
 	shelf.RegisterMessageStreamer(streamer)
 

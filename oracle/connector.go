@@ -68,13 +68,13 @@ import (
 //
 //   - providerRegistry: the provider registry registered on the connector for this attempt.
 //
-//   - serverProPending: whether normal negotiation starts with a pending server TTIPRO.
+//   - isReneg: whether the server requested renegotiation.
 //
 // Returns:
 //   - a connection instantiator bound to ns.
 //   - an error if the instantiator cannot be created.
 type ConnInstantiatorFactory func(sessionUid string,
-	config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error)
+	config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], isReneg bool) (driverCommon.ConnectionInstantiator, error)
 
 // ConnCreator opens a network session for a specific connection option and
 // connection identifier.

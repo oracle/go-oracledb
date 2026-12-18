@@ -95,7 +95,7 @@ func newFaultyExecShelf(buf []byte, failOn FailOn, callN int) (*ttiShelf[common.
 
 	shelf.RegisterMessageFactory(factory)
 
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(mar))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(mar))
 	shelf.RegisterMessageStreamer(streamer)
 	return shelf, streamer
 }
@@ -148,7 +148,7 @@ func newExecTestShelf(bufSize int) (*ttiShelf[common.MessageType], *MessageStrea
 	shelf.RegisterMessageFactory(factory)
 
 	// Real streamer bound to this shelf
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(mar))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(mar))
 	shelf.RegisterMessageStreamer(streamer)
 
 	return shelf, streamer, buf

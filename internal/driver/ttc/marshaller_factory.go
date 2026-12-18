@@ -48,8 +48,8 @@ type MarshallerFactory struct {
 	marshallers map[driverCommon.MessageType]driverCommon.Marshaller
 }
 
-// NewMarshallerFactory creates a registry with the supplied default marshaller.
-func NewMarshallerFactory(defaultMarshaller driverCommon.Marshaller) *MarshallerFactory {
+// newMarshallerFactory creates a registry with the supplied default marshaller.
+func newMarshallerFactory(defaultMarshaller driverCommon.Marshaller) *MarshallerFactory {
 	return &MarshallerFactory{
 		marshallers: map[driverCommon.MessageType]driverCommon.Marshaller{
 			defaultMarshallerMessageType: defaultMarshaller,

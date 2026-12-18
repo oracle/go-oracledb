@@ -123,7 +123,7 @@ func newAuthTestShelf(bufSize int) (*ttiShelf[driverCommon.MessageType], *Messag
 	shelf.RegisterMessageFactory(createTestFactory(-1, msgReg, funcReg))
 
 	// Streamer bound to this shelf.
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(mar))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(mar))
 	shelf.RegisterMessageStreamer(streamer)
 	shelf.UpdateDriverConfig(config.NewOracleDriverConfig())
 	return shelf, streamer, buf

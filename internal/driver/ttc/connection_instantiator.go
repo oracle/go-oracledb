@@ -60,15 +60,15 @@ type connectionInstantiator struct {
 //   - config: the Oracle driver configuration for the connection attempt.
 //   - ns: the established network session used by TTC.
 //   - providerRegistry: the provider registry available to the authenticator for this attempt.
-//   - serverProPending: whether negotiation starts by reading a pending server TTIPRO.
+//   - isReneg: whether the server requested renegotiation.
 //
 // Returns:
 //   - the TTC connection instantiator bound to ns.
 //   - an error if the authenticator or instantiator cannot be initialized.
-func NewTTCConnectionInstantiator(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
+func NewTTCConnectionInstantiator(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], isReneg bool) (driverCommon.ConnectionInstantiator, error) {
 	buffer := ns.(driverCommon.DataBuffer)
-	negotiator := GetNegotiator(buffer, config, driverCommon.ConnectionNormal, serverProPending)
-	authenticator, err := GetAuthenticator(config, providerRegistry, driverCommon.ConnectionNormal)
+	negotiator := GetNegotiator(buffer, config, connectionNormal, isReneg)
+	authenticator, err := GetAuthenticator(config, providerRegistry, connectionNormal)
 	if err != nil {
 		return nil, err
 	}
@@ -86,20 +86,20 @@ func NewTTCConnectionInstantiator(uuid string, config *oracleconfig.OracleDriver
 // Returns:
 //   - the established driver connection.
 //   - an error if negotiation, authentication, or connection creation fails.
-func (ci *connectionInstantiator) GetConnection(ctx context.Context) (driver.Conn, error) {
-	if ci.localizationService == nil {
+func (connInstantiator *connectionInstantiator) GetConnection(ctx context.Context) (driver.Conn, error) {
+	if connInstantiator.localizationService == nil {
 		return nil, common.NewOracleError(oracleErrors.MissingLocalizationService, nil)
 	}
 
 	// Perform wire negotiation; capture session context, shelf and capability
-	sessCtx, shelf, err := ci.negotiator.Negotiate(ctx)
+	sessCtx, shelf, err := connInstantiator.negotiator.Negotiate(ctx)
 	if err != nil {
-		return nil, ci.localizationService.LocalizeError(err)
+		return nil, connInstantiator.localizationService.LocalizeError(err)
 	}
 
-	ci.prepareForAuthentication(sessCtx, shelf)
-	if err := ci.authenticator.Authenticate(ctx); err != nil {
+	connInstantiator.prepareForAuthentication(sessCtx, shelf)
+	if err := connInstantiator.authenticator.Authenticate(ctx); err != nil {
 		return nil, err
 	}
-	return ci.finishConnection(ctx, shelf, sessCtx)
+	return connInstantiator.finishConnection(ctx, shelf, sessCtx)
 }

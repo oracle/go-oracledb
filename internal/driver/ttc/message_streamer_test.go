@@ -193,7 +193,7 @@ func TestMessageStreamer_Flush(t *testing.T) {
 		common.LITTLE_ENDIAN)
 
 	shelf := newShelf[common.MessageType]()
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(marshaller))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(marshaller))
 
 	msg := &mockMessage{msgType: TTIPRO}
 	err := streamer.Push(context.Background(), msg)
@@ -226,9 +226,9 @@ func TestMessageStreamer_FlushUsesMessageSpecificMarshallers(t *testing.T) {
 
 	shelf := newShelf[common.MessageType]()
 
-	factory := NewMarshallerFactory(universalMarshaller)
+	factory := newMarshallerFactory(universalMarshaller)
 	factory.RegisterMarshaller(nativeMarshaller, TTIPRO, TTIDTY)
-	streamer := NewMessageStreamer(shelf, factory)
+	streamer := newMessageStreamer(shelf, factory)
 
 	messages := []struct {
 		messageType common.MessageType
@@ -272,9 +272,9 @@ func TestMessageStreamer_PullUsesMessageSpecificMarshallers(t *testing.T) {
 	universalMarshaller := NewMarshalEngine(fakeBuffer, common.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
 
 	shelf := _prepareShelf()
-	factory := NewMarshallerFactory(universalMarshaller)
+	factory := newMarshallerFactory(universalMarshaller)
 	factory.RegisterMarshaller(nativeMarshaller, TTIPRO, TTIDTY)
-	streamer := NewMessageStreamer(shelf, factory)
+	streamer := newMessageStreamer(shelf, factory)
 
 	messages := []struct {
 		messageType common.MessageType
@@ -313,8 +313,8 @@ func TestMessageStreamer_QueueOverflow(t *testing.T) {
 	ctx := context.Background()
 	buffer := NewArrayDataBuffer(2048)
 	shelf := newShelf[common.MessageType]()
-	factory := NewMarshallerFactory(NewNativeMarshalEngine(buffer, common.LITTLE_ENDIAN))
-	streamer := NewMessageStreamer(shelf, factory)
+	factory := newMarshallerFactory(NewNativeMarshalEngine(buffer, common.LITTLE_ENDIAN))
+	streamer := newMessageStreamer(shelf, factory)
 
 	var want []byte
 	for i := 0; i < outgoingMessagesListMaxLength+2; i++ {
@@ -341,7 +341,7 @@ func TestMessageStreamer_QueueOverflow(t *testing.T) {
 //   - receive an error
 func TestMessageStreamer_NullPull(t *testing.T) {
 	t.Parallel()
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 	err := streamer.Push(nil, nil)
 	if err == nil {
 		t.Errorf("pushing nil message did not raise an error")
@@ -359,7 +359,7 @@ func TestMessageStreamer_NullPull(t *testing.T) {
 func TestMessageStreamer_SimpleTypedPull(t *testing.T) {
 	t.Parallel()
 
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	streamer.Push(context.Background(), NewMockTTIpro())
 	streamer.Push(context.Background(), NewMockTTIdty())
@@ -424,7 +424,7 @@ func TestMessageStreamer_SimpleTypedPull(t *testing.T) {
 func TestMessageStreamer_CallbackRegisterPreUnmarshal(t *testing.T) {
 	t.Parallel()
 
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	isCBCalled := false
 	isExpectedType := false
@@ -478,7 +478,7 @@ func TestMessageStreamer_CallbackRegisterPreUnmarshal(t *testing.T) {
 func TestMessageStreamer_CallbackRegisterPostUnmarshal(t *testing.T) {
 	t.Parallel()
 
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	pushedMsg := NewMockTTIpro()
 
@@ -537,7 +537,7 @@ func TestMessageStreamer_CallbackRegisterPostUnmarshal(t *testing.T) {
 func TestMessageStreamer_CallbackUnregister(t *testing.T) {
 	t.Parallel()
 
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	isPreCBCalled := false
 	isPostCBCalled := false
@@ -612,7 +612,7 @@ func TestMessageStreamer_Drain(t *testing.T) {
 	messageRegistry.Register(TTIPRO, -1, NewMockTTIpro)
 	messageRegistry.Register(TTIDTY, -1, NewMockTTIdty)
 	shelf.RegisterMessageFactory(createTestFactory(-1, messageRegistry, nil))
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(marshaller))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(marshaller))
 
 	// Add some messages
 	streamer.Push(context.Background(), NewMockTTIdty())
@@ -646,7 +646,7 @@ func TestMessageStreamer_IsValidReturnsFalseAndRaisesStaleEvent(t *testing.T) {
 	t.Parallel()
 
 	shelf := newShelf[common.MessageType]()
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(newMockMarshaller()))
 	listener := &testEventListener{}
 	shelf.getEventService().register(listener, streamerStaleEvent)
 	streamer.incomingMessages.PushBack(NewMockMessage(TTIOER))
@@ -670,7 +670,7 @@ func TestMessageStreamer_IsValidReturnsFalseAndRaisesStaleEvent(t *testing.T) {
 func TestMessageStreamer_SimplePush(t *testing.T) {
 	t.Parallel()
 
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	myMockedTTIpro := NewMockTTIpro()
 	streamer.Push(context.Background(), myMockedTTIpro)
@@ -699,7 +699,7 @@ func TestMessageStreamer_SimplePush(t *testing.T) {
 func TestMessageStreamer_PullFromIncomings(t *testing.T) {
 	t.Parallel()
 
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 	streamer.Push(context.Background(), NewMockTTIpro())
 	streamer.Push(context.Background(), NewMockTTIdty())
 
@@ -727,7 +727,7 @@ func TestMessageStreamer_PullFromIncomings(t *testing.T) {
 func TestMessageStreamer_OrderedPush(t *testing.T) {
 	t.Parallel()
 
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	streamer.Push(context.Background(), NewMockTTIpro())
 	streamer.Push(context.Background(), NewMockTTIdty())
@@ -792,7 +792,7 @@ func TestMessageStreamer_PullWithTimeoutAndIncomings(t *testing.T) {
 func TestMessageStreamer_CallbackPullWithPreUnmarshallAlloc(t *testing.T) {
 	t.Parallel()
 
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	myMockedTTIpro := NewMockTTIpro()
 
@@ -831,7 +831,7 @@ func TestMessageStreamer_CallbackPullWithPreUnmarshallAlloc(t *testing.T) {
 //   - pull return a non nil message at step #4
 func TestMessageStreamer_CallbackPullWithPreUnmarshallError(t *testing.T) {
 	t.Parallel()
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	var customError = errors.New("this is a test error")
 	streamer.RegisterPreUnmarshallCallback(TTIPRO, func(*messageHeader) (common.Message[common.MessageType], error) {
@@ -879,7 +879,7 @@ func TestMessageStreamer_UnmarshallError(t *testing.T) {
 	})
 	shelf.RegisterMessageFactory(createTestFactory(-1, messageRegistry, nil))
 
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(marshaller))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(marshaller))
 
 	streamer.Push(context.Background(), tMsg)
 	streamer.Flush(context.Background())
@@ -919,7 +919,7 @@ func TestMessageStreamer_PullReturnsErrorForNonUnmarshallableFunction(t *testing
 
 	shelf.RegisterMessageFactory(createTestFactory(-1, messageRegistry, functionRegistry))
 
-	streamer := NewMessageStreamer(shelf, NewMarshallerFactory(marshaller))
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(marshaller))
 	if err := streamer.Push(context.Background(), marshalOnly); err != nil {
 		t.Fatalf("Push returned error: %v", err)
 	}
@@ -953,7 +953,7 @@ func TestMessageStreamer_PullReturnsErrorForNonUnmarshallableFunction(t *testing
 
 func TestMessageStreamer_CallbackPullWithPostUnmarshallKeepFalse(t *testing.T) {
 	t.Parallel()
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	streamer.RegisterPostUnmarshallCallback(TTIPRO, func(message common.Message[common.MessageType], err error) (bool, error) {
 		return false, errors.New("this is a test error")
@@ -979,7 +979,7 @@ func TestMessageStreamer_CallbackPullWithPostUnmarshallKeepFalse(t *testing.T) {
 
 func TestMessageStreamer_CallbackPullWithPostUnmarshallKeepTrueAndError(t *testing.T) {
 	t.Parallel()
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 
 	expectedError := errors.New("this is a test error")
 	streamer.RegisterPostUnmarshallCallback(TTIPRO, func(message common.Message[common.MessageType], err error) (bool, error) {
@@ -1002,7 +1002,7 @@ func TestMessageStreamer_CallbackPullWithPostUnmarshallKeepTrueAndError(t *testi
 // TestMessageStreamer_getMessage checks the message selected for a TTC header.
 func TestMessageStreamer_getMessage(t *testing.T) {
 	t.Parallel()
-	streamer := NewMessageStreamer(_prepareShelf(), NewMarshallerFactory(newMockMarshaller()))
+	streamer := newMessageStreamer(_prepareShelf(), newMarshallerFactory(newMockMarshaller()))
 	// message TTIPRO
 	header := messageHeader{
 		messageType: TTIPRO,

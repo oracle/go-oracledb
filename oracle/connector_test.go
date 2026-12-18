@@ -353,7 +353,7 @@ func TestConnectorConnectFallsBackOnTTIRENEG(t *testing.T) {
 					wantUUID, wantDescriptor = uuid, option.ConnectString
 					return ns, nil
 				},
-				func(uuid string, config *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, _ common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
+				func(uuid string, config *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, _ common.Registry[oracleProviders.Provider], isReneg bool) (driverCommon.ConnectionInstantiator, error) {
 					factoryCalls++
 					if uuid != wantUUID || config.ConnectDescriptor != wantDescriptor {
 						t.Fatalf("factory call %d lost the session UUID or selected descriptor", factoryCalls)
@@ -361,10 +361,10 @@ func TestConnectorConnectFallsBackOnTTIRENEG(t *testing.T) {
 					if connectedNS != ns {
 						t.Fatal("fallback must reuse the original network session")
 					}
-					if serverProPending != (factoryCalls == 2) || factoryCalls > 2 {
-						t.Fatalf("factory call %d: unexpected pending PRO = %t", factoryCalls, serverProPending)
+					if isReneg != (factoryCalls == 2) || factoryCalls > 2 {
+						t.Fatalf("factory call %d: unexpected renegotiation flag = %t", factoryCalls, isReneg)
 					}
-					if serverProPending {
+					if isReneg {
 						return tc.fallback, nil
 					}
 					return mockConnectorConnectionInstantiator{err: driverCommon.ErrTTIRENEG}, nil
@@ -389,14 +389,14 @@ func TestConnectorConnectFallsBackOnTTIRENEG(t *testing.T) {
 func TestConnectionInstantiatorSelection(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name                          string
-		enabled, fastAuth, proPending bool
-		want                          string
+		name                       string
+		enabled, fastAuth, isReneg bool
+		want                       string
 	}{
 		{name: "eligible", enabled: true, fastAuth: true, want: "ttiInitConnectionInstantiator"},
 		{name: "disabled", fastAuth: true, want: "connectionInstantiator"},
 		{name: "server lacks fast authentication", enabled: true, want: "connectionInstantiator"},
-		{name: "fallback", enabled: true, fastAuth: true, proPending: true, want: "connectionInstantiator"},
+		{name: "fallback", enabled: true, fastAuth: true, isReneg: true, want: "connectionInstantiator"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := NewOracleDriverConfig()
@@ -404,7 +404,7 @@ func TestConnectionInstantiatorSelection(t *testing.T) {
 			cfg.Credentials.Password = "password"
 			cfg.DriverProperties.TTIInitOptimizationEnabled = tc.enabled
 			ns := &mockConnectorNetworkSession{fastAuth: tc.fastAuth}
-			instantiator, err := internalDriver.GetConnectionInstantiator("test-uuid", cfg, ns, nil, tc.proPending)
+			instantiator, err := internalDriver.GetConnectionInstantiator("test-uuid", cfg, ns, nil, tc.isReneg)
 			if err != nil {
 				t.Fatalf("select instantiator: %v", err)
 			}
