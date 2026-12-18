@@ -74,6 +74,8 @@ func (c *connection) close(graceful bool) error {
 	ctx, cancel := context.WithTimeout(common.BackgroundContext, _connCloseTimeout)
 	defer cancel()
 
+	c.clearEndUserSecurityContext()
+
 	if graceful {
 		// Close the TTC connection.
 		ttcCloseErr = c._closeTTCConnection(ctx)

@@ -97,6 +97,9 @@ func (*refCursorTestConn) PrepareForSessionlessResumeOperation(context.Context, 
 func (*refCursorTestConn) ClearPrepareForSessionlessResumeOperation(common.SessionlessTransaction, error) {
 }
 
+func (*refCursorTestConn) SetEndUserSecurityContext(context EndUserSecurityContext) error { return nil }
+func (*refCursorTestConn) ClearEndUserSecurityContext() error                             { return nil }
+
 func (*refCursorTestConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("Prepare is not used")
 }

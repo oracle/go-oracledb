@@ -72,6 +72,11 @@ type canBeWrapped interface {
 	ClearPrepareForSessionlessResumeOperation(common.SessionlessTransaction, error)
 
 	GetRows(context.Context, driver.Rows) error
+
+	// SetEndUserSecurityContext sets the end-user security context.
+	SetEndUserSecurityContext(context EndUserSecurityContext) error
+	// ClearEndUserSecurityContext clears the end-user security context.
+	ClearEndUserSecurityContext() error
 }
 
 // NewConnectionWrapper validates and wraps a dedicated database/sql connection
@@ -189,4 +194,34 @@ func (w *connectionWrapper) Fetch(ctx context.Context, raw *datatype.Cursor) (*s
 		return nil, err
 	}
 	return w.connection.QueryContext(ctx, datatype.RefCursorQuery, rows)
+}
+
+// SetEndUserSecurityContext sets an end-user security context on the wrapped *sql.Conn.
+// The end-user security context remains set until replaced, cleared, or the connection is returned
+// to the pool. Replace or clear the end-user security context if a token expires.
+//
+// Parameters:
+//   - secCtx: End-user security context to set on the connection, replacing the previous end-user security context.
+//
+// Returns:
+//   - error: Error if secCtx is invalid, the connection is closed, Deep Data Security
+//     or TLS is unavailable, or the connection uses an end-user security context
+//     provider. A failed call leaves the previous end-user security context unchanged. The database
+//     checks authorization when the end-user security context is used.
+func (w *connectionWrapper) SetEndUserSecurityContext(secCtx EndUserSecurityContext) error {
+	return w.connection.Raw(func(c any) error {
+		return c.(canBeWrapped).SetEndUserSecurityContext(secCtx)
+	})
+}
+
+// ClearEndUserSecurityContext clears the end-user security context set by
+// SetEndUserSecurityContext.
+//
+// Returns:
+//   - error: Error if the connection is closed, Deep Data Security or TLS is
+//     unavailable, or the connection uses an end-user security context provider.
+func (w *connectionWrapper) ClearEndUserSecurityContext() error {
+	return w.connection.Raw(func(c any) error {
+		return c.(canBeWrapped).ClearEndUserSecurityContext()
+	})
 }
