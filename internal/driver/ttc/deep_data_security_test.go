@@ -54,82 +54,66 @@ import (
 	"github.com/oracle/go-oracledb/v26/oracle/providers"
 )
 
-// testSecurityContextProvider supplies a replaceable context and records provider calls.
-type testSecurityContextProvider struct {
-	selected common.EndUserSecurityContext
-	err      error
-	calls    int
-	ctx      context.Context
-}
-
-// EndUserSecurityContext returns the configured context for the current request.
-func (p *testSecurityContextProvider) EndUserSecurityContext(ctx context.Context) (common.EndUserSecurityContext, error) {
-	p.calls++
-	p.ctx = ctx
-	return p.selected, p.err
-}
-
-// newSecurityContextTestConnection builds a connection with a configurable transport and server capability.
-func newSecurityContextTestConnection(t *testing.T, tls, supported bool, provider *testSecurityContextProvider) (*connection, *securityContextStreamer) {
-	t.Helper()
-	registry := common.NewSafeRegistry[providers.Provider]()
-	if provider != nil {
-		registry.Register(provider)
+// TestSecurityContextProviderRejectsSetAndClear verifies that an application provider cannot be replaced or cleared.
+func TestSecurityContextProviderRejectsSetAndClear(t *testing.T) {
+	t.Parallel()
+	// create a supported connection with an application provider
+	provider := &testSecurityContextProvider{}
+	conn, streamer := newSecurityContextTestConnection(t, true, true, provider)
+	if streamer == nil {
+		t.Fatal("connection did not install the provider")
 	}
-	return newSecurityContextTestConnectionWithRegistry(t, tls, supported, registry)
-}
-
-// newSecurityContextTestConnectionWithRegistry allows several connections to share a connector registry.
-func newSecurityContextTestConnectionWithRegistry(t *testing.T, tls, supported bool, registry common.Registry[providers.Provider]) (*connection, *securityContextStreamer) {
-	t.Helper()
-	shelf := newShelf[driverCommon.MessageType]()
-	shelf.UpdateDriverConfig(config.NewOracleDriverConfig())
-	shelf.registerServerTimeZoneDuration(0)
-	shelf.registerProviderRegistry(registry)
-	shelf.RegisterCapabilities(map[string]driverCommon.Capability{kpccapCtbBackportFeature1Xsctx: {IsSet: supported}})
-	shelf.RegisterMessageFactory(NewMessageFactoryForProtocol(MinTTCProtocolVersion, nil))
-	shelf.RegisterMarshaller(NewMarshalEngine(NewArrayDataBuffer(4096), driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal}))
-	_createAndRegisterMessageStreamer(shelf)
-	conn, err := newConnection(context.Background(), shelf, driverCommon.NewSessionContext(), &mockNetworkSession{tls: tls})
-	if err != nil {
-		t.Fatal(err)
-	}
-	contextStreamer, _ := shelf.GetMessageStreamer().(*securityContextStreamer)
-	return conn, contextStreamer
-}
-
-// assertSecurityContextError checks the public driver error code.
-func assertSecurityContextError(t *testing.T, err error, code oracleErrors.ErrorCode) {
-	t.Helper()
-	var sqlErr oracleErrors.SQLError
-	if !errors.As(err, &sqlErr) || sqlErr.ErrorCode() != string(code) {
-		t.Fatalf("error = %v, want %s", err, code)
+	// both operations must reject the provider without replacing it
+	assertSecurityContextError(t, conn.SetEndUserSecurityContext(common.EndUserSecurityContext{DatabaseAccessToken: "db"}), oracleErrors.EndUserSecurityContextProviderRegistered)
+	assertSecurityContextError(t, conn.ClearEndUserSecurityContext(), oracleErrors.EndUserSecurityContextProviderRegistered)
+	if conn.shelf.GetMessageStreamer() != streamer {
+		t.Fatal("Set or Clear replaced the provider's streamer")
 	}
 }
 
-// assertSecurityContextPayload decodes a context and checks the fields seen by the database.
-func assertSecurityContextPayload(t *testing.T, oxsctxMsg *ttiOXSCTX, want map[string]any) {
-	t.Helper()
-	if oxsctxMsg == nil || len(oxsctxMsg.pairs) != 1 || string(oxsctxMsg.pairs[0].key.value) != "ORCL_XS_AUTHZ_CONTEXT" {
-		t.Fatalf("unexpected context message: %#v", oxsctxMsg)
+// TestSecurityContextSetAndClearRejectLateProvider verifies that a later provider registration prevents Set and Clear.
+func TestSecurityContextSetAndClearRejectLateProvider(t *testing.T) {
+	t.Parallel()
+	// select a context before registering an application provider
+	conn, _ := newSecurityContextTestConnection(t, true, true, nil)
+	securityContext := common.EndUserSecurityContext{DatabaseAccessToken: "db"}
+	if err := conn.SetEndUserSecurityContext(securityContext); err != nil {
+		t.Fatalf("initial Set failed: %v", err)
 	}
-	var document json.JSON
-	if err := document.Scan([]byte(oxsctxMsg.pairs[0].binaryValue.value)); err != nil {
-		t.Fatal(err)
-	}
-	got, err := document.GetValue()
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("payload = %#v, error = %v, want %#v", got, err, want)
-	}
+	conn.shelf.getProviderRegistry().Register(&testSecurityContextProvider{})
+	// subsequent Set and Clear calls should reject the registered provider
+	t.Run("set", func(t *testing.T) {
+		assertSecurityContextError(t, conn.SetEndUserSecurityContext(securityContext), oracleErrors.EndUserSecurityContextProviderRegistered)
+	})
+	t.Run("clear", func(t *testing.T) {
+		assertSecurityContextError(t, conn.ClearEndUserSecurityContext(), oracleErrors.EndUserSecurityContextProviderRegistered)
+	})
 }
 
-// assertHashedContext checks the hash pair and decodes the accompanying context.
-func assertHashedContext(t *testing.T, msg *ttiOXSCTX, hash string, payload map[string]any) {
-	t.Helper()
-	if msg == nil || len(msg.pairs) != 2 || string(msg.pairs[0].key.value) != "ORCL_XS_AUTH_HASH" || string(msg.pairs[0].textValue.value) != hash || len(msg.pairs[0].binaryValue.value) != 0 {
-		t.Fatalf("unexpected hash pair: %#v", msg)
+// TestSecurityContextSetAndClearRestoresStreamer verifies that Set wraps the streamer and Clear restores it.
+func TestSecurityContextSetAndClearRestoresStreamer(t *testing.T) {
+	t.Parallel()
+	// create a supported connection without an application provider
+	conn, _ := newSecurityContextTestConnection(t, true, true, nil)
+	original := conn.shelf.GetMessageStreamer()
+
+	// setting a context wraps the original streamer
+	securityContext := common.EndUserSecurityContext{DatabaseAccessToken: "db"}
+	if err := conn.SetEndUserSecurityContext(securityContext); err != nil {
+		t.Fatalf("Set failed: %v", err)
 	}
-	assertSecurityContextPayload(t, &ttiOXSCTX{pairs: msg.pairs[1:]}, payload)
+	streamer, ok := conn.shelf.GetMessageStreamer().(*securityContextStreamer)
+	if !ok || streamer.MessageStreamer != original {
+		t.Fatal("Set did not wrap the original streamer")
+	}
+
+	// clearing the context restores the same original streamer
+	if err := conn.ClearEndUserSecurityContext(); err != nil {
+		t.Fatalf("Clear failed: %v", err)
+	}
+	if conn.shelf.GetMessageStreamer() != original {
+		t.Fatal("Clear did not restore the original streamer")
+	}
 }
 
 // TestSecurityContextRejectsUnsupportedConnections checks that DDS requires server support and TLS.
@@ -264,4 +248,78 @@ func TestSecurityContextHashInclusion(t *testing.T) {
 			assertSecurityContextPayload(t, msg, tc.want)
 		})
 	}
+}
+
+/*
+ * ==============================
+ *       common test setup
+ * ==============================
+ */
+
+// testSecurityContextProvider records provider calls.
+type testSecurityContextProvider struct {
+	calls int
+}
+
+// EndUserSecurityContext records the call and returns an empty security context.
+func (p *testSecurityContextProvider) EndUserSecurityContext(context.Context) (common.EndUserSecurityContext, error) {
+	p.calls++
+	return common.EndUserSecurityContext{}, nil
+}
+
+// newSecurityContextTestConnection builds a connection with a configurable transport and server capability.
+func newSecurityContextTestConnection(t *testing.T, tls, supported bool, provider *testSecurityContextProvider) (*connection, *securityContextStreamer) {
+	t.Helper()
+	registry := common.NewSafeRegistry[providers.Provider]()
+	if provider != nil {
+		registry.Register(provider)
+	}
+	shelf := newShelf[driverCommon.MessageType]()
+	shelf.UpdateDriverConfig(config.NewOracleDriverConfig())
+	shelf.registerServerTimeZoneDuration(0)
+	shelf.registerProviderRegistry(registry)
+	shelf.RegisterCapabilities(map[string]driverCommon.Capability{kpccapCtbBackportFeature1Xsctx: {IsSet: supported}})
+	shelf.RegisterMessageFactory(NewMessageFactoryForProtocol(MinTTCProtocolVersion, nil))
+	shelf.RegisterMarshaller(NewMarshalEngine(NewArrayDataBuffer(4096), driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal}))
+	_createAndRegisterMessageStreamer(shelf)
+	conn, err := newConnection(context.Background(), shelf, driverCommon.NewSessionContext(), &mockNetworkSession{tls: tls})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contextStreamer, _ := shelf.GetMessageStreamer().(*securityContextStreamer)
+	return conn, contextStreamer
+}
+
+// assertSecurityContextError checks the public driver error code.
+func assertSecurityContextError(t *testing.T, err error, code oracleErrors.ErrorCode) {
+	t.Helper()
+	var sqlErr oracleErrors.SQLError
+	if !errors.As(err, &sqlErr) || sqlErr.ErrorCode() != string(code) {
+		t.Fatalf("error = %v, want %s", err, code)
+	}
+}
+
+// assertSecurityContextPayload decodes a context and checks the fields seen by the database.
+func assertSecurityContextPayload(t *testing.T, oxsctxMsg *ttiOXSCTX, want map[string]any) {
+	t.Helper()
+	if oxsctxMsg == nil || len(oxsctxMsg.pairs) != 1 || string(oxsctxMsg.pairs[0].key.value) != "ORCL_XS_AUTHZ_CONTEXT" {
+		t.Fatalf("unexpected context message: %#v", oxsctxMsg)
+	}
+	var document json.JSON
+	if err := document.Scan([]byte(oxsctxMsg.pairs[0].binaryValue.value)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := document.GetValue()
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("payload = %#v, error = %v, want %#v", got, err, want)
+	}
+}
+
+// assertHashedContext checks the hash pair and decodes the accompanying context.
+func assertHashedContext(t *testing.T, msg *ttiOXSCTX, hash string, payload map[string]any) {
+	t.Helper()
+	if msg == nil || len(msg.pairs) != 2 || string(msg.pairs[0].key.value) != "ORCL_XS_AUTH_HASH" || string(msg.pairs[0].textValue.value) != hash || len(msg.pairs[0].binaryValue.value) != 0 {
+		t.Fatalf("unexpected hash pair: %#v", msg)
+	}
+	assertSecurityContextPayload(t, &ttiOXSCTX{pairs: msg.pairs[1:]}, payload)
 }

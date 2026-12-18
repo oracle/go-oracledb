@@ -80,6 +80,9 @@ var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestSecurityContextProviderRejectsSetAndClear", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextProviderRejectsSetAndClear},
+	{Name: "TestSecurityContextSetAndClearRejectLateProvider", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextSetAndClearRejectLateProvider},
+	{Name: "TestSecurityContextSetAndClearRestoresStreamer", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextSetAndClearRestoresStreamer},
 	{Name: "TestSecurityContextRejectsUnsupportedConnections", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextRejectsUnsupportedConnections},
 	{Name: "TestSecurityContextHashNegotiation", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashNegotiation},
 	{Name: "TestSecurityContextHashCalculation", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashCalculation},
