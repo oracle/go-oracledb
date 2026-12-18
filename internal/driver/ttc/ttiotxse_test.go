@@ -70,7 +70,7 @@ func TestOTxSe_FactoryRegistration_MessageCodes(t *testing.T) {
 	if err := functionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: oTxSe}, 18, newOTxSePfn18); err != nil {
 		t.Fatalf("register TTIPFN OTXSE 18 failed: %v", err)
 	}
-	factory := &SimpleFactory{ttcVersion: 18, msgregistry: NewRegistry[driverCommon.MessageType](), funcregistry: functionRegistry}
+	factory := createTestFactory(18, NewRegistry[driverCommon.MessageType](), functionRegistry)
 
 	msg, err := factory.GetMessageForFunction(TTIFUN, oTxSe)
 	if err != nil {
@@ -482,11 +482,7 @@ func TestOTxSeRPAFactoryRegistration(t *testing.T) {
 	if err := functionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oTxSe}, 1, newOTxSeRPA); err != nil {
 		t.Fatalf("Register failed: %v", err)
 	}
-	factory := &SimpleFactory{
-		ttcVersion:   18,
-		msgregistry:  NewRegistry[driverCommon.MessageType](),
-		funcregistry: functionRegistry,
-	}
+	factory := createTestFactory(18, NewRegistry[driverCommon.MessageType](), functionRegistry)
 
 	msg, err := factory.GetMessageForFunction(TTIRPA, oTxSe)
 	if err != nil {

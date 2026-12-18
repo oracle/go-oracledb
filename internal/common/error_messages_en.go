@@ -47,6 +47,7 @@ import (
 
 // initMessagesEn Initialises error messages for English language.
 func initMessagesEn() {
+
 	// Document: No
 	// Cause:    N/A
 	// Action:   N/A
@@ -693,6 +694,11 @@ func initMessagesEn() {
 	message.SetString(language.English, string(oracleErrors.DeepDataSecurityRequiresTLS), "Deep Data Security requires a TLS connection")
 	message.SetString(language.English, string(oracleErrors.InvalidEndUserSecurityContext), "invalid end-user security context")
 	message.SetString(language.English, string(oracleErrors.EndUserSecurityContextProviderRegistered), "the connector supplied an end-user security context provider")
+	// Document: No
+	// Cause:    DRCP is not enabled on the current connection
+	// Action:   Enable DRCP
+	// Comment:  N/A
+	message.SetString(language.English, string(oracleErrors.DRCPNotEnabled), "DRCP is not enabled")
 	// Document: No
 	// Cause:    The driver performed an invalid operation on an internal buffer.
 	// Action:   Enable FINEST logging to see the failing buffer operation.

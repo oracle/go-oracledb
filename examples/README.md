@@ -39,3 +39,4 @@ This folder contains code samples for the Oracle Database Driver for Go.
   an Autonomous Database. See the
   [OCI IAM section of the authentication guide](../documentation/authentication.md#4-oci-iam-signed-token-authentication)
   and [example setup](token_authentication/oci_token/README.md).
+- DRCP - Query remote server using DRCP. See [example notes](drcp/README.md)

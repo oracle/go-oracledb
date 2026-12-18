@@ -48,6 +48,7 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/oracle/config"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype/json"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 	"github.com/oracle/go-oracledb/v26/oracle/providers"
@@ -82,6 +83,7 @@ func newSecurityContextTestConnection(t *testing.T, tls, supported bool, provide
 func newSecurityContextTestConnectionWithRegistry(t *testing.T, tls, supported bool, registry common.Registry[providers.Provider]) (*connection, *securityContextStreamer) {
 	t.Helper()
 	shelf := newShelf[driverCommon.MessageType]()
+	shelf.UpdateDriverConfig(config.NewOracleDriverConfig())
 	shelf.registerServerTimeZoneDuration(0)
 	shelf.registerProviderRegistry(registry)
 	shelf.RegisterCapabilities(map[string]driverCommon.Capability{kpccapCtbBackportFeature1Xsctx: {IsSet: supported}})
