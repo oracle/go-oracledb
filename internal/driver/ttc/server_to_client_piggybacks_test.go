@@ -90,9 +90,8 @@ func TestRegisterServerToClientPiggybacks(t *testing.T) {
 
 	shelf := newShelf[drvCommon.MessageType]()
 	sessionCtx := drvCommon.NewSessionContext()
-	messageStreamer := NewMessageStreamer(shelf)
+	messageStreamer := newMessageStreamer(shelf, newMarshallerFactory(engine))
 	shelf.RegisterMessageStreamer(messageStreamer)
-	shelf.RegisterMarshaller(engine)
 	shelf.RegisterMessageFactory(messageFactory)
 
 	registerServerToClientPiggybacks(shelf, sessionCtx)

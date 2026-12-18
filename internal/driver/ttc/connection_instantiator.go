@@ -41,8 +41,6 @@ package ttc
 import (
 	"context"
 	"database/sql/driver"
-	"fmt"
-	"reflect"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -52,47 +50,31 @@ import (
 )
 
 type connectionInstantiator struct {
-	negotiator          Negotiator
-	authenticator       Authenticator
-	dataBuffer          driverCommon.DataBuffer
-	ns                  driverCommon.NetworkSession
-	driverConfig        *oracleconfig.OracleDriverConfig
-	newConnectionFunc   func(context.Context, *ttiShelf[driverCommon.MessageType], *driverCommon.SessionContext, driverCommon.NetworkSession) (*connection, error)
-	localizationService common.LocalizationService
-	providerRegistry    common.Registry[oracleProviders.Provider]
-	uuid                string // session uuid to be used
+	*connectionInstantiatorCommon
 }
 
 // NewTTCConnectionInstantiator creates a new TTC connection instantiator.
 //
 // Parameters:
+//   - uuid: the session identifier for this connection.
 //   - config: the Oracle driver configuration for the connection attempt.
 //   - ns: the established network session used by TTC.
 //   - providerRegistry: the provider registry available to the authenticator for this attempt.
+//   - isReneg: whether the server requested renegotiation.
 //
 // Returns:
 //   - the TTC connection instantiator bound to ns.
 //   - an error if the authenticator or instantiator cannot be initialized.
-func NewTTCConnectionInstantiator(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider]) (driverCommon.ConnectionInstantiator, error) {
-	dataBuffer := ns.(driverCommon.DataBuffer)
-	negotiator := GetNegotiator(dataBuffer, config)
-	localizationService := common.NewLocalizationService(config.Locale.ClientLanguage)
-
-	authenticator, err := GetAuthenticator(config, providerRegistry)
+func NewTTCConnectionInstantiator(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], isReneg bool) (driverCommon.ConnectionInstantiator, error) {
+	buffer := ns.(driverCommon.DataBuffer)
+	negotiator := GetNegotiator(buffer, config, connectionNormal, isReneg)
+	authenticator, err := GetAuthenticator(config, providerRegistry, connectionNormal)
 	if err != nil {
 		return nil, err
 	}
-	return &connectionInstantiator{
-		negotiator:          negotiator,
-		authenticator:       authenticator,
-		dataBuffer:          dataBuffer,
-		ns:                  ns,
-		driverConfig:        config,
-		newConnectionFunc:   newConnection,
-		localizationService: localizationService,
-		providerRegistry:    providerRegistry,
-		uuid:                uuid,
-	}, nil
+
+	shared := newConnectionInstantiatorCommon(uuid, config, ns, providerRegistry, negotiator, authenticator)
+	return &connectionInstantiator{connectionInstantiatorCommon: shared}, nil
 }
 
 // GetConnection returns a TTC connection to the database that implements
@@ -115,137 +97,9 @@ func (connInstantiator *connectionInstantiator) GetConnection(ctx context.Contex
 		return nil, connInstantiator.localizationService.LocalizeError(err)
 	}
 
-	// After the session context is created, set client properties that will be needed
-	// by the client for authentication
-	sessCtx.GetClientProperties().SetProperty(driverCommon.RemoteAddress, connInstantiator.ns.GetRemoteAddress())
-	sessCtx.GetClientProperties().SetProperty(driverCommon.RemotePort, connInstantiator.ns.GetRemotePort())
-	sessCtx.GetClientProperties().SetProperty(driverCommon.ConnectDescriptor, connInstantiator.driverConfig.ConnectDescriptor)
-
-	sessCtx.GetClientProperties().SetProperty(driverCommon.SessionUuid, connInstantiator.uuid)
-
-	// Add connection properties to shelf for downstream consumers
-	shelf.UpdateDriverConfig(connInstantiator.driverConfig)
-	// Register connection services for downstream consumers
-	shelf.RegisterLocalizationService(connInstantiator.localizationService)
-	shelf.registerProviderRegistry(connInstantiator.providerRegistry)
-
-	// register server to client piggyback callbacks
-	registerServerToClientPiggybacks(shelf, sessCtx)
-
-	// Initialise authenticator
-	if authenticator, ok := connInstantiator.authenticator.(ttiShelfUser); ok {
-		authenticator.SetShelf(shelf)
-	}
-	if sessionContextUser, ok := connInstantiator.authenticator.(SessionContextUser); ok {
-		sessionContextUser.SetSessionContext(sessCtx)
-	}
-
-	// Authenticate
-	err = connInstantiator.authenticator.Authenticate(ctx)
-	if err != nil {
+	connInstantiator.prepareForAuthentication(sessCtx, shelf)
+	if err := connInstantiator.authenticator.Authenticate(ctx); err != nil {
 		return nil, err
 	}
-
-	// snapshot session
-	sessCtx.GetSessionProperties().Snapshot()
-
-	common.Odl.Finest("Create the connection")
-	conn, err := connInstantiator.newConnectionFunc(ctx, shelf, sessCtx, connInstantiator.ns)
-	if err != nil {
-		return nil, err
-	}
-
-	// Build and register request-boundary callbacks for the connection.
-	common.Odl.Finest("Build and register request-boundary callbacks")
-	callbacks := buildRequestBoundaryCallbacks(conn)
-	conn.initializeRequestBoundaryCallbacks(callbacks.requestStartCallbacks, callbacks.requestEndCallbacks)
-
-	// Run connection-initialization callbacks
-	common.Odl.Finest("Running connection initialization callbacks")
-	if err := runRequestBoundaryCallbacks(ctx, callbacks.newConnectionCallbacks); err != nil {
-		return nil, err
-	}
-
-	common.Odl.Debug("Connect end")
-	return conn, nil
-}
-
-// buildRequestBoundaryCallbacks builds request-boundary callbacks for the connection.
-func buildRequestBoundaryCallbacks(conn *connection) *requestCallbacks {
-	callbacks := newRequestBoundaryCallbacks()
-
-	// Add end-request callback that rolls back active transaction.
-	addRollbackEndRequestCallback(callbacks, conn)
-	// Add begin-request and end-request callbacks.
-	addBeginEndRequestCallbacks(callbacks, conn)
-
-	return callbacks
-}
-
-// *** Authenticator Factory ***
-
-// GetAuthenticator selects the authenticator to use for the supplied driver
-// configuration and provider registry.
-//
-// Parameters:
-//   - parameters: the Oracle driver configuration to inspect.
-//   - providerRegistry: the provider registry available to token-based authentication.
-//
-// Returns:
-//   - the authenticator matching the supplied configuration.
-//   - an error if no suitable authenticator can be created.
-func GetAuthenticator(parameters *oracleconfig.OracleDriverConfig, providerRegistry common.Registry[oracleProviders.Provider]) (Authenticator, error) {
-	common.Odl.Debug("New authenticator requested for", "parameters", parameters)
-
-	if parameters == nil {
-		// this should never happen
-		return nil, common.NewOracleError(oracleErrors.InternalError, nil)
-	}
-
-	if len(parameters.Credentials.User) > 0 {
-		if len(parameters.Credentials.Password) > 0 {
-			return createPasswordAuthenticator(parameters)
-		}
-	} else {
-		common.Odl.Fine("No user in credentials")
-		if len(parameters.Credentials.Password) > 0 {
-			// if there is a password but no username
-			return nil, common.NewOracleError(oracleErrors.EmptyUsernameError, nil, nil)
-		}
-		provider, err := providerRegistry.Get(reflect.TypeOf((*oracleProviders.TokenAuthenticationProvider)(nil)).Elem())
-		if err != nil {
-			return nil, common.NewOracleError(oracleErrors.NoAuthenticatorError, err, nil)
-		}
-		if provider != nil {
-			tokenProvider := provider.(oracleProviders.TokenAuthenticationProvider)
-			return newTokenAuthenticator(tokenProvider), nil
-		}
-
-	}
-	return nil, common.NewOracleError(oracleErrors.NoAuthenticatorError, nil, nil)
-}
-
-func createPasswordAuthenticator(parameters *oracleconfig.OracleDriverConfig) (Authenticator, error) {
-	if len(parameters.Credentials.LogonMode) > 0 {
-		var mode, _ = common.GetLogonModeFromString(parameters.Credentials.LogonMode)
-		common.Odl.Debug(fmt.Sprintf("logonMode set to [%s]", mode))
-		return newPasswordAuthenticatorWithLogonMode(parameters.Credentials.User,
-			parameters.Credentials.Password,
-			mode,
-			parameters.ConnectDescriptor), nil
-	}
-	return newPasswordAuthenticator(parameters.Credentials.User,
-		parameters.Credentials.Password,
-		parameters.ConnectDescriptor), nil
-}
-
-// *** Negotiator Factory ***
-
-// GetNegotiator returns the default Negotiator implementation with the connection properties.
-// TODO : we should not have to pass the buffer here...
-func GetNegotiator(transport driverCommon.DataBuffer, connectionProperties *oracleconfig.OracleDriverConfig) Negotiator {
-	n := newConnectionNegotiator()
-	n.SetDataBuffer(transport)
-	n.SetConnectionProperties(connectionProperties)
-	return n
+	return connInstantiator.finishConnection(ctx, shelf, sessCtx)
 }
