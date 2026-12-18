@@ -80,7 +80,6 @@ func TestDriver_DemoWithDifferentDSNs(t *testing.T) {
 		TestingConfig.Database.Host, TestingConfig.Database.ServiceName,
 		TestingConfig.Database.Port, TestingConfig.Database.Port+1)
 
-
 	config := NewOracleDriverConfig()
 	config.ConnectDescriptor = dsn
 	config.Credentials.User = TestingConfig.Credentials.Username
