@@ -286,7 +286,7 @@ const userEnvSQL = "SELECT SYS_CONTEXT('USERENV', 'DB_NAME') AS db_name,  SYS_CO
 const userSessionSQL = "SELECT SYS_CONTEXT('USERENV', 'SESSION_USER') AS username,  SYS_CONTEXT('USERENV', 'SID') AS sid FROM DUAL"
 const dbaSql = "SELECT SYS_CONTEXT('USERENV', 'ISDBA') AS is_sysdba FROM DUAL"
 
-// getRemoteDBDetails return information about the connected database
+// getRemoteDBDetails returns server, session, and compatibility information.
 func getRemoteDBDetails(db *sql.DB) (DBInfo, error) {
 
 	var result = DBInfo{}

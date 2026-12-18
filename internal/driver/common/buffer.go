@@ -173,14 +173,13 @@ func (b *ReadBuffer) Size() int {
 	return len(b.data)
 }
 
-// Seek moves the read cursor by offset bytes relative to its current position.
+// Seek moves the read cursor to offset
 func (b *ReadBuffer) Seek(offset int) error {
-	position := b.pos + offset
-	if position < 0 || position > b.Size() {
+	if offset < 0 || offset > b.Size() {
 		common.Odl.Finest("ReadBuffer.Seek: failed", "reason", "target outside buffer", "offset", offset, "position", b.pos, "size", b.Size())
 		return common.NewOracleError(oracleErrors.InvalidBufferOperation, nil)
 	}
-	b.pos = position
+	b.pos = offset
 	return nil
 }
 

@@ -41,7 +41,19 @@ package common
 import (
 	"encoding/base64"
 	"testing"
+
+	"github.com/oracle/go-oracledb/v26/internal/common"
 )
+
+func TestStripSpacesOutsideQuotes(t *testing.T) {
+	t.Parallel()
+	input := ` host = "my host"  : 1521 `
+	expected := `host="my host":1521`
+
+	if got := common.StripSpacesOutsideQuotes(input); got != expected {
+		t.Fatalf("StripSpacesOutsideQuotes(%q) = %q, want %q", input, got, expected)
+	}
+}
 
 func TestUtility_SimpleStringToB1Array(t *testing.T) {
 	t.Parallel()
