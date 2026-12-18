@@ -64,13 +64,14 @@ type securityContextProvider struct {
 
 var _ providers.EndUserSecurityContextProvider = (*securityContextProvider)(nil)
 
-// EndUserSecurityContext implments [providers.EndUserSecurityContextProvider.EndUserSecurityContext].
+// EndUserSecurityContext implements [providers.EndUserSecurityContextProvider.EndUserSecurityContext].
 func (p *securityContextProvider) EndUserSecurityContext(ctx context.Context) (oracle.EndUserSecurityContext, error) {
 	// getting the username of the end-user created in the server
 	username, _ := ctx.Value(endUserKey{}).(string)
 	if username == "" {
 		return oracle.EndUserSecurityContext{}, errors.New("missing end user in query context")
 	}
+	// create and return a security context with the database access token and the username from the query context
 	return oracle.EndUserSecurityContext{
 		DatabaseAccessToken: p.databaseToken,
 		NamedUser:           oracle.NamedEndUser{Username: username},
