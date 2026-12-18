@@ -41,7 +41,7 @@ package providers
 import (
 	"context"
 
-	osql "github.com/oracle/go-oracledb/v26/oracle/sql"
+	"github.com/oracle/go-oracledb/v26/internal/common"
 )
 
 // ProviderRegistrar registers runtime providers used by the connector during
@@ -84,7 +84,6 @@ type SignedTokenAuthenticationProvider interface {
 type EndUserSecurityContextProvider interface {
 	Provider
 	// EndUserSecurityContext returns a valid context for a database operation.
-	// The driver can call it for every database operation unless an explicit
-	// connection context has been selected. An error prevents the operation.
-	EndUserSecurityContext(context.Context) (osql.EndUserSecurityContext, error)
+	// The driver can call it for every database operation. An error prevents the operation.
+	EndUserSecurityContext(context.Context) (common.EndUserSecurityContext, error)
 }

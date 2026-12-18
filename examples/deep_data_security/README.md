@@ -1,18 +1,26 @@
 # Deep Data Security example
 
 This OCI-based example demonstrates how Oracle Deep Data Security applies
-database authorization to locally managed end users. The connection uses
-`HR_POOL`, then sets an end-user security context for `ebaker` and
-`manderson` before running the same query for each user.
+database authorization to locally managed end users.
 
-The example defines two data roles, `EMPLOYEE_ROLE` and `MANAGER_ROLE`.
-`ebaker` is Emma Baker, an employee assigned `EMPLOYEE_ROLE`. `manderson` is
-Marvin Anderson, her manager, assigned both data roles.
+The sample application queries an employee table containing names, reporting
+relationships, and Social Security numbers (SSNs). The setup creates two local
+end users in Oracle Database and assigns data roles that determine what each
+user can read:
 
-The data grants target these data roles. `EMPLOYEE_ROLE` grants access to an
-employee's own record. `MANAGER_ROLE` adds direct reports with their Social
-Security numbers masked. This shows how Deep Data Security protects data even
-when queries run through a shared database account.
+| Local end user | Person | Data roles | Available data |
+| --- | --- | --- | --- |
+| `ebaker` | Emma Baker, an employee reporting to Marvin Anderson | `EMPLOYEE_ROLE` | Her own employee record, including her SSN. |
+| `manderson` | Marvin Anderson, manager of Emma Baker and Taylor Mills | `EMPLOYEE_ROLE`, `MANAGER_ROLE` | His own record, including his SSN, and his direct reports' records with their SSNs masked. |
+
+`EMPLOYEE_ROLE` grants access to the user's own record. `MANAGER_ROLE` adds
+access to direct reports while excluding their SSNs. Other employee records
+remain hidden from these users.
+
+The application connects using the `HR_POOL` database account. It sets
+an end-user security context on the connection for each local end user and runs
+the same query. Oracle Database applies the data grants and returns only the
+rows and values that user can access.
 
 > **Note:** This is an example configuration. For production requirements and
 > more complex Deep Data Security scenarios, refer to the [Oracle Deep Data
@@ -27,7 +35,7 @@ when queries run through a shared database account.
 
 ## 1. Complete the OCI and database setup
 
-Complete the following steps in [SETUP.md](SETUP.md).
+Complete the following steps in [setup](SETUP.md).
 
 1. Register the database in OCI IAM.
 2. Register the application in OCI IAM.
@@ -44,14 +52,15 @@ Set the following variables before running the example.
 | `DDS_CONNECT_DESCRIPTOR` | The database `tcps://` connect descriptor with the wallet location. |
 | `DDS_DB_USER` | The example database account, `HR_POOL`. |
 | `DDS_DB_PASSWORD` | The password for `HR_POOL`. |
-| `DDS_DATABASE_TOKEN_FILE` | Path to the OCI IAM database-access token file. |
-| `ORACLE_GO_WALLET_PASSWORD` | The wallet password, when the wallet key is encrypted. |
+| `DDS_DATABASE_TOKEN_FILE` | Path to the JSON database-access token response file. |
+| `ORACLE_GO_WALLET_PASSWORD` | The wallet password. |
 
 ```sh
 export DDS_CONNECT_DESCRIPTOR='tcps://<database-host>:<port>/<service-name>?wallet_location="/path/to/wallet"'
 export DDS_DB_USER='HR_POOL'
 export DDS_DB_PASSWORD='<HR_POOL_PASSWORD>'
-export DDS_DATABASE_TOKEN_FILE='/path/to/database-access-token'
+export DDS_DATABASE_TOKEN_FILE='/path/to/database-token.json'
+export ORACLE_GO_WALLET_PASSWORD='<WALLET_PASSWORD>'
 ```
 
 ## 3. Run the example
@@ -65,9 +74,16 @@ go run ./examples/deep_data_security
 ## What the example does
 
 1. Opens a dedicated connection as `HR_POOL`.
-2. Sets an end-user security context for `ebaker` and runs the employee query.
-3. Replaces the context with `manderson` and runs the same query.
-4. Prints the rows and sensitive values returned under each context.
+2. Sets an end-user security context for `ebaker` and runs the following query:
+
+   ```sql
+   SELECT *
+   FROM hr_app.employees
+   ORDER BY employee_id;
+   ```
+
+3. Sets an end-user security context for `manderson` and runs the same query.
+4. Prints the rows returned under each end-user security context.
 
 ## Example output
 

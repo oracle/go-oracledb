@@ -48,7 +48,6 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
-	osql "github.com/oracle/go-oracledb/v26/oracle/sql"
 )
 
 type refCursorTestDriverRows struct{}
@@ -82,7 +81,6 @@ func (c refCursorTestConnector) Connect(context.Context) (driver.Conn, error) { 
 func (refCursorTestConnector) Driver() driver.Driver                          { return refCursorTestDriver{} }
 
 type refCursorTestConn struct {
-	osql.DeepDataSecurity
 	query string
 	rows  driver.Rows
 }
@@ -98,6 +96,9 @@ func (*refCursorTestConn) PrepareForSessionlessResumeOperation(context.Context, 
 }
 func (*refCursorTestConn) ClearPrepareForSessionlessResumeOperation(common.SessionlessTransaction, error) {
 }
+
+func (*refCursorTestConn) SetEndUserSecurityContext(context EndUserSecurityContext) error { return nil }
+func (*refCursorTestConn) ClearEndUserSecurityContext() error                             { return nil }
 
 func (*refCursorTestConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("Prepare is not used")

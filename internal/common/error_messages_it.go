@@ -209,6 +209,7 @@ func initMessagesIt() {
 		{oracleErrors.ExpiredToken, "il token di accesso è scaduto"},
 		{oracleErrors.ProviderNotFound, "nessun provider del tipo richiesto trovato"},
 		{oracleErrors.InvalidEndUserSecurityContext, "contesto di sicurezza dell'utente finale non valido"},
+		{oracleErrors.EndUserSecurityContextProviderRegistered, "il connettore ha fornito un provider di contesto di sicurezza dell’utente finale"},
 		{oracleErrors.InvalidGlobalTransactionIDValue, "valore non valido dell'identificatore globale di transazione"},
 		{oracleErrors.InvalidSessionlessTransactionTimeout, "il timeout di avvio della transazione senza sessione deve essere maggiore di zero"},
 		{oracleErrors.SessionlessTransactionTimeoutOutOfRange, "il timeout della transazione senza sessione deve essere compreso tra 0 e 65535 secondi"},

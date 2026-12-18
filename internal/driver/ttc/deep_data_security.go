@@ -39,6 +39,7 @@
 package ttc
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -49,194 +50,331 @@ import (
 	"unicode/utf16"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
+	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/oson"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 	"github.com/oracle/go-oracledb/v26/oracle/providers"
-	osql "github.com/oracle/go-oracledb/v26/oracle/sql"
 )
 
-// euscHashSupported marks server support for end-user security context hashes.
-const euscHashSupported = 0x01
+// securityContextHashFlag marks server support for end-user security context hash optimization.
+const securityContextHashFlag = 0x01
 
-// euscState describes the driver's explicit end-user security context selection.
-type euscState uint8
+// securityContextSupport holds connection-level DDS support across pool reuse.
+type securityContextSupport struct {
+	// supportError records missing server DDS support or client TLS support.
+	supportError oracleErrors.ErrorCode
+	// supportsHash records negotiated security context hash support.
+	supportsHash bool
+}
 
-const (
-	// euscUnset allows the provider to supply OXSCTX ahead of other piggybacks.
-	euscUnset euscState = iota
-	// euscPending means the setter queued OXSCTX in API call order.
-	euscPending
-	// euscActive means the driver retains the selection and puts its OXSCTX first on later requests.
-	euscActive
-)
+// internalProvider implements providers.EndUserSecurityContextProvider
+// for the connection's SetEndUserSecurityContext and ClearEndUserSecurityContext APIs.
+type internalProvider struct {
+	// selected is the context selected by SetEndUserSecurityContext.
+	selected common.EndUserSecurityContext
+}
 
-// endUserSecCtxManager holds the connection's explicit selection and its pending OXSCTX.
-type endUserSecCtxManager struct {
+// EndUserSecurityContext implements providers.EndUserSecurityContextProvider.
+func (provider *internalProvider) EndUserSecurityContext(context.Context) (common.EndUserSecurityContext, error) {
+	return provider.selected, nil
+}
+
+// securityContextStreamer implements a streamer that attaches an end-user
+// security context to each TTC function request.
+type securityContextStreamer struct {
+	// MessageStreamer is the original streamer and its message queue.
+	*MessageStreamer
+	// connection is the connection sending the requests.
 	connection *connection
-	// context is the explicit selection retained for later requests.
-	context osql.EndUserSecurityContext
-	// hashSupported records whether the server accepts EUSC hashes.
-	hashSupported bool
-	// euscState tracks the driver's selection and determines where OXSCTX goes.
-	euscState euscState
-	// pending identifies the exact queued OXSCTX to remove if the application
-	// replaces or clears the selection before the next request.
-	pending *ttiOXSCTX
+	// provider supplies the security context for each request.
+	provider providers.EndUserSecurityContextProvider
+	// freshOxsctxMsg tracks the internal context until it leaves the outgoing queue.
+	freshOxsctxMsg *list.Element
 }
 
-// newEndUserSecCtxManager initializes the connection state from the authentication response.
-func newEndUserSecCtxManager(conn *connection) *endUserSecCtxManager {
-	manager := &endUserSecCtxManager{connection: conn}
-	flag, err := conn.sessCtx.GetSessionProperties().GetTrimmedString("AUTH_CLIENT_EUSC_FLAG")
-	if err != nil {
-		return manager
+// initializeSecurityContextSupport records DDS, TLS, and context hash support
+// during connection creation. If DDS and TLS are available and the application
+// supplied a provider, it switches to a securityContextStreamer.
+func (c *connection) initializeSecurityContextSupport() error {
+	// look up the provider before checking support so an ignored provider produces a warning
+	var provider providers.EndUserSecurityContextProvider
+	if registry := c.shelf.getProviderRegistry(); registry != nil {
+		registeredProvider, err := registry.Get(reflect.TypeFor[providers.EndUserSecurityContextProvider]())
+		if err != nil {
+			return common.NewOracleError(oracleErrors.InternalError, err)
+		}
+		if registeredProvider != nil {
+			provider = registeredProvider.(providers.EndUserSecurityContextProvider)
+		}
 	}
-	value, err := strconv.Atoi(flag)
-	if err != nil {
-		common.Odl.Warn("Unable to parse AUTH_CLIENT_EUSC_FLAG", "error", err)
-		return manager
-	}
-	manager.hashSupported = value&euscHashSupported != 0
-	return manager
-}
-
-// SetEndUserSecurityContext validates context and selects it for subsequent
-// database calls on this connection.
-func (c *connection) SetEndUserSecurityContext(selectedCtx osql.EndUserSecurityContext) error {
-	if c._isClosed || !c._isValid {
-		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.InvalidConnection, nil))
-	}
-
-	if err := c.validateEndUserSecCtx(selectedCtx); err != nil {
-		return c.shelf.LocalizeError(err)
+	if !c.shelf.GetCapabilities()[kpccapCtbBackportFeature1Xsctx].IsSet {
+		c.securityContextSupport.supportError = oracleErrors.DeepDataSecurityNotSupported
+		if provider != nil {
+			// TODO: discuss whether to reject the connection when the service lacks DDS support
+			common.Odl.Warn("Deep Data Security: database service does not support DDS, ignoring the registered end-user security context provider")
+		}
+		return nil
 	}
 
-	// copy caller-owned roles and attributes while sharing read-only json values
-	selectedCtx.DataRoles = slices.Clone(selectedCtx.DataRoles)
-	selectedCtx.Attributes = maps.Clone(selectedCtx.Attributes)
-	euscManager := c.shelf._endUserSecCtxManager
-	oxsctxMsg, err := euscManager.newPiggyback(selectedCtx)
-	if err != nil {
-		return c.shelf.LocalizeError(err)
+	if !c.ns.IsTLS() {
+		c.securityContextSupport.supportError = oracleErrors.DeepDataSecurityRequiresTLS
+		if common.Odl.Enabled(context.Background(), common.OlDebug) {
+			common.Odl.Debug("Deep Data Security: TLS connection required")
+		}
+		return nil
 	}
-	streamer := c.shelf.GetMessageStreamer().(*piggybackStreamer)
-	c.clearEndUserSecurityContext()
-	streamer.piggybacksQueue = append(streamer.piggybacksQueue, oxsctxMsg)
-	euscManager.context = selectedCtx
-	euscManager.pending = oxsctxMsg
-	euscManager.euscState = euscPending
+
+	// mark hash optimization as supported if applicable
+	if c.shelf.GetCapabilities()[kpccapCtbBackportFeature1XsctxHash].IsSet {
+		if rawFlags, err := c.sessCtx.GetSessionProperties().GetTrimmedString("AUTH_CLIENT_EUSC_FLAG"); err == nil {
+			flags, err := strconv.Atoi(rawFlags)
+			if err != nil {
+				common.Odl.Warn("Unable to parse AUTH_CLIENT_EUSC_FLAG", "error", err)
+			}
+			c.securityContextSupport.supportsHash = flags&securityContextHashFlag != 0
+		}
+	}
+
+	// switch the streamer to use the application-supplied provider
+	if provider != nil {
+		c.shelf.RegisterMessageStreamer(&securityContextStreamer{
+			MessageStreamer: c.shelf.GetMessageStreamer().(*MessageStreamer),
+			connection:      c,
+			provider:        provider,
+		})
+	}
 	if common.Odl.Enabled(context.Background(), common.OlDebug) {
-		common.Odl.Debug("Deep Data Security: explicit context selected")
+		common.Odl.Debug("Deep Data Security: connection configured", "hasProvider", provider != nil, "hashSupported", c.securityContextSupport.supportsHash)
 	}
 	return nil
 }
 
-// ClearEndUserSecurityContext stops propagating the selected context.
-// No database call is made.
-func (c *connection) ClearEndUserSecurityContext() {
-	c.clearEndUserSecurityContext()
-	if common.Odl.Enabled(context.Background(), common.OlDebug) {
-		common.Odl.Debug("Deep Data Security: explicit context clear requested")
+// SetEndUserSecurityContext selects a context without a database roundtrip.
+// It rejects connections without DDS support or with an application-supplied
+// provider. The first successful call switches to a securityContextStreamer;
+// subsequent calls reuse it and replace the pending context piggyback.
+// Validation or encoding failure leaves the previous selection and queue intact.
+func (c *connection) SetEndUserSecurityContext(securityContext common.EndUserSecurityContext) error {
+	// checking support of dds and if the conn is using TLS
+	if c.securityContextSupport.supportError != "" {
+		return c.shelf.LocalizeError(common.NewOracleError(c.securityContextSupport.supportError, nil))
 	}
+
+	// there are 2 levels of checks:
+	// 1- if the streamer had been swiched which gives 2 possibilities:
+	// 	a- the streamer was swiched because of the application had registred a provider
+	//     in this case, we must return an error
+	//  b- the streamer was switched by a previous call to `SetEndUserSecurityContext`
+	// 		which is fine, no need to switch the streamer
+	// 2- the streamer hadn't been switched which means the user hadn't registered
+	//    a provider and this is the first call to `SetEndUserSecurityContext`
+	// 		and we need to create a new streamer and switch it
+	streamer, present := c.shelf.GetMessageStreamer().(*securityContextStreamer)
+	if present {
+		if _, internal := streamer.provider.(*internalProvider); !internal {
+			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.EndUserSecurityContextProviderRegistered, nil))
+		}
+	}
+
+	// validate and encode before changing the sec ctx
+	if !isValidSecurityContext(securityContext) {
+		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, nil))
+	}
+	oxsctxMsg, err := c.buildOXSCTXMessage(securityContext)
+	if err != nil {
+		return c.shelf.LocalizeError(err)
+	}
+	// switch on the first set or after a clear; later calls reuse the streamer
+	if !present {
+		streamer = &securityContextStreamer{
+			MessageStreamer: c.shelf.GetMessageStreamer().(*MessageStreamer),
+			connection:      c,
+			provider:        &internalProvider{},
+		}
+		c.shelf.RegisterMessageStreamer(streamer)
+	}
+
+	// the `SetEndUserSecurityContext` can be called multiple times before sending a `TTIFUN`
+	// in this case we need to make sure to remove the old context
+	// this will optimize instead of sending it to the database and replace by the new one
+	if oxsctxEntry := streamer.freshOxsctxMsg; oxsctxEntry != nil {
+		streamer.outgoingMessages.Remove(oxsctxEntry)
+	}
+	streamer.freshOxsctxMsg = streamer.outgoingMessages.PushBack(oxsctxMsg)
+
+	// the provider should have a hard copy of the security context
+	provider := streamer.provider.(*internalProvider)
+	securityContext.DataRoles = slices.Clone(securityContext.DataRoles)
+	securityContext.Attributes = maps.Clone(securityContext.Attributes)
+	for name, values := range securityContext.Attributes {
+		securityContext.Attributes[name] = cloneSecurityAttribute(values).(map[string]any)
+	}
+	// setting the new security context for the internal provider
+	provider.selected = securityContext
+	if common.Odl.Enabled(context.Background(), common.OlDebug) {
+		common.Odl.Debug("Deep Data Security: internal context selected")
+	}
+	return nil
 }
 
-// clearEndUserSecurityContext clears the current end user sec ctx.
+// cloneSecurityAttribute copies the mutable values in a validated attribute.
+// Encoding the context before copying it rejects cycles and unsupported types.
+func cloneSecurityAttribute(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		object := maps.Clone(v)
+		for key, child := range v {
+			object[key] = cloneSecurityAttribute(child)
+		}
+		return object
+	case []any:
+		array := slices.Clone(v)
+		for i, child := range v {
+			array[i] = cloneSecurityAttribute(child)
+		}
+		return array
+	case []byte:
+		return slices.Clone(v)
+	}
+	return value
+}
+
+// ClearEndUserSecurityContext removes the internal selection, if any.
+// It rejects attempts to clear an application provider.
+func (c *connection) ClearEndUserSecurityContext() error {
+	if c.securityContextSupport.supportError != "" {
+		return c.shelf.LocalizeError(common.NewOracleError(c.securityContextSupport.supportError, nil))
+	}
+	// if there is no streamer registered we are fine
+	streamer, present := c.shelf.GetMessageStreamer().(*securityContextStreamer)
+	if !present {
+		return nil
+	}
+	// if the user has registered a provider, we should return an error
+	if _, internal := streamer.provider.(*internalProvider); !internal {
+		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.EndUserSecurityContextProviderRegistered, nil))
+	}
+
+	// cleanup and switch back the original streamer
+	c.clearEndUserSecurityContext()
+	if common.Odl.Enabled(context.Background(), common.OlDebug) {
+		common.Odl.Debug("Deep Data Security: internal context cleared")
+	}
+	return nil
+}
+
+// clearEndUserSecurityContext releases the borrower's internal selection and
+// restores the original streamer. Application providers survive pool reuse.
 func (c *connection) clearEndUserSecurityContext() {
-	manager := c.shelf._endUserSecCtxManager
-	if manager == nil {
+	// leave the original streamer and application-supplied providers unchanged
+	streamer, active := c.shelf.GetMessageStreamer().(*securityContextStreamer)
+	if !active {
 		return
 	}
-
-	if manager.pending != nil {
-		streamer := c.shelf.GetMessageStreamer().(*piggybackStreamer)
-		for i, msg := range streamer.piggybacksQueue {
-			if msg == manager.pending {
-				streamer.piggybacksQueue = slices.Delete(streamer.piggybacksQueue, i, i+1)
-				break
-			}
-		}
-		manager.pending = nil
+	provider, internal := streamer.provider.(*internalProvider)
+	if !internal {
+		return
 	}
-	manager.context = osql.EndUserSecurityContext{}
-	manager.euscState = euscUnset
+	provider.selected = common.EndUserSecurityContext{}
+	if oxsctxEntry := streamer.freshOxsctxMsg; oxsctxEntry != nil {
+		streamer.outgoingMessages.Remove(oxsctxEntry)
+		streamer.freshOxsctxMsg = nil
+	}
+	c.shelf.RegisterMessageStreamer(streamer.MessageStreamer)
 }
 
-// checkDeepDataSecuritySupport requires server support and a TLS connection.
-func (c *connection) checkDeepDataSecuritySupport() error {
-	if !c.shelf.GetCapabilities()[kpccapCtbBackportFeature1Xsctx].IsSet {
-		return common.NewOracleError(oracleErrors.DeepDataSecurityNotSupported, nil)
-	}
-	if !c.ns.IsTLS() {
-		common.Odl.Debug("Deep Data Security: TLS connection required")
-		return common.NewOracleError(oracleErrors.DeepDataSecurityRequiresTLS, nil)
-	}
-	return nil
-}
-
-// piggybackToPrepend returns OXSCTX for a retained or provider-supplied context.
-// An explicit message already in the queue is revalidated in place.
-func (euscManager *endUserSecCtxManager) piggybackToPrepend(ctx context.Context) (*ttiOXSCTX, error) {
-	if euscManager.euscState == euscPending {
-		return nil, euscManager.connection.validateEndUserSecCtx(euscManager.context)
+// Push binds an end-user security context to a request when its TTIFUN arrives. An internal
+// OXSCTX queued by Set keeps its position among the other piggybacks.
+// A retained or provider-supplied OXSCTX precedes all queued piggybacks.
+func (streamer *securityContextStreamer) Push(ctx context.Context, msg driverCommon.Message[driverCommon.MessageType]) error {
+	if msg == nil || msg.GetMsgCode() != TTIFUN {
+		return streamer.MessageStreamer.Push(ctx, msg)
 	}
 
-	// an explicitly selected context takes precedence over the provider
-	selected := euscManager.context
-	if euscManager.euscState == euscUnset {
-		registry := euscManager.connection.shelf.getProviderRegistry()
-		if registry == nil {
-			return nil, nil
+	// a fresh context from Set is already pushed in API call order
+	if provider, internal := streamer.provider.(*internalProvider); internal && streamer.freshOxsctxMsg != nil {
+		// read through the internal provider, which always returns a nil error
+		securityContext, _ := provider.EndUserSecurityContext(ctx)
+		// set validated the token when it queued the context, but the token may
+		// have expired before this request; reject it before sending any bytes
+		if validateJWTExpiration(securityContext.DatabaseAccessToken) != nil || validateJWTExpiration(securityContext.EndUserToken) != nil {
+			return common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, nil)
 		}
-		provider, err := registry.Get(reflect.TypeOf((*providers.EndUserSecurityContextProvider)(nil)).Elem())
-		if err != nil {
-			return nil, common.NewOracleError(oracleErrors.InternalError, err)
-		}
-		if provider == nil {
-			// no explicit context or provider is available
-			return nil, nil
-		}
-		if common.Odl.Enabled(context.Background(), common.OlDebug) {
-			common.Odl.Debug("Deep Data Security: calling context provider")
-		}
-		selected, err = provider.(providers.EndUserSecurityContextProvider).EndUserSecurityContext(ctx)
-		if err != nil {
-			common.Odl.Debug("Deep Data Security: provider failed")
-			return nil, common.NewOracleError(oracleErrors.InternalError, err)
-		}
+		return streamer.MessageStreamer.Push(ctx, msg)
 	}
 
-	if err := euscManager.connection.validateEndUserSecCtx(selected); err != nil {
-		return nil, err
+	// the retained/provided sec ctx should be marshalled before all the other piggybacks for this TTIFUN call
+	securityContext, err := streamer.provider.EndUserSecurityContext(ctx)
+	if err != nil {
+		common.Odl.Debug("Deep Data Security: provider failed")
+		return common.NewOracleError(oracleErrors.InternalError, err)
 	}
-	return euscManager.newPiggyback(selected)
-}
-
-// validateEndUserSecCtx checks connection support and validates the selected context.
-func (c *connection) validateEndUserSecCtx(selected osql.EndUserSecurityContext) error {
-	if err := c.checkDeepDataSecuritySupport(); err != nil {
-		return err
-	}
-	if !isValidEndUserSecCtx(selected) {
+	if !isValidSecurityContext(securityContext) {
 		return common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, nil)
 	}
+
+	oxsctxMsg, err := streamer.connection.buildOXSCTXMessage(securityContext)
+	if err != nil {
+		return err
+	}
+
+	marshaller := streamer.shelf.GetMarshaller()
+	header := messageHeader{messageType: oxsctxMsg.GetMsgCode()}
+	if err := header.MarshalTo(ctx, marshaller); err != nil {
+		streamer.connection._isValid = false
+		common.Odl.Debug("Deep Data Security: failed to marshal context header", "error", err)
+		return common.NewOracleError(oracleErrors.StreamerWriteError, err)
+	}
+	if err := oxsctxMsg.MarshalTo(ctx, marshaller); err != nil {
+		streamer.connection._isValid = false
+		common.Odl.Debug("Deep Data Security: failed to marshal context", "error", err)
+		return common.NewOracleError(oracleErrors.StreamerWriteError, err)
+	}
+	return streamer.MessageStreamer.Push(ctx, msg)
+}
+
+// Flush delegates flushing and clears the fresh context reference on success.
+// The caller handles flush failures.
+func (streamer *securityContextStreamer) Flush(ctx context.Context) error {
+	if err := streamer.MessageStreamer.Flush(ctx); err != nil {
+		return err
+	}
+	streamer.freshOxsctxMsg = nil
 	return nil
 }
 
-// newPiggyback builds the message for an already validated context.
-func (euscManager *endUserSecCtxManager) newPiggyback(selected osql.EndUserSecurityContext) (*ttiOXSCTX, error) {
-	useHash := euscManager.hashSupported && selected.NamedUser.Username == ""
+// Drain discards queued messages in the requested direction. Draining outgoing
+// messages releases the fresh message reference.
+func (streamer *securityContextStreamer) Drain(ctx context.Context, direction driverCommon.StreamDirection) (int, int) {
+	in, out := streamer.MessageStreamer.Drain(ctx, direction)
+	if out >= 0 {
+		streamer.freshOxsctxMsg = nil
+	}
+	return in, out
+}
+
+// buildOXSCTXMessage constructs an OXSCTX message for a given EndUserSecurityContext.
+func (c *connection) buildOXSCTXMessage(selected common.EndUserSecurityContext) (*ttiOXSCTX, error) {
+	// hash optimazation does not apply on local end-users
+	useHash := c.securityContextSupport.supportsHash && selected.NamedUser.Username == ""
 	var authHash string
 	if useHash {
-		authHash = secCtxHash(selected)
+		authHash = securityContextHash(selected)
 	}
 
-	// always send the full context
-	payload, err := encodeEndUserSecCtx(selected)
+	// encode to OSON
+	payload, err := encodeSecurityContext(selected)
 	if err != nil {
 		return nil, err
 	}
 
-	message, err := euscManager.connection.shelf.GetMessageFactory().GetMessageForFunction(TTIPFN, oXsctx)
+	// check wire limit
+	if len(payload) > maxXsctxValueLength {
+		return nil, common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, nil)
+	}
+
+	// create the actual TTC message
+	message, err := c.shelf.GetMessageFactory().GetMessageForFunction(TTIPFN, oXsctx)
 	if err != nil {
 		return nil, err
 	}
@@ -252,8 +390,9 @@ func (euscManager *endUserSecCtxManager) newPiggyback(selected osql.EndUserSecur
 	return oxsctxMsg, nil
 }
 
-// secCtxHash computes the hash of the context tokens and data roles
-func secCtxHash(selected osql.EndUserSecurityContext) string {
+// securityContextHash hashes both tokens and the distinct roles in UTF-16
+// sort order. Each role is prefixed by its byte length to delimit adjacent names.
+func securityContextHash(selected common.EndUserSecurityContext) string {
 	roles := slices.Clone(selected.DataRoles)
 	// order roles as jdbc does when generating the token hash
 	slices.SortFunc(roles, func(a, b string) int {
@@ -271,8 +410,8 @@ func secCtxHash(selected osql.EndUserSecurityContext) string {
 	return base64.StdEncoding.EncodeToString(hash.Sum(nil))
 }
 
-// isValidEndUserSecCtx checks the fields required for a security context.
-func isValidEndUserSecCtx(selected osql.EndUserSecurityContext) bool {
+// isValidSecurityContext checks the fields required for a security context.
+func isValidSecurityContext(selected common.EndUserSecurityContext) bool {
 	// the database access token is mandatory
 	if selected.DatabaseAccessToken == "" {
 		return false
@@ -296,25 +435,25 @@ func isValidEndUserSecCtx(selected osql.EndUserSecurityContext) bool {
 	return true
 }
 
-// encodeEndUserSecCtx encodes a previously validated security context as OSON.
-func encodeEndUserSecCtx(secCtx osql.EndUserSecurityContext) ([]byte, error) {
+// encodeSecurityContext encodes a previously validated security context as OSON.
+func encodeSecurityContext(securityContext common.EndUserSecurityContext) ([]byte, error) {
 	// prepare the payload map with the required fields
 	payload := map[string]any{"ver": "1.0"}
 
-	payload["database_access_token"] = secCtx.DatabaseAccessToken
-	if secCtx.EndUserToken != "" {
-		payload["end_user_token"] = secCtx.EndUserToken
+	payload["database_access_token"] = securityContext.DatabaseAccessToken
+	if securityContext.EndUserToken != "" {
+		payload["end_user_token"] = securityContext.EndUserToken
 	}
-	if secCtx.NamedUser.Username != "" {
-		payload["end_user_name"] = secCtx.NamedUser.Username
-		if secCtx.NamedUser.LookupKey != "" {
-			payload["end_user_contextid"] = secCtx.NamedUser.LookupKey
+	if securityContext.NamedUser.Username != "" {
+		payload["end_user_name"] = securityContext.NamedUser.Username
+		if securityContext.NamedUser.LookupKey != "" {
+			payload["end_user_contextid"] = securityContext.NamedUser.LookupKey
 		}
 	}
 
 	// sort and deduplicate a copy to preserve the selected roles
-	if len(secCtx.DataRoles) > 0 {
-		roles := slices.Clone(secCtx.DataRoles)
+	if len(securityContext.DataRoles) > 0 {
+		roles := slices.Clone(securityContext.DataRoles)
 		slices.Sort(roles)
 		roles = slices.Compact(roles)
 		values := make([]any, len(roles))
@@ -325,15 +464,11 @@ func encodeEndUserSecCtx(secCtx osql.EndUserSecurityContext) ([]byte, error) {
 	}
 
 	// prepare attributes in a stable order
-	if len(secCtx.Attributes) > 0 {
-		names := slices.Sorted(maps.Keys(secCtx.Attributes))
+	if len(securityContext.Attributes) > 0 {
+		names := slices.Sorted(maps.Keys(securityContext.Attributes))
 		values := make([]any, len(names))
 		for i, name := range names {
-			value, err := secCtx.Attributes[name].GetValue()
-			if err != nil {
-				return nil, common.NewOracleError(oracleErrors.InvalidEndUserSecurityContext, err)
-			}
-			values[i] = map[string]any{"name": name, "values": value}
+			values[i] = map[string]any{"name": name, "values": securityContext.Attributes[name]}
 		}
 		payload["attributes"] = values
 	}

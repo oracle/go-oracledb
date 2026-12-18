@@ -332,6 +332,9 @@ const (
 	// missing required credentials, contains conflicting or invalid fields,
 	// has an expired token, or cannot be encoded within the supported size limit.
 	InvalidEndUserSecurityContext ErrorCode = "OGD-00402"
+	// EndUserSecurityContextProviderRegistered indicates that explicit context
+	// selection is unavailable because the connector supplied a context provider.
+	EndUserSecurityContextProviderRegistered ErrorCode = "OGD-00403"
 
 	// InvalidBufferOperation indicates an invalid read or write on an internal driver buffer.
 	InvalidBufferOperation ErrorCode = "OGD-00500"

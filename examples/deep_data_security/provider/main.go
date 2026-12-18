@@ -46,97 +46,35 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
-	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/oracle/go-oracledb/v26/oracle"
 	"github.com/oracle/go-oracledb/v26/oracle/providers"
-	osql "github.com/oracle/go-oracledb/v26/oracle/sql"
 )
 
 // endUserKey identifies the local end user in a query context.
 type endUserKey struct{}
 
-// securityContextProvider obtains and caches an OCI IAM database access token
-// and pairs it with the query's end user.
+// securityContextProvider implements providers.EndUserSecurityContextProvider
 type securityContextProvider struct {
-	client        *http.Client
-	tokenEndpoint string
-	clientID      string
-	clientSecret  string
-	scope         string
-
-	mu            sync.Mutex
 	databaseToken string
-	refreshAt     time.Time
 }
 
-// EndUserSecurityContext supplies the context for the current database operation.
-// It returns an error if the caller did not supply an end user.
-func (p *securityContextProvider) EndUserSecurityContext(ctx context.Context) (osql.EndUserSecurityContext, error) {
+var _ providers.EndUserSecurityContextProvider = (*securityContextProvider)(nil)
+
+// EndUserSecurityContext implments [providers.EndUserSecurityContextProvider.EndUserSecurityContext].
+func (p *securityContextProvider) EndUserSecurityContext(ctx context.Context) (oracle.EndUserSecurityContext, error) {
+	// getting the username of the end-user created in the server
 	username, _ := ctx.Value(endUserKey{}).(string)
 	if username == "" {
-		return osql.EndUserSecurityContext{}, errors.New("missing end user in query context")
+		return oracle.EndUserSecurityContext{}, errors.New("missing end user in query context")
 	}
-	token, err := p.token(ctx)
-	if err != nil {
-		return osql.EndUserSecurityContext{}, err
-	}
-	return osql.EndUserSecurityContext{
-		DatabaseAccessToken: token,
-		NamedUser:           osql.NamedEndUser{Username: username},
+	return oracle.EndUserSecurityContext{
+		DatabaseAccessToken: p.databaseToken,
+		NamedUser:           oracle.NamedEndUser{Username: username},
 	}, nil
-}
-
-// token returns the cached token or requests a replacement using client credentials.
-func (p *securityContextProvider) token(ctx context.Context) (string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	now := time.Now()
-	if now.Before(p.refreshAt) {
-		return p.databaseToken, nil
-	}
-
-	form := url.Values{"grant_type": {"client_credentials"}, "scope": {p.scope}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.tokenEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
-	}
-	req.SetBasicAuth(p.clientID, p.clientSecret)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("OCI IAM token request returned HTTP %d", resp.StatusCode)
-	}
-
-	var result struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int64  `json:"expires_in"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", errors.New("invalid OCI IAM token response")
-	}
-	if result.AccessToken == "" || result.ExpiresIn <= 0 {
-		return "", errors.New("OCI IAM token response has a missing token or invalid lifetime")
-	}
-	lifetime := time.Duration(result.ExpiresIn) * time.Second
-	p.refreshAt = now.Add(lifetime - min(30*time.Second, lifetime/10))
-
-	p.databaseToken = result.AccessToken
-	return p.databaseToken, nil
 }
 
 // main prints the records visible to the sample local end users.
@@ -144,20 +82,24 @@ func main() {
 	connectDescriptor := os.Getenv("DDS_CONNECT_DESCRIPTOR")
 	databaseUser := os.Getenv("DDS_DB_USER")
 	databasePassword := os.Getenv("DDS_DB_PASSWORD")
-	if connectDescriptor == "" || databaseUser == "" || databasePassword == "" {
-		log.Fatal("set DDS_CONNECT_DESCRIPTOR, DDS_DB_USER, and DDS_DB_PASSWORD")
+	tokenPath := os.Getenv("DDS_DATABASE_TOKEN_FILE")
+	if connectDescriptor == "" || databaseUser == "" || databasePassword == "" || tokenPath == "" {
+		log.Fatal("set DDS_CONNECT_DESCRIPTOR, DDS_DB_USER, DDS_DB_PASSWORD, and DDS_DATABASE_TOKEN_FILE")
 	}
 
-	domainURL := os.Getenv("DDS_OCI_DOMAIN_URL")
-	clientID := os.Getenv("DDS_OCI_CLIENT_ID")
-	clientSecret := os.Getenv("DDS_OCI_CLIENT_SECRET")
-	scope := os.Getenv("DDS_OCI_DATABASE_SCOPE")
-	if domainURL == "" || clientID == "" || clientSecret == "" || scope == "" {
-		log.Fatal("set DDS_OCI_DOMAIN_URL, DDS_OCI_CLIENT_ID, DDS_OCI_CLIENT_SECRET, and DDS_OCI_DATABASE_SCOPE")
+	tokenData, err := os.ReadFile(tokenPath)
+	if err != nil {
+		log.Fatal(err)
 	}
-	domain, err := url.Parse(domainURL)
-	if err != nil || domain.Scheme != "https" || domain.Hostname() == "" {
-		log.Fatal("DDS_OCI_DOMAIN_URL must be an HTTPS identity domain URL")
+	var tokenResponse struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(tokenData, &tokenResponse); err != nil {
+		log.Fatal("DDS_DATABASE_TOKEN_FILE contains an invalid JSON token response")
+	}
+	databaseToken := strings.TrimSpace(tokenResponse.AccessToken)
+	if databaseToken == "" {
+		log.Fatal("DDS_DATABASE_TOKEN_FILE must contain a nonempty access_token")
 	}
 
 	cfg := oracle.NewOracleDriverConfig()
@@ -169,19 +111,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// register before opening connections so each one uses the same provider
 	registrar := connector.(providers.ProviderRegistrar)
-	registrar.RegisterProvider(&securityContextProvider{
-		client: &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-		tokenEndpoint: domain.JoinPath("oauth2/v1/token").String(),
-		clientID:      clientID,
-		clientSecret:  clientSecret,
-		scope:         scope,
-	})
+	registrar.RegisterProvider(&securityContextProvider{databaseToken: databaseToken})
 	db := sql.OpenDB(connector)
 	defer db.Close()
 
@@ -194,6 +126,7 @@ func main() {
 	defer conn.Close()
 
 	for _, localEndUser := range []string{"ebaker", "manderson"} {
+		// select the user for this query without changing the connection's settings
 		queryCtx := context.WithValue(ctx, endUserKey{}, localEndUser)
 
 		fmt.Printf("%s can access:\n", localEndUser)

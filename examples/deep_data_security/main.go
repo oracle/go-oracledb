@@ -42,6 +42,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -49,7 +50,6 @@ import (
 	"time"
 
 	"github.com/oracle/go-oracledb/v26/oracle"
-	osql "github.com/oracle/go-oracledb/v26/oracle/sql"
 )
 
 // main prints the records visible to the sample local end users.
@@ -66,9 +66,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	databaseToken := strings.TrimSpace(string(tokenData))
+	var tokenResponse struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(tokenData, &tokenResponse); err != nil {
+		log.Fatal("DDS_DATABASE_TOKEN_FILE contains an invalid JSON token response")
+	}
+	databaseToken := strings.TrimSpace(tokenResponse.AccessToken)
 	if databaseToken == "" {
-		log.Fatal("DDS_DATABASE_TOKEN_FILE contains an empty token")
+		log.Fatal("DDS_DATABASE_TOKEN_FILE must contain a nonempty access_token")
 	}
 
 	cfg := oracle.NewOracleDriverConfig()
@@ -85,6 +91,7 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		log.Fatal(err)
@@ -95,25 +102,28 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer oraConn.ClearEndUserSecurityContext()
 
 	for _, localEndUser := range []string{"ebaker", "manderson"} {
-		if err := oraConn.SetEndUserSecurityContext(osql.EndUserSecurityContext{
+		// setting the end-user security context
+		if err := oraConn.SetEndUserSecurityContext(oracle.EndUserSecurityContext{
 			DatabaseAccessToken: databaseToken,
-			NamedUser:           osql.NamedEndUser{Username: localEndUser},
+			NamedUser:           oracle.NamedEndUser{Username: localEndUser},
 		}); err != nil {
 			log.Fatal(err)
 		}
 
+		defer oraConn.ClearEndUserSecurityContext()
+
 		fmt.Printf("%s can access:\n", localEndUser)
-		rows, err := conn.QueryContext(ctx, "SELECT first_name, last_name, ssn FROM hr_app.employees ORDER BY employee_id")
+		rows, err := conn.QueryContext(ctx, "SELECT * FROM hr_app.employees ORDER BY employee_id")
 		if err != nil {
 			log.Fatal(err)
 		}
 		for rows.Next() {
-			var firstName, lastName string
-			var ssn sql.NullString
-			if err := rows.Scan(&firstName, &lastName, &ssn); err != nil {
+			var employeeID int64
+			var firstName, lastName, username string
+			var managerName, ssn sql.NullString
+			if err := rows.Scan(&employeeID, &firstName, &lastName, &username, &managerName, &ssn); err != nil {
 				rows.Close()
 				log.Fatal(err)
 			}

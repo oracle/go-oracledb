@@ -36,28 +36,32 @@
 ** SOFTWARE.
  */
 
-package sql
+package common
 
-import (
-	"fmt"
-	"os"
-	"testing"
-
-	oracleTest "github.com/oracle/go-oracledb/v26/internal/tests"
-)
-
-// TestMain initializes the shared test configuration before running package tests.
-func TestMain(m *testing.M) {
-	if err := oracleTest.InitConfig(); err != nil {
-		fmt.Fprintf(os.Stderr, "InitConfig failed: %v\n", err)
-		os.Exit(1)
-	}
-	os.Exit(m.Run())
+// NamedEndUser identifies a locally managed end user by user name and optional
+// context lookup key.
+type NamedEndUser struct {
+	// Username is the name of the locally managed end user created in the database.
+	Username string
+	// LookupKey optionally distinguishes sessions for the same user and roles.
+	// A nonempty key requires a nonempty Username.
+	LookupKey string
 }
 
-var testCases = []oracleTest.CategorizedTestCase{}
-
-// TestCategoryExecutor runs tests registered for the selected categories.
-func TestCategoryExecutor(t *testing.T) {
-	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
+// EndUserSecurityContext supplies the identity, data roles, and end-user context
+// attributes for a database operation. It represents an IAM-managed identity or
+// a locally managed identity. A database-access token is required.
+type EndUserSecurityContext struct {
+	// DatabaseAccessToken is required even when the application names an end user.
+	// It identifies the application when both end-user fields are empty.
+	DatabaseAccessToken string
+	// EndUserToken identifies an IAM-managed end user.
+	EndUserToken string
+	// NamedUser identifies a locally managed end user.
+	NamedUser NamedEndUser
+	// DataRoles lists additional data roles to request.
+	DataRoles []string
+	// Attributes associates each schema.context_name END USER CONTEXT
+	// with application-defined attribute values that conform to its JSON schema.
+	Attributes map[string]map[string]any
 }

@@ -12,7 +12,7 @@ The connection-based API lets an application establish an end-user security cont
 
 ### Create the context
 
-An end-user security context contains the identity and authorization details that Oracle AI Database uses to authorize database operations. The `EndUserSecurityContext` type in the `oracle/sql` package represents this context for IAM-managed identities and users managed locally in Oracle Database.
+An end-user security context contains the identity and authorization details that Oracle AI Database uses to authorize database operations. The `EndUserSecurityContext` type in the `oracle` package represents this context for IAM-managed identities and users managed locally in Oracle Database.
 
 The following table describes the fields of `EndUserSecurityContext`.
 
@@ -36,7 +36,7 @@ The following examples show the identity forms supported by an end-user security
 An end-user security context can be created by supplying only `DatabaseAccessToken`. This token, obtained from IAM, authorizes the application to access Oracle AI Database. When an end-user token is omitted, Oracle AI Database also uses the database-access token for authentication and authorization.
 
 ```go
-secCtx := osql.EndUserSecurityContext{
+secCtx := oracle.EndUserSecurityContext{
 	DatabaseAccessToken: databaseToken,
 }
 ```
@@ -44,7 +44,7 @@ secCtx := osql.EndUserSecurityContext{
 An IAM-managed end user can be identified with `EndUserToken` and a database-access token.
 
 ```go
-secCtx := osql.EndUserSecurityContext{
+secCtx := oracle.EndUserSecurityContext{
 	DatabaseAccessToken: databaseToken,
 	EndUserToken:        endUserToken,
 }
@@ -53,9 +53,9 @@ secCtx := osql.EndUserSecurityContext{
 For a locally managed end user, `NamedUser` provides the username.
 
 ```go
-secCtx := osql.EndUserSecurityContext{
+secCtx := oracle.EndUserSecurityContext{
 	DatabaseAccessToken: databaseToken,
-	NamedUser: osql.NamedEndUser{
+	NamedUser: oracle.NamedEndUser{
 		Username:  username,
 	},
 }
@@ -76,7 +76,8 @@ if err != nil {
 if err := oraConn.SetEndUserSecurityContext(secCtx); err != nil {
 	return err
 }
-// clear the end-user security context
+
+// clear the selected context
 defer oraConn.ClearEndUserSecurityContext()
 ```
 
@@ -100,13 +101,13 @@ db := sql.OpenDB(connector)
 defer db.Close()
 ```
 
-With this connector, the driver obtains an end-user security context from the provider for each database operation.
+With this connector, the driver obtains an end-user security context from the provider for each database operation. The provider receives the same Go `context.Context` passed to the SQL operation, such as `QueryContext` or `ExecContext`.
 
-### Notes
+## Notes
 
-- The provider receives the same Go `context.Context` passed to the SQL operation, such as `QueryContext` or `ExecContext`.
-- An explicit context takes precedence on its connection. Clearing it lets the provider supply the context for the next execution.
-
+- Choose one approach per connector: set and clear the end-user security context on a connection, or supply it through a provider. Do not use both approaches with the same connector. Use separate connectors if your application needs both.
+- Both approaches require a database service that supports Deep Data Security and a TLS connection.
+- When using a provider, register it before opening connections. Do not call `SetEndUserSecurityContext` or `ClearEndUserSecurityContext` on those connections.
 
 ## Error codes
 
@@ -115,6 +116,7 @@ With this connector, the driver obtains an end-user security context from the pr
 | `OGD-00400` | The database service does not support Deep Data Security. |
 | `OGD-00401` | The connection does not use TLS. A `TCPS` connection is required. |
 | `OGD-00402` | The end-user security context is invalid. Check for a missing database-access token, an expired token, conflicting identity fields, a lookup key without a username, or an invalid attribute object. |
+| `OGD-00403` | The connector supplied an end-user security context provider, therefore the Set/Clear API is unavailable. |
 
 ## References
 

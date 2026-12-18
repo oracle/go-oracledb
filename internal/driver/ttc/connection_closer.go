@@ -74,7 +74,6 @@ func (c *connection) close(graceful bool) error {
 	ctx, cancel := context.WithTimeout(common.BackgroundContext, _connCloseTimeout)
 	defer cancel()
 
-	// Clear the end-user security context before closing the connection.
 	c.clearEndUserSecurityContext()
 
 	if graceful {

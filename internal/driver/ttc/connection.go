@@ -65,6 +65,8 @@ type connection struct {
 	shelf   *ttiShelf[driverCommon.MessageType]
 	sessCtx *driverCommon.SessionContext
 	ns      driverCommon.NetworkSession
+	// securityContextSupport holds DDS support negotiated for this connection.
+	securityContextSupport securityContextSupport
 	// _requestStartCallbacks contains callbacks run when the connection is
 	// borrowed from the pool (ResetSession).
 	_requestStartCallbacks []*requestBoundaryCallback
@@ -115,8 +117,10 @@ func newConnection(
 			return nil, err
 		}
 	}
-	conn.shelf._endUserSecCtxManager = newEndUserSecCtxManager(conn)
 
+	if err := conn.initializeSecurityContextSupport(); err != nil {
+		return nil, err
+	}
 	return conn, nil
 }
 

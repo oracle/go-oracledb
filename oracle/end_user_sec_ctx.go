@@ -36,43 +36,15 @@
 ** SOFTWARE.
  */
 
-package sql
+package oracle
 
-import ojson "github.com/oracle/go-oracledb/v26/oracle/datatype/json"
+import "github.com/oracle/go-oracledb/v26/internal/common"
 
 // NamedEndUser identifies a locally managed end user by user name and optional
 // context lookup key.
-type NamedEndUser struct {
-	// Username is the name of the locally managed end user created in the database.
-	Username string
-	// LookupKey is unique string provided by the application user. It enables different
-	// sessions for the same local database user with the same data roles, and does not need
-	//  to be tied to a single end user.
-	LookupKey string
-}
+type NamedEndUser = common.NamedEndUser
 
 // EndUserSecurityContext supplies the identity, data roles, and end-user context
 // attributes for a database operation. It represents an IAM-managed identity or
 // a locally managed identity. A database-access token is required.
-type EndUserSecurityContext struct {
-	// DatabaseAccessToken authorizes the application to access Oracle Database.
-	DatabaseAccessToken string
-	// EndUserToken is the optional IAM-issued access token for the end user.
-	EndUserToken string
-	// NamedUser identifies a locally managed end user by user name.
-	NamedUser NamedEndUser
-	// DataRoles lists additional data roles to request.
-	DataRoles []string
-	// Attributes associates each schema.context_name END USER CONTEXT
-	// with application-defined attribute values that conform to its JSON schema.
-	Attributes map[string]ojson.JSONObject
-}
-
-// DeepDataSecurity configures the end-user security context for database operations.
-type DeepDataSecurity interface {
-	// SetEndUserSecurityContext sets the end-user security context.
-	SetEndUserSecurityContext(context EndUserSecurityContext) error
-
-	// ClearEndUserSecurityContext clears the end-user security context.
-	ClearEndUserSecurityContext()
-}
+type EndUserSecurityContext = common.EndUserSecurityContext

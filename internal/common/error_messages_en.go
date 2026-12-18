@@ -692,6 +692,7 @@ func initMessagesEn() {
 	message.SetString(language.English, string(oracleErrors.DeepDataSecurityNotSupported), "database does not support Deep Data Security")
 	message.SetString(language.English, string(oracleErrors.DeepDataSecurityRequiresTLS), "Deep Data Security requires a TLS connection")
 	message.SetString(language.English, string(oracleErrors.InvalidEndUserSecurityContext), "invalid end-user security context")
+	message.SetString(language.English, string(oracleErrors.EndUserSecurityContextProviderRegistered), "the connector supplied an end-user security context provider")
 	// Document: No
 	// Cause:    The driver performed an invalid operation on an internal buffer.
 	// Action:   Enable FINEST logging to see the failing buffer operation.

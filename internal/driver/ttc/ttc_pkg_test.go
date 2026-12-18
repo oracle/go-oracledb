@@ -79,15 +79,10 @@ var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
 
 var testCases = []oracleTest.CategorizedTestCase{
-	{Name: "TestDDSHashNegotiation", Categories: "unitary", Exclusive: false, Fn: TestDDSHashNegotiation},
-	{Name: "TestDDSHashVectors", Categories: "unitary", Exclusive: false, Fn: TestDDSHashVectors},
-	{Name: "TestDDSHashRoundTrips", Categories: "unitary", Exclusive: false, Fn: TestDDSHashRoundTrips},
-	{Name: "TestDDSSecurityContextValidation", Categories: "unitary", Exclusive: false, Fn: TestDDSSecurityContextValidation},
-	{Name: "TestDDSProviderAndReset", Categories: "unitary", Exclusive: false, Fn: TestDDSProviderAndReset},
-	{Name: "TestDDSOrdering", Categories: "unitary", Exclusive: false, Fn: TestDDSOrdering},
-	{Name: "TestDDSExecution", Categories: "unitary", Exclusive: false, Fn: TestDDSExecution},
-	{Name: "TestDDSPayload", Categories: "unitary", Exclusive: false, Fn: TestDDSPayload},
-	{Name: "TestDDSOXSCTXWire", Categories: "unitary", Exclusive: false, Fn: TestDDSOXSCTXWire},
+	{Name: "TestSecurityContextRejectsUnsupportedConnections", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextRejectsUnsupportedConnections},
+	{Name: "TestSecurityContextHashNegotiation", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashNegotiation},
+	{Name: "TestSecurityContextHashCalculation", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashCalculation},
+	{Name: "TestSecurityContextHashInclusion", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashInclusion},
 	{Name: "TestCheckNamedValueAcceptsNativeTypes", Categories: "unitary", Exclusive: false, Fn: TestCheckNamedValueAcceptsNativeTypes},
 	{Name: "TestUnmarshalVectorColumn", Categories: "unitary", Exclusive: false, Fn: TestUnmarshalVectorColumn},
 	{Name: "TestPrepareVectorBinds", Categories: "unitary", Exclusive: false, Fn: TestPrepareVectorBinds},
@@ -194,7 +189,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestMarshalSequenceNumber", Categories: "unitary", Exclusive: false, Fn: TestMarshalSequenceNumber},
 	{Name: "TestMarshalSequenceNumberRotation", Categories: "unitary", Exclusive: false, Fn: TestMarshalSequenceNumberRotation},
 	{Name: "TestMarshalTokenNumber", Categories: "unitary", Exclusive: false, Fn: TestMarshalTokenNumber},
-	{Name: "TestPiggybackStreamer", Categories: "unitary", Exclusive: false, Fn: TestPiggybackStreamer},
 	{Name: "TestMessageStreamer_Flush", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_Flush},
 	{Name: "TestMessageStreamer_QueueOverflow", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_QueueOverflow},
 	{Name: "TestMessageStreamer_NullPull", Categories: "unitary", Exclusive: false, Fn: TestMessageStreamer_NullPull},
