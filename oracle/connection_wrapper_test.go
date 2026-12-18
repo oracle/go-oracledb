@@ -108,6 +108,14 @@ func (*sessionlessTransactionTestConn) ClearPrepareForSessionlessResumeOperation
 // GetRows implements the wrapper interface; REF CURSOR fetching is unused here.
 func (*sessionlessTransactionTestConn) GetRows(context.Context, driver.Rows) error { return nil }
 
+// SetEndUserSecurityContext implements the wrapper interface.
+func (*sessionlessTransactionTestConn) SetEndUserSecurityContext(EndUserSecurityContext) error {
+	return nil
+}
+
+// ClearEndUserSecurityContext implements the wrapper interface.
+func (*sessionlessTransactionTestConn) ClearEndUserSecurityContext() error { return nil }
+
 // Prepare reports that statements are unsupported by the fake connection.
 func (*sessionlessTransactionTestConn) Prepare(string) (driver.Stmt, error) {
 	return nil, driver.ErrSkip
