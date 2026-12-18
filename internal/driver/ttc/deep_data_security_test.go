@@ -116,6 +116,54 @@ func TestSecurityContextSetAndClearRestoresStreamer(t *testing.T) {
 	}
 }
 
+// TestSecurityContextPoolReturnCleansUpSelection verifies that returning a connection removes its selected context.
+// set by SetEndUserSecurityContext.
+func TestSecurityContextPoolReturnCleansUpSelection(t *testing.T) {
+	t.Parallel()
+	// select a context on a connection without an application provider
+	conn, _ := newSecurityContextTestConnection(t, true, true, nil)
+	original := conn.shelf.GetMessageStreamer()
+	securityContext := common.EndUserSecurityContext{DatabaseAccessToken: "db", NamedUser: common.NamedEndUser{Username: "user"}}
+	if err := conn.SetEndUserSecurityContext(securityContext); err != nil {
+		t.Fatalf("Set failed: %v", err)
+	}
+	streamer := conn.shelf.GetMessageStreamer().(*securityContextStreamer)
+	provider := streamer.provider.(*internalProvider)
+	if streamer.freshOxsctxMsg == nil || streamer.outgoingMessages.Len() != 1 {
+		t.Fatal("Set did not queue the security context")
+	}
+
+	// returning the connection removes the selected context and its pending message
+	if !conn.IsValid() {
+		t.Fatal("connection was rejected by the pool")
+	}
+	if conn.shelf.GetMessageStreamer() != original {
+		t.Fatal("pool return did not restore the original streamer")
+	}
+	if !reflect.DeepEqual(provider.selected, common.EndUserSecurityContext{}) || streamer.freshOxsctxMsg != nil || streamer.outgoingMessages.Len() != 0 {
+		t.Fatal("pool return did not clear the selected context and pending message")
+	}
+}
+
+// TestSecurityContextPoolReturnPreservesProvider verifies that pool return keeps an application provider installed.
+func TestSecurityContextPoolReturnPreservesProvider(t *testing.T) {
+	t.Parallel()
+	// create a connection using an application provider
+	provider := &testSecurityContextProvider{}
+	conn, streamer := newSecurityContextTestConnection(t, true, true, provider)
+	if streamer == nil {
+		t.Fatal("connection did not install the provider")
+	}
+
+	// returning the connection must preserve the provider for the next borrower
+	if !conn.IsValid() {
+		t.Fatal("connection was rejected by the pool")
+	}
+	if conn.shelf.GetMessageStreamer() != streamer || streamer.provider != provider {
+		t.Fatal("pool return removed the application provider")
+	}
+}
+
 // TestSecurityContextRejectsUnsupportedConnections checks that DDS requires server support and TLS.
 func TestSecurityContextRejectsUnsupportedConnections(t *testing.T) {
 	t.Parallel()
