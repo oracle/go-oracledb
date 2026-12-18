@@ -53,6 +53,58 @@ import (
 	"github.com/oracle/go-oracledb/v26/internal/common"
 )
 
+func TestDriver_DemoWithDifferentDSNs(t *testing.T) {
+	if TestingConfig == nil {
+		t.Skip("No database configuration available")
+	}
+	dsn := fmt.Sprintf(`(DESCRIPTION_LIST=
+		          (LOAD_BALANCE=off)
+	             (FAILOVER=on)
+	             (DESCRIPTION=
+		               (CONNECT_TIMEOUT=50)
+	                  (RETRY_COUNT=2)
+	                  (ADDRESS_LIST=
+		                   (LOAD_BALANCE=on)
+	                      (ADDRESS=(PROTOCOL=%[1]s)(HOST=%[2]s)(PORT=%[5]d))
+                      )
+	                  (CONNECT_DATA=(SERVICE_NAME=orders.example.com))
+                      (SECURITY=(SSL_SERVER_DN_MATCH=yes)(SSL_SERVER_CERT_DN="CN=orders-primary, OU=DB"))
+                 )
+                 (DESCRIPTION=
+                      (CONNECT_TIMEOUT=300)
+	                  (RETRY_COUNT=0)
+                      (ADDRESS=(PROTOCOL=%[1]s)(HOST=%[2]s)(PORT=%[4]d))
+	                  (CONNECT_DATA=(SERVICE_NAME=%[3]s))
+                 )
+               )`, TestingConfig.Database.Protocol,
+		TestingConfig.Database.Host, TestingConfig.Database.ServiceName,
+		TestingConfig.Database.Port, TestingConfig.Database.Port+1)
+
+
+	config := NewOracleDriverConfig()
+	config.ConnectDescriptor = dsn
+	config.Credentials.User = TestingConfig.Credentials.Username
+	config.Credentials.Password = TestingConfig.Credentials.Password
+	config.Credentials.LogonMode = TestingConfig.Credentials.LogonMode
+	config.ConnectionProperties.ServiceName = "That's a wrong one"
+
+	connector, err := NewOracleConnector(config)
+	if err != nil {
+		t.Fatalf("creating connector: %v", err)
+	}
+	db := sql.OpenDB(connector)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("closing database: %v", err)
+		}
+	})
+
+	err = db.Ping()
+	if err != nil {
+		t.Fatalf("pinging database: %v", err)
+	}
+}
+
 // TestDriver_ConfigurationConnectsWithDifferentDSNs verifies remote
 // connectivity through both EZConnect and TNS descriptor input while using
 // the same credentials and connection configuration.

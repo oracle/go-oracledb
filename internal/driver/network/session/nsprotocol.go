@@ -558,9 +558,9 @@ func (ns *networkSession) handleResend(ctx context.Context, p *resendPacket, con
 }
 func (ns *networkSession) connect(ctx context.Context, address transport.Address, request connectRequest) error {
 	var err error
-
-	common.OdlT("NS").Info("connect", "address", address.String(), "request", request.String())
-
+	if common.OdlT("NS").Enabled(context.Background(), common.OlDebug) {
+		common.OdlT("NS").Debug("connect", "address", address.String(), "request", request.String())
+	}
 	err = ns.transportConnect(ctx, address)
 	if err != nil {
 		return err
