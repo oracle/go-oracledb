@@ -52,6 +52,7 @@ import (
 	"testing"
 	"time"
 
+	internalCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleTest "github.com/oracle/go-oracledb/v26/internal/tests"
 )
@@ -629,7 +630,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestConnectionInitializeRequestBoundaryCallbacksQueuesInitialBegin", Categories: "unitary", Exclusive: false, Fn: TestConnectionInitializeRequestBoundaryCallbacksQueuesInitialBegin},
 	{Name: "TestConnectionValidator_RollsBackActiveTransaction", Categories: "unitary", Exclusive: false, Fn: TestConnectionValidator_RollsBackActiveTransaction},
 	{Name: "TestConnectionValidator_RollbackFailureInvalidatesConnection", Categories: "unitary", Exclusive: false, Fn: TestConnectionValidator_RollbackFailureInvalidatesConnection},
-	{Name: "TestConnectionResetter_ResetPreservesStatements", Categories: "unitary", Exclusive: false, Fn: TestConnectionResetter_ResetPreservesStatements},
+	{Name: "TestConnectionResetter_ResetPreservesStatements", Categories: "unitary", Exclusive: false, Fn: TestConnectionResetter_Reset},
 	{Name: "TestConnectionResetSessionPushesRequestBegin", Categories: "unitary", Exclusive: false, Fn: TestConnectionResetSessionPushesRequestBegin},
 	{Name: "TestNewRequestBoundaryCallbacksCreatesEmptyLists", Categories: "unitary", Exclusive: false, Fn: TestNewRequestBoundaryCallbacksCreatesEmptyLists},
 	{Name: "TestRequestCallbacksAppend", Categories: "unitary", Exclusive: false, Fn: TestRequestCallbacksAppend},
@@ -750,6 +751,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTTIoac_UnmarshalNormalizesDateAndTimestampTZLength", Categories: "unitary", Exclusive: false, Fn: TestTTIoac_UnmarshalNormalizesDateAndTimestampTZLength},
 	{Name: "TestTTIoac_UnmarshalNormalizesNumberLength", Categories: "unitary", Exclusive: false, Fn: TestTTIoac_UnmarshalNormalizesNumberLength},
 	{Name: "TestTTIrxd_MarshalTo_PreparedBindValue", Categories: "unitary", Exclusive: false, Fn: TestTTIrxd_MarshalTo_PreparedBindValue},
+	{Name: "TestTTIShelf_StatementDrain", Categories: "unitary", Exclusive: false, Fn: TestTTIShelf_StatementDrain},
 }
 
 // ArrayBasedDataBuffer is an implementation of DataBuffer for testing purposes.
@@ -1003,6 +1005,7 @@ type mockFactory struct {
 	funcType            common.FunctionType
 	returnMsg           common.Message[common.MessageType]
 	returnErr           error
+	logger              *internalCommon.OracleLogger
 }
 
 func (m *mockFactory) GetMessage(msgType common.MessageType) (common.Message[common.MessageType], error) {
@@ -1271,6 +1274,7 @@ func newTestConnection(
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
 	shelf.registerCancelExecution(conn.cancelCurrentExecution)
+	conn._logger = &internalCommon.Odl
 	return conn
 }
 
@@ -1325,4 +1329,17 @@ type mockAuthenticator struct {
 func (m *mockAuthenticator) Authenticate(ctx context.Context) error {
 	m.authenticateCalled = true
 	return m.err
+}
+
+func createTestFactory(pv int8,
+	mr *Registry[common.MessageType],
+	fr *Registry[functionRegistryKey]) Factory {
+	var factory = &SimpleFactory{
+		ttcVersion:   pv,
+		codecFactory: NewCodecFactoryForProtocol(pv),
+		msgregistry:  mr,
+		funcregistry: fr,
+	}
+	factory.logger = internalCommon.OdlT("testFactory")
+	return factory
 }

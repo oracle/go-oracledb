@@ -24,7 +24,6 @@ package converters
 
 import (
 	"encoding/base64"
-	"encoding/binary"
 	"fmt"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
@@ -124,11 +123,15 @@ func DecodeRowidDef(data []byte) (string, error) {
 		return "", common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil,
 			"ROWID", "Decode", driverCommon.ReasonInvalidLength, rowidDefComponentLength)
 	}
-
-	var rba = binary.BigEndian.Uint32(data[rowidDefRbaFieldOffset:rowidDefRbaFieldLength])
-	var partitionID = binary.BigEndian.Uint16(data[rowidDefPartitionIdFieldOffset : rowidDefPartitionIdFieldOffset+rowidDefPartitionIdFieldLength])
-	var blockNumber = binary.BigEndian.Uint32(data[rowidDefBlockNumberFieldOffset : rowidDefBlockNumberFieldOffset+rowidDefBlockNumberFieldLength])
-	var slotNumber = binary.BigEndian.Uint16(data[rowidDefSlotNumberFieldOffset : rowidDefSlotNumberFieldLength+rowidDefSlotNumberFieldOffset])
+	reader := driverCommon.NewReadBuffer(data, driverCommon.BIG_ENDIAN)
+	reader.Seek(rowidDefRbaFieldOffset)
+	var rba, _ = reader.ReadUB4()
+	reader.Seek(rowidDefPartitionIdFieldOffset)
+	var partitionID, _ = reader.ReadUB2()
+	reader.Seek(rowidDefBlockNumberFieldOffset)
+	var blockNumber, _ = reader.ReadUB4()
+	reader.Seek(rowidDefSlotNumberFieldOffset)
+	var slotNumber, _ = reader.ReadUB2()
 
 	result := make([]byte, 0, 18)
 	result = appendKgrd42b(result, uint64(rba), 6)
@@ -165,10 +168,18 @@ func DecodeUrowid(data []byte) (string, error) {
 				"UROWID", "Decode", driverCommon.ReasonInvalidLength, urowidComponentLength)
 		}
 
-		objectNumber := binary.BigEndian.Uint32(data[urowidObjectFieldOffset : urowidObjectFieldOffset+urowidObjectFieldLength])
-		fileNumber := binary.BigEndian.Uint16(data[urowidFileFieldOffset : urowidFileFieldOffset+urowidFileFieldLength])
-		blockNumber := binary.BigEndian.Uint32(data[urowidBlockFieldOffset : urowidBlockFieldOffset+urowidBlockFieldLength])
-		slotNumber := binary.BigEndian.Uint16(data[urowidSlotFieldOffset : urowidSlotFieldOffset+urowidSlotFieldLength])
+		reader := driverCommon.NewReadBuffer(data, driverCommon.BIG_ENDIAN)
+		reader.Seek(urowidObjectFieldOffset)
+		objectNumber, _ := reader.ReadUB4()
+
+		reader.Seek(urowidFileFieldOffset)
+		fileNumber, _ := reader.ReadUB2()
+
+		reader.Seek(urowidBlockFieldOffset)
+		blockNumber, _ := reader.ReadUB4()
+
+		reader.Seek(urowidSlotFieldOffset)
+		slotNumber, _ := reader.ReadUB2()
 
 		// uses the restricted hexadecimal form when the object number is zero.
 		if objectNumber == 0 {

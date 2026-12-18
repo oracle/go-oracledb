@@ -40,38 +40,11 @@ package common
 
 import (
 	"crypto/rand"
-	"encoding/binary"
+	"encoding/base64"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 )
-
-// StripSpacesOutsideQuotes removes ASCII spaces that appear outside of double-quoted
-// strings. Spaces inside quotes are preserved.
-//
-// Example:
-//
-//	input:  host = "my host"  :1521
-//	output: host="my host":1521
-func StripSpacesOutsideQuotes(s string) string {
-	var result strings.Builder
-	inQuotes := false
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if ch == '"' {
-			inQuotes = !inQuotes
-			result.WriteByte(ch)
-			continue
-		}
-		if ch == ' ' && !inQuotes {
-			// skip spaces outside quotes
-			continue
-		}
-		result.WriteByte(ch)
-	}
-	return result.String()
-}
 
 // StringToB1Array converts a string into a B1 array.
 // The given string is taken as unicode string. The string
@@ -170,12 +143,6 @@ func GetTimeZoneBytes() []byte {
 	return _tzBytes
 }
 
-// GenerateRandomBytes fills the provided byte slice with cryptographically secure random bytes.
-func GenerateRandomBytes(bytes []byte) error {
-	_, err := rand.Read(bytes)
-	return err
-}
-
 // NibbleToHex nibble To hex.
 // This will take a nibble (4 low bits of the byte passed) and convert it into
 // the Hex value. If the value of nibble is greater than 4 bits, the
@@ -223,52 +190,33 @@ func ToBinArray(hexStr string) []byte {
 	return bArray
 }
 
-// B1ArrayWriter Simple B1Array writer
-// the underlying can grow when necessary
-type B1ArrayWriter struct {
-	index int     // current index within the array
-	data  B1Array // actual data.
+// GenUUID generates a UUID.
+// same as GenRandomString(16)
+// return a base64 16 characters long random string
+func GenUUID() string {
+	return GenRandomString(16)
 }
 
-// ensure grows the writer capacity if needed to accommodate size bytes.
-// parameters:
-//   - size : requried size.
-func (w *B1ArrayWriter) ensure(size int) {
-	end := w.index + size
-	if end >= len(w.data) {
-		w.data = append(w.data, make(B1Array, end-len(w.data))...)
-	}
-}
-
-// PutUint8 puts an uint at the current position of the underlying buffer
-// arguments:
+// GenRandomString generates a random base64 character string with a given length
+// parameter:
 //
-//	num the uint to be written
-func (w *B1ArrayWriter) PutUint8(num uint8) {
-	w.ensure(1)
-	w.data[w.index] = num
-	w.index += 1
-
+//	count : random string length
+//
+// returns:
+//   - the random string
+func GenRandomString(count int) string {
+	buf := GenerateRandomBytes(count)
+	return base64.StdEncoding.EncodeToString(buf)
 }
 
-func (w *B1ArrayWriter) PutUint16(num uint16) {
-	w.ensure(2)
-	binary.BigEndian.PutUint16(w.data[w.index:], num)
-	w.index += 2
-
-}
-func (w *B1ArrayWriter) PutUint32(num uint32) {
-	w.ensure(4)
-	binary.BigEndian.PutUint32(w.data[w.index:], num)
-	w.index += 4
-
-}
-func (w *B1ArrayWriter) PutUint64(num uint64) {
-	w.ensure(8)
-	binary.BigEndian.PutUint64(w.data[w.index:], num)
-	w.index += 8
-
-}
-func NewB1ArrayWriter(array B1Array) B1ArrayWriter {
-	return B1ArrayWriter{index: 0, data: array}
+// GenerateRandomBytes creates byte slice with cryptographically secure random bytes.
+//
+//	Parameters :
+//	   size : the size of the returned slice.
+//	Returns:
+//	   A slice filled of random bytes.
+func GenerateRandomBytes(size int) []byte {
+	kb := make([]byte, size)
+	rand.Read(kb)
+	return kb
 }

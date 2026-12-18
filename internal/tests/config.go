@@ -68,6 +68,7 @@ type TestConfig struct {
 		ServerType     string `json:",omitempty"`
 		HTTPSProxy     string `json:",omitempty"`
 		HTTPSProxyPort int16  `json:",omitempty"`
+		DrcpPoolName   string `json:",omitempty"`
 	}
 
 	Credentials struct {
@@ -113,6 +114,8 @@ func (t *TestConfig) Clone() *TestConfig {
 	newOne.Database.HTTPSProxy = t.Database.HTTPSProxy
 	newOne.Database.HTTPSProxyPort = t.Database.HTTPSProxyPort
 
+	newOne.Database.DrcpPoolName = t.Database.DrcpPoolName
+
 	newOne.Credentials.Username = t.Credentials.Username
 	newOne.Credentials.Password = t.Credentials.Password
 	newOne.Credentials.LogonMode = t.Credentials.LogonMode
@@ -142,7 +145,7 @@ func (t *TestConfig) MergeWith(from *TestConfig) {
 	assignStringIfNeeded(&(t.Database.Protocol), from.Database.Protocol)
 	assignStringIfNeeded(&(t.Database.HTTPSProxy), from.Database.HTTPSProxy)
 	assignIntIfNeeded(&(t.Database.HTTPSProxyPort), from.Database.HTTPSProxyPort)
-
+	assignStringIfNeeded(&(t.Database.DrcpPoolName), from.Database.DrcpPoolName)
 	assignStringIfNeeded(&(t.Credentials.Username), from.Credentials.Username)
 	assignStringIfNeeded(&(t.Credentials.Password), from.Credentials.Password)
 	assignStringIfNeeded(&(t.Credentials.LogonMode), from.Credentials.LogonMode)
@@ -197,7 +200,7 @@ func (t *TestConfig) GetConnectionStringWithProperties(properties map[string]str
 	}
 
 	if len(t.Database.ServerType) > 0 {
-		resC.WriteString(fmt.Sprintf("(server=%s)", t.Database.ServerType))
+		resC.WriteString(fmt.Sprintf("(SERVER=%s)", t.Database.ServerType))
 	}
 
 	resC.WriteString(")")
@@ -219,11 +222,10 @@ func (t *TestConfig) GetConnectionStringWithProperties(properties map[string]str
 		}
 		resC.WriteString(")")
 	}
-
 	resC.WriteString(")")
 
 	if len(t.Credentials.LogonMode) > 0 {
-		resC.WriteString(fmt.Sprintf("?oracle.go.Credentials.logonMode=%s", t.Credentials.LogonMode))
+		resC.WriteString(fmt.Sprintf("?oracle.go.Credentials.logon_mode=%s", t.Credentials.LogonMode))
 	}
 	return resC.String()
 }

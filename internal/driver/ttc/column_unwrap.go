@@ -299,12 +299,12 @@ func unwrapRowidDefColumn(ctx context.Context, mar driverCommon.Marshaller, env 
 		return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 	}
 	var payload driverCommon.B1Array
+
 	if defLength > 0 {
 
 		payload = make(driverCommon.B1Array, 13) // enough to store definition, see below
 
-		writer := driverCommon.NewB1ArrayWriter(payload)
-
+		writer := driverCommon.NewGrowableWriteBuffer(driverCommon.BIG_ENDIAN)
 		rba, err := mar.UnmarshalUB4(ctx)
 		if err != nil {
 			common.Odl.Warn("unwrapRowidDefColumn: failed to read riddef RBA",
@@ -312,7 +312,7 @@ func unwrapRowidDefColumn(ctx context.Context, mar driverCommon.Marshaller, env 
 			return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 
 		}
-		writer.PutUint32(uint32(rba))
+		writer.WriteUB4(rba)
 
 		partitionID, err := mar.UnmarshalUB2(ctx)
 		if err != nil {
@@ -321,7 +321,7 @@ func unwrapRowidDefColumn(ctx context.Context, mar driverCommon.Marshaller, env 
 			return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 
 		}
-		writer.PutUint16(uint16(partitionID))
+		writer.WriteUB2(partitionID)
 
 		tableID, err := mar.UnmarshalUB1(ctx)
 		if err != nil {
@@ -331,7 +331,7 @@ func unwrapRowidDefColumn(ctx context.Context, mar driverCommon.Marshaller, env 
 
 		}
 
-		writer.PutUint8(uint8(tableID))
+		writer.WriteUB1(tableID)
 
 		blockNumber, err := mar.UnmarshalUB4(ctx)
 		if err != nil {
@@ -340,7 +340,7 @@ func unwrapRowidDefColumn(ctx context.Context, mar driverCommon.Marshaller, env 
 			return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 
 		}
-		writer.PutUint32(uint32(blockNumber))
+		writer.WriteUB4(blockNumber)
 
 		slotNumber, err := mar.UnmarshalUB2(ctx)
 		if err != nil {
@@ -349,11 +349,14 @@ func unwrapRowidDefColumn(ctx context.Context, mar driverCommon.Marshaller, env 
 			return columnPayload{}, common.NewOracleError(oracleErrors.FailUnmarshal, err, TTCMsgTypeDescription[TTIRXD])
 
 		}
-		writer.PutUint16(uint16(slotNumber))
+		writer.WriteUB2(slotNumber)
+
+		payload = writer.Bytes()
 
 	}
 	common.Odl.Finest("RXD Unwrap: ROWID def column data decoded",
 		"col", env.index, "length", defLength, "data", payload)
+
 	return byteColumnPayload(payload), nil
 }
 
