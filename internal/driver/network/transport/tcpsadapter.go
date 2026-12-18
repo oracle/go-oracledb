@@ -46,12 +46,15 @@ import (
 	"encoding/asn1"
 	"encoding/pem"
 	"net"
+	"os"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
+
+const useDefaultTLSGroupsEnv = "ORACLE_GO_DRIVER_USE_DEFAULT_TLS_GROUPS"
 
 // nttcps represents a TCPS network transport adapter
 type nttcps struct {
@@ -105,8 +108,12 @@ func (nt *nttcps) Connect(ctx context.Context, address Address) error {
 		Certificates:       certs,
 		RootCAs:            nt.rootCAs,
 		InsecureSkipVerify: true,
+	}
+	// Leave CurvePreferences unset when requested so crypto/tls defaults and
+	// its GODEBUG controls can determine the supported key exchange groups.
+	if !strings.EqualFold(os.Getenv(useDefaultTLSGroupsEnv), "true") {
 		// CurvePreferences is an allowlist; crypto/tls applies its own preference order.
-		CurvePreferences: []tls.CurveID{
+		nt.config.CurvePreferences = []tls.CurveID{
 			tls.MLKEM1024,
 			tls.X25519MLKEM768,
 			tls.SecP256r1MLKEM768,
@@ -115,7 +122,7 @@ func (nt *nttcps) Connect(ctx context.Context, address Address) error {
 			tls.CurveP521,
 			tls.X25519,
 			tls.CurveP256,
-		},
+		}
 	}
 
 	// Verify server certificate and do DN match
