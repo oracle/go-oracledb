@@ -155,7 +155,7 @@ func TestConnectorRegisterProviderMakesProviderAvailableToConnectionFactory(t *t
 		func(ctx context.Context, option *naming.ConnectionOption, connectionID string) (driverCommon.NetworkSession, error) {
 			return ns, nil
 		},
-		func(drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
+		func(_ string, drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
 			registered, err := providerRegistry.Get(reflect.TypeOf(provider))
 			if err != nil {
 				return nil, err
@@ -200,7 +200,7 @@ func TestConnectorConnectDisconnectsNetworkSessionWhenInstantiatorFails(t *testi
 		func(ctx context.Context, option *naming.ConnectionOption, connectionID string) (driverCommon.NetworkSession, error) {
 			return ns, nil
 		},
-		func(drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
+		func(_ string, drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
 			if connectedNS != ns {
 				t.Fatalf("got network session %p, want %p", connectedNS, ns)
 			}
@@ -239,7 +239,7 @@ func TestConnectorConnectDisconnectsNetworkSessionWhenGetConnectionFails(t *test
 		func(ctx context.Context, option *naming.ConnectionOption, connectionID string) (driverCommon.NetworkSession, error) {
 			return ns, nil
 		},
-		func(drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
+		func(_ string, drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
 			if connectedNS != ns {
 				t.Fatalf("got network session %p, want %p", connectedNS, ns)
 			}
@@ -272,7 +272,7 @@ func TestConnectorConnectLeavesNetworkSessionOpenAfterSuccess(t *testing.T) {
 		func(ctx context.Context, option *naming.ConnectionOption, connectionID string) (driverCommon.NetworkSession, error) {
 			return ns, nil
 		},
-		func(drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
+		func(_ string, drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
 			assertNoTokenProviderRegistered(t, providerRegistry)
 			return mockConnectorConnectionInstantiator{conn: mockConnectorDriverConn{}}, nil
 		},
@@ -307,7 +307,7 @@ func TestConnectorConnectDoesNotReturnStaleAttemptErrorAfterLaterSuccess(t *test
 			}
 			return ns, nil
 		},
-		func(drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
+		func(_ string, drvConfig *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], _ bool) (driverCommon.ConnectionInstantiator, error) {
 			if connectedNS != ns {
 				t.Fatalf("got network session %p, want %p", connectedNS, ns)
 			}
@@ -345,14 +345,19 @@ func TestConnectorConnectFallsBackOnTTIRENEG(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ns := &mockConnectorNetworkSession{}
 			factoryCalls := 0
+			var wantUUID, wantDescriptor string
 			connector, err := newOracleConnector(
 				newConnectorTestConfig(t),
 				NewOracleDriverConfig(),
-				func(context.Context, *naming.ConnectionOption, string) (driverCommon.NetworkSession, error) {
+				func(_ context.Context, option *naming.ConnectionOption, uuid string) (driverCommon.NetworkSession, error) {
+					wantUUID, wantDescriptor = uuid, option.ConnectString
 					return ns, nil
 				},
-				func(_ *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, _ common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
+				func(uuid string, config *oracleconfig.OracleDriverConfig, connectedNS driverCommon.NetworkSession, _ common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
 					factoryCalls++
+					if uuid != wantUUID || config.ConnectDescriptor != wantDescriptor {
+						t.Fatalf("factory call %d lost the session UUID or selected descriptor", factoryCalls)
+					}
 					if connectedNS != ns {
 						t.Fatal("fallback must reuse the original network session")
 					}
@@ -399,7 +404,7 @@ func TestConnectionInstantiatorSelection(t *testing.T) {
 			cfg.Credentials.Password = "password"
 			cfg.DriverProperties.TTIInitOptimizationEnabled = tc.enabled
 			ns := &mockConnectorNetworkSession{fastAuth: tc.fastAuth}
-			instantiator, err := internalDriver.GetConnectionInstantiator(cfg, ns, nil, tc.proPending)
+			instantiator, err := internalDriver.GetConnectionInstantiator("test-uuid", cfg, ns, nil, tc.proPending)
 			if err != nil {
 				t.Fatalf("select instantiator: %v", err)
 			}

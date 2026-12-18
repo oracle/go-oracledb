@@ -42,22 +42,23 @@ import (
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
+	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 )
 
 // connectionNegotiatorCommon provides resource creation and client configuration
 // shared by normal and TTIINIT negotiation for one connection.
 type connectionNegotiatorCommon struct {
-	_dataBuffer           driverCommon.DataBuffer
-	_connectionProperties driverCommon.DriverProperties
+	_dataBuffer   driverCommon.DataBuffer
+	_driverConfig *oracleconfig.OracleDriverConfig
 }
 
 // initializeNegotiationResources creates the shelf, session context, marshallers,
 // streamer, and initial message factory without exchanging negotiation messages.
 func (shared *connectionNegotiatorCommon) initializeNegotiationResources() (*ttiShelf[driverCommon.MessageType], *driverCommon.SessionContext, *MessageStreamer, driverCommon.Factory) {
 	common.Odl.Fine("connectionNegotiator: Negotiation start")
-	// 1. Create Shelf & Session Context and install connection properties
+	// 1. Create Shelf & Session Context and install the driver configuration
 	shelf, sessCtx := _createShelfAndSessionContext()
-	shelf.UpdateConnectionProperties(shared._connectionProperties)
+	shelf.UpdateDriverConfig(shared._driverConfig)
 
 	// 2. Fetch new Marshaller & TTC Msg Streamer
 	marshallerFactory := _createMarshallerFactory(shared._dataBuffer, shelf)
@@ -158,9 +159,10 @@ func _createMarshallerFactory(
 	universal := NewMarshalEngine(buf, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
 	common.Odl.Fine("connectionNegotiator: Creating TTC Marshaller")
 
-	if props := shelf.GetConnectionProperties(); props != nil {
-		native.setDefaultLobPrefetchSize(int64(props.GetDefaultLobPrefetchSize()))
-		universal.setDefaultLobPrefetchSize(int64(props.GetDefaultLobPrefetchSize()))
+	if config := shelf.GetDriverConfig(); config != nil {
+		size := int64(config.DriverProperties.GetDefaultLobPrefetchSize())
+		native.setDefaultLobPrefetchSize(size)
+		universal.setDefaultLobPrefetchSize(size)
 	}
 	factory := NewMarshallerFactory(universal)
 	factory.RegisterMarshaller(native, TTIPRO, TTIDTY, TTIINIT)

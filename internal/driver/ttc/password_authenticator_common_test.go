@@ -62,18 +62,26 @@ func TestPasswordAuthenticator_doOAuth_Golden(t *testing.T) {
 		{"literal brackets", `"username_test[HR]"`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testPasswordAuthenticatorOAuthPacket(t, tc.login, tc.client)
+			testPasswordAuthenticatorOAuthPacket(t, tc.login, tc.client, "", "")
+		})
+	}
+	for _, tc := range []struct{ name, purity, want string }{
+		{"pooled default", "", "2"},
+		{"pooled new", "NEW", "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testPasswordAuthenticatorOAuthPacket(t, "username_test", "", tc.purity, tc.want)
 		})
 	}
 }
 
 // testPasswordAuthenticatorOAuthPacket checks the OAUTH keys for the supplied login and optional proxy client.
-func testPasswordAuthenticatorOAuthPacket(t *testing.T, login, proxyClient string) {
+func testPasswordAuthenticatorOAuthPacket(t *testing.T, login, proxyClient, purity, wantWirePurity string) {
 	t.Helper()
 	ctx := context.Background()
 
 	// Build oSesskeyRPA input for _doOAuth from the golden payload.
-	osrpaMsg := NewOSesskeyRPA()
+	osrpaMsg := newOSesskeyRPA()
 	rpaBuf := NewArrayDataBuffer(8192)
 	if err := rpaBuf.WriteBytesWithContext(ctx, makeOSesskeyRPAPayload()); err != nil {
 		t.Fatalf("write oSesskeyRPA payload to temp buffer failed: %v", err)
@@ -86,6 +94,13 @@ func testPasswordAuthenticatorOAuthPacket(t *testing.T, login, proxyClient strin
 
 	// Wire up authenticator shelf for oAuth.
 	shelf, _, buf := newAuthTestShelf(1 << 16)
+
+	if wantWirePurity != "" {
+		props := &shelf.GetDriverConfig().ConnectionProperties
+		props.ServerType = "POOLED"
+		props.Drcp.ClassName = "APP"
+		props.Drcp.Purity = purity
+	}
 
 	// Pre-seed incoming wire with: [TTIWRN][TTIRPA][golden oAuth RPA payload]
 	writeAuthWarning(t, ctx, buf, 28002, "ORA-28002: the password will expire within 7 days", 0x05)
@@ -139,6 +154,10 @@ func testPasswordAuthenticatorOAuthPacket(t *testing.T, login, proxyClient strin
 	if proxyClient != "" {
 		expectedKeys["PROXY_CLIENT_NAME"] = false
 	}
+	if wantWirePurity != "" {
+		expectedKeys["AUTH_KPPL_CONN_CLASS"] = false
+		expectedKeys["AUTH_KPPL_PURITY"] = false
+	}
 	for _, pair := range packet.keyValues {
 		key := string(pair.Key)
 		seen, expected := expectedKeys[key]
@@ -149,6 +168,12 @@ func testPasswordAuthenticatorOAuthPacket(t *testing.T, login, proxyClient strin
 			t.Fatalf("OAUTH emitted duplicate key %q", key)
 		}
 		expectedKeys[key] = true
+		if key == "AUTH_KPPL_CONN_CLASS" && string(pair.Value) != "APP" {
+			t.Errorf("DRCP class = %q, want APP", pair.Value)
+		}
+		if key == "AUTH_KPPL_PURITY" && string(pair.Value) != wantWirePurity {
+			t.Errorf("DRCP purity = %q, want %q", pair.Value, wantWirePurity)
+		}
 		if key == "PROXY_CLIENT_NAME" {
 			if string(pair.Value) != proxyClient || pair.Flag != 0 {
 				t.Fatalf("proxy key value = %q, flag = %d; want %q, 0", pair.Value, pair.Flag, proxyClient)

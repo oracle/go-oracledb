@@ -48,15 +48,15 @@ import (
 
 // GetConnectionInstantiator selects the TTC connection path. When serverProPending
 // is true, normal negotiation starts by reading the server's pending TTIPRO.
-func GetConnectionInstantiator(config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
+func GetConnectionInstantiator(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
 	if serverProPending {
-		common.Odl.Fine("Selecting normal TTC instantiator for server-requested renegotiation")
-		return ttc.NewTTCConnectionInstantiator(config, ns, providerRegistry, true)
+		common.OdlT(uuid).Fine("Selecting normal TTC instantiator for server-requested renegotiation")
+		return ttc.NewTTCConnectionInstantiator(uuid, config, ns, providerRegistry, true)
 	}
 	if config.DriverProperties.IsTTIInitOptimizationEnabled() && ns.SupportsFastAuthentication() {
-		common.Odl.Fine("Selecting TTIINIT instantiator")
-		return ttc.NewTTIInitConnectionInstantiator(config, ns, providerRegistry)
+		common.OdlT(uuid).Fine("Selecting TTIINIT instantiator")
+		return ttc.NewTTIInitConnectionInstantiator(uuid, config, ns, providerRegistry)
 	}
-	common.Odl.Fine("Selecting normal TTC instantiator")
-	return ttc.NewTTCConnectionInstantiator(config, ns, providerRegistry, false)
+	common.OdlT(uuid).Fine("Selecting normal TTC instantiator")
+	return ttc.NewTTCConnectionInstantiator(uuid, config, ns, providerRegistry, false)
 }

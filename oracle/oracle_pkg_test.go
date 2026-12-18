@@ -44,6 +44,7 @@ import (
 	"testing"
 
 	oracleTest "github.com/oracle/go-oracledb/v26/internal/tests"
+	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
 func TestMain(m *testing.M) {
@@ -350,7 +351,12 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_TTIInitPassword", Categories: "functional", Exclusive: true, Fn: TestDriver_TTIInitPassword},
 	{Name: "TestDriver_TTIInitOCIToken", Categories: "functional", Exclusive: true, Fn: TestDriver_TTIInitOCIToken},
 	{Name: "TestDriver_TTIInitRenegFallback", Categories: "functional", Exclusive: true, Fn: TestDriver_TTIInitRenegFallback},
-
+	{Name: "TestDriver_DRCP_Basic", Categories: "functional,sanity", Exclusive: false, Fn: TestDriver_DRCP_Basic},
+	{Name: "TestDriver_DRCP_ClassAutoGen", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_ClassAutoGen},
+	{Name: "TestDriver_DRCP_SessionChanged", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_SessionChanged},
+	{Name: "TestDriver_DRCP_SessionChangedBindSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_SessionChangedBindSelect},
+	{Name: "TestDriver_DRCP_SessionChangedPLSQL", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_SessionChangedPLSQL},
+	{Name: "TestDriver_Table_EmptyStringSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_EmptyStringSelect},
 	{Name: "TestDriver_LongSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongSelect},
 	{Name: "TestDriver_LongClobNclobSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongClobNclobSelect},
 	{Name: "TestDriver_LongRawSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongRawSelect},
@@ -375,3 +381,9 @@ type TestingEnvironment = oracleTest.TestingEnvironment
 var DefaultTestConfig *TestConfig
 var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
+
+func isExpectedError(err error, expected oracleErrors.ErrorCode) bool {
+	return (err.(oracleErrors.SQLError).ErrorCode() == string(expected))
+}
+
+const UserRequestCancelErrorCode = "ORA-01013"

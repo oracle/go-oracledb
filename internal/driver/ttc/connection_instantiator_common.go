@@ -53,6 +53,7 @@ import (
 
 // connectionInstantiatorCommon holds the dependencies shared by normal and TTIINIT setup.
 type connectionInstantiatorCommon struct {
+	uuid                string
 	negotiator          Negotiator
 	authenticator       Authenticator
 	ns                  driverCommon.NetworkSession
@@ -63,8 +64,9 @@ type connectionInstantiatorCommon struct {
 }
 
 // newConnectionInstantiatorCommon binds the selected negotiator and authenticator to the network session.
-func newConnectionInstantiatorCommon(config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], negotiator Negotiator, authenticator Authenticator) *connectionInstantiatorCommon {
+func newConnectionInstantiatorCommon(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], negotiator Negotiator, authenticator Authenticator) *connectionInstantiatorCommon {
 	return &connectionInstantiatorCommon{
+		uuid:                uuid,
 		ns:                  ns,
 		driverConfig:        config,
 		newConnectionFunc:   newConnection,
@@ -82,6 +84,8 @@ func (shared *connectionInstantiatorCommon) prepareForAuthentication(sessCtx *dr
 	sessCtx.GetClientProperties().SetProperty(driverCommon.RemoteAddress, shared.ns.GetRemoteAddress())
 	sessCtx.GetClientProperties().SetProperty(driverCommon.RemotePort, shared.ns.GetRemotePort())
 	sessCtx.GetClientProperties().SetProperty(driverCommon.ConnectDescriptor, shared.driverConfig.ConnectDescriptor)
+
+	sessCtx.GetClientProperties().SetProperty(driverCommon.SessionUuid, shared.uuid)
 
 	// Register connection services for downstream consumers
 	shelf.RegisterLocalizationService(shared.localizationService)
@@ -141,13 +145,13 @@ func buildRequestBoundaryCallbacks(conn *connection) *requestCallbacks {
 
 // GetNegotiator selects normal or TTIINIT negotiation.
 // serverProPending indicates a pending server TTIPRO during normal fallback.
-func GetNegotiator(buffer driverCommon.DataBuffer, connectionProperties driverCommon.DriverProperties, mode driverCommon.ConnectionMode, serverProPending bool) Negotiator {
+func GetNegotiator(buffer driverCommon.DataBuffer, config *oracleconfig.OracleDriverConfig, mode driverCommon.ConnectionMode, serverProPending bool) Negotiator {
 	var negotiator Negotiator
 	switch mode {
 	case driverCommon.ConnectionTTIInit:
-		negotiator = newTTIInitConnectionNegotiator(buffer, connectionProperties)
+		negotiator = newTTIInitConnectionNegotiator(buffer, config)
 	case driverCommon.ConnectionNormal:
-		negotiator = newConnectionNegotiator(buffer, connectionProperties, serverProPending)
+		negotiator = newConnectionNegotiator(buffer, config, serverProPending)
 	}
 	return negotiator
 }
@@ -178,6 +182,7 @@ func GetAuthenticator(parameters *oracleconfig.OracleDriverConfig, providerRegis
 			return createPasswordAuthenticator(parameters, mode)
 		}
 	} else {
+		common.Odl.Fine("No user in credentials")
 		if len(parameters.Credentials.Password) > 0 {
 			// if there is a password but no username
 			return nil, common.NewOracleError(oracleErrors.EmptyUsernameError, nil, nil)

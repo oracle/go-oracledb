@@ -43,6 +43,7 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -54,12 +55,12 @@ type ttiInitConnectionNegotiator struct {
 	*connectionNegotiatorCommon
 }
 
-// newTTIInitConnectionNegotiator creates a TTIINIT negotiator for the connection buffer and driver properties.
-func newTTIInitConnectionNegotiator(buffer driverCommon.DataBuffer, connectionProperties driverCommon.DriverProperties) *ttiInitConnectionNegotiator {
+// newTTIInitConnectionNegotiator creates a TTIINIT negotiator for the connection buffer and driver configuration.
+func newTTIInitConnectionNegotiator(buffer driverCommon.DataBuffer, config *oracleconfig.OracleDriverConfig) *ttiInitConnectionNegotiator {
 	return &ttiInitConnectionNegotiator{
 		connectionNegotiatorCommon: &connectionNegotiatorCommon{
-			_dataBuffer:           buffer,
-			_connectionProperties: connectionProperties,
+			_dataBuffer:   buffer,
+			_driverConfig: config,
 		},
 	}
 }

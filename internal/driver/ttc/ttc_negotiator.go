@@ -44,6 +44,7 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -54,11 +55,11 @@ type connectionNegotiator struct {
 }
 
 // newConnectionNegotiator creates a new instance of connectionNegotiator.
-func newConnectionNegotiator(buffer driverCommon.DataBuffer, connectionProperties driverCommon.DriverProperties, serverProPending bool) *connectionNegotiator {
+func newConnectionNegotiator(buffer driverCommon.DataBuffer, config *oracleconfig.OracleDriverConfig, serverProPending bool) *connectionNegotiator {
 	return &connectionNegotiator{
 		connectionNegotiatorCommon: &connectionNegotiatorCommon{
-			_dataBuffer:           buffer,
-			_connectionProperties: connectionProperties,
+			_dataBuffer:   buffer,
+			_driverConfig: config,
 		},
 		_serverProPending: serverProPending,
 	}

@@ -104,7 +104,7 @@ func TestDriver_TTIInitRenegFallback(t *testing.T) {
 	unsupported := errors.New("database does not advertise fast authentication")
 	factory := c.connInstantiatorFactory // original factory
 	fallbackObserved := false
-	c.connInstantiatorFactory = func(cfg *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providers common.Registry[oracleProviders.Provider], proPending bool) (driverCommon.ConnectionInstantiator, error) {
+	c.connInstantiatorFactory = func(sessionUid string, cfg *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providers common.Registry[oracleProviders.Provider], proPending bool) (driverCommon.ConnectionInstantiator, error) {
 		if !ns.SupportsFastAuthentication() {
 			return nil, unsupported
 		}
@@ -113,7 +113,7 @@ func TestDriver_TTIInitRenegFallback(t *testing.T) {
 		} else {
 			ns = &rejectedTTIInitSession{NetworkSession: ns, DataBuffer: ns.(driverCommon.DataBuffer)}
 		}
-		return factory(cfg, ns, providers, proPending) // delegate to original factory
+		return factory(sessionUid, cfg, ns, providers, proPending) // delegate to original factory
 	}
 
 	db := sql.OpenDB(c)
@@ -165,14 +165,14 @@ func checkTTIInitConnection(t *testing.T, connector driver.Connector) {
 	c.connectorConfig.DriverProperties.TTIInitOptimizationEnabled = true
 	unsupported := errors.New("database does not advertise fast authentication")
 	factory := c.connInstantiatorFactory
-	c.connInstantiatorFactory = func(cfg *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providers common.Registry[oracleProviders.Provider], proPending bool) (driverCommon.ConnectionInstantiator, error) {
+	c.connInstantiatorFactory = func(sessionUid string, cfg *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providers common.Registry[oracleProviders.Provider], proPending bool) (driverCommon.ConnectionInstantiator, error) {
 		if !ns.SupportsFastAuthentication() {
 			return nil, unsupported
 		}
 		if proPending {
 			return nil, errors.New("server requested TTIRENEG instead of accepting TTIINIT")
 		}
-		instantiator, err := factory(cfg, ns, providers, proPending)
+		instantiator, err := factory(sessionUid, cfg, ns, providers, proPending)
 		if err != nil {
 			return nil, err
 		}

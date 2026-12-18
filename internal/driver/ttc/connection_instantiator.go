@@ -56,6 +56,7 @@ type connectionInstantiator struct {
 // NewTTCConnectionInstantiator creates a new TTC connection instantiator.
 //
 // Parameters:
+//   - uuid: the session identifier for this connection.
 //   - config: the Oracle driver configuration for the connection attempt.
 //   - ns: the established network session used by TTC.
 //   - providerRegistry: the provider registry available to the authenticator for this attempt.
@@ -64,15 +65,15 @@ type connectionInstantiator struct {
 // Returns:
 //   - the TTC connection instantiator bound to ns.
 //   - an error if the authenticator or instantiator cannot be initialized.
-func NewTTCConnectionInstantiator(config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
+func NewTTCConnectionInstantiator(uuid string, config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error) {
 	buffer := ns.(driverCommon.DataBuffer)
-	negotiator := GetNegotiator(buffer, config.DriverProperties, driverCommon.ConnectionNormal, serverProPending)
+	negotiator := GetNegotiator(buffer, config, driverCommon.ConnectionNormal, serverProPending)
 	authenticator, err := GetAuthenticator(config, providerRegistry, driverCommon.ConnectionNormal)
 	if err != nil {
 		return nil, err
 	}
 
-	shared := newConnectionInstantiatorCommon(config, ns, providerRegistry, negotiator, authenticator)
+	shared := newConnectionInstantiatorCommon(uuid, config, ns, providerRegistry, negotiator, authenticator)
 	return &connectionInstantiator{connectionInstantiatorCommon: shared}, nil
 }
 

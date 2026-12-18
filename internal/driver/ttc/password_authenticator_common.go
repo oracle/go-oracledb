@@ -183,6 +183,16 @@ func (pa *passwordAuthenticatorCommon) _doOAuth(ctx context.Context) error {
 	oauthMsg.(*oAuth).setHasO5LNPSupport(shelf.GetCapabilities()[kztvovKpclogO5lNp].IsSet)
 	oauthMsg.(*oAuth).setHasO7LMRSupport(shelf.GetCapabilities()[kztvovKpclogO7lMr].IsSet)
 	oauthMsg.(*oAuth).setBUseO5Logon(sessionProperties.ContainsKey(authVFRData))
+	if config := shelf.GetDriverConfig(); config != nil && config.ConnectionProperties.ServerType == common.ServerTypePooled {
+		drcp := config.ConnectionProperties.Drcp
+		oauthMsg.(*oAuth).setDrcpConnectionClass(driverCommon.B1Array(drcp.ClassName))
+		purity := drcp.Purity
+		if purity == "" {
+			common.Odl.Finest("DRCP purity omitted, setting it to SELF")
+			purity = common.DrcpPuritySelf
+		}
+		oauthMsg.(*oAuth).setDrcpPurity(purity)
+	}
 	oauthMsg.(*oAuth).setLogonMode(pa._logonMode)
 	if common.KpzLogonSysdba.Enabled(pa._logonMode) && len(pa._password) == 0 {
 		common.Odl.Fine("KpzLogonSysdba mode, skip _oSessionKeyInit of o response")

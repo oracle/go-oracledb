@@ -69,7 +69,7 @@ var (
 
 // newTTIpro constructs a zeroed tTIpro message with default capabilities.
 func newTTIpro() driverCommon.Message[driverCommon.MessageType] {
-	common.Odl.Debug("tTIpro.newTTIpro: Creating tTIpro message")
+	common.Odl.Fine("tTIpro.newTTIpro: Creating tTIpro message")
 	return &tTIpro{
 		nCharCharset: 0,
 		serverCaps:   newCapability(),

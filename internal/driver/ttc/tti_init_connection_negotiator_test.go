@@ -46,6 +46,7 @@ import (
 	"time"
 
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	oracleconfig "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -53,7 +54,8 @@ import (
 // and that negotiation performs no I/O before authentication sends the batch.
 func TestTTIInitNegotiationQueuesMessages(t *testing.T) {
 	buffer := NewArrayDataBuffer(4096)
-	negotiator := newTTIInitConnectionNegotiator(buffer, nil)
+	config := &oracleconfig.OracleDriverConfig{}
+	negotiator := newTTIInitConnectionNegotiator(buffer, config)
 
 	_, shelf, err := negotiator.Negotiate(context.Background())
 
@@ -62,6 +64,9 @@ func TestTTIInitNegotiationQueuesMessages(t *testing.T) {
 	}
 	streamer := shelf.GetMessageStreamer().(*MessageStreamer)
 	defer unregisterTTIInitNegotiationCallbacks(streamer)
+	if shelf.GetDriverConfig() != config {
+		t.Fatal("negotiation did not install the supplied driver configuration")
+	}
 	if buffer.currentWritePosition != 0 || buffer.currentReadPosition != 0 || buffer.hasBeenFlushed {
 		t.Fatal("negotiation performed I/O before authentication")
 	}

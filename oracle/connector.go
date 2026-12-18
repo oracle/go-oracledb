@@ -42,6 +42,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
@@ -59,6 +60,8 @@ import (
 //
 // Parameters:
 //
+//   - sessionUid: UUID for the new connection environment.
+//
 //   - config: the Oracle driver configuration for the connection attempt.
 //
 //   - ns: the established network session to bind to the instantiator.
@@ -70,7 +73,8 @@ import (
 // Returns:
 //   - a connection instantiator bound to ns.
 //   - an error if the instantiator cannot be created.
-type ConnInstantiatorFactory func(config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error)
+type ConnInstantiatorFactory func(sessionUid string,
+	config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], serverProPending bool) (driverCommon.ConnectionInstantiator, error)
 
 // ConnCreator opens a network session for a specific connection option and
 // connection identifier.
@@ -103,7 +107,7 @@ type oracleConnector = connector
 // This is the main entry point for database/sql to acquire an Oracle database Connector.
 func buildOracleConnector(driver driver.Driver, cfg *naming.ParsedConfig, drvConfig *oracleconfig.OracleDriverConfig) driver.Connector {
 	// this should never return an error, both functions are being set to not nil values
-	connector, _ := newOracleConnector(cfg, drvConfig, session.ConnectToOptionWithConnectionID, drv.GetConnectionInstantiator)
+	connector, _ := newOracleConnector(cfg, drvConfig, session.ConnectToOption, drv.GetConnectionInstantiator)
 	return connector
 }
 
@@ -128,10 +132,12 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	var ns driverCommon.NetworkSession
 	var savedErr error                       // last error raised during attempt loop
 	var savedOption *naming.ConnectionOption // last option tried during attempt loop
+	var connectedOption *naming.ConnectionOption
 	isNsConnected := false
 	isConnectionEstablished := false
 
-	sessionUid, _ := session.GenUUID()
+	sessionUid := strings.Clone(c.connectorConfig.ConnectionProperties.ConnectionIdPrefix)
+	sessionUid += driverCommon.GenUUID()
 
 	localizationService := common.NewLocalizationService(c.connectorConfig.Locale.ClientLanguage)
 
@@ -189,6 +195,7 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 			isNsConnected = true
 			savedErr = nil
 			savedOption = nil
+			connectedOption = option
 			break
 		}
 		savedErr = err
@@ -209,7 +216,12 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 
 	common.OdlT(sessionUid).Fine("Network session established")
 
-	connInstantiator, err := c.connInstantiatorFactory(c.connectorConfig, ns, c.providerRegistry, false)
+	// Authentication also sends the connect string to the server. Use the
+	// effective descriptor selected for this connection attempt so parameters
+	// synthesized from EZConnect (such as POOL_NAME) are included there too.
+	connConfig := c.connectorConfig.Clone()
+	connConfig.ConnectDescriptor = connectedOption.ConnectString
+	connInstantiator, err := c.connInstantiatorFactory(sessionUid, connConfig, ns, c.providerRegistry, false)
 	if err != nil {
 		e := common.NewOracleError(oracleErrors.ConnectFailed, err)
 		return nil, localizationService.LocalizeError(e)
@@ -217,7 +229,7 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	connection, err := connInstantiator.GetConnection(ctx)
 	if errors.Is(err, driverCommon.ErrTTIRENEG) {
 		common.OdlT(sessionUid).Fine("TTIINIT rejected; resuming normal TTC negotiation")
-		fallback, fallbackErr := c.connInstantiatorFactory(c.connectorConfig, ns, c.providerRegistry, true)
+		fallback, fallbackErr := c.connInstantiatorFactory(sessionUid, connConfig, ns, c.providerRegistry, true)
 		if fallbackErr != nil {
 			return nil, localizationService.LocalizeError(common.NewOracleError(oracleErrors.ConnectFailed, fallbackErr))
 		}
