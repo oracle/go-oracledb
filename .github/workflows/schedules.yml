@@ -41,11 +41,11 @@ jobs:
             - rdbms: base-database-service-21c
               drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
             - rdbms: base-database-service-26ai
-              drcp_pool_name: 'DRCP_POOL_GOORACLEDB_1'
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
             - rdbms: autonomous-transaction-processing-serverless-19c
               drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
             - rdbms: autonomous-transaction-processing-serverless-26ai
-              drcp_pool_name: 'DRCP_POOL_GOORACLEDB_1'
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
             - rdbms: base-database-service-26ai-rac
               drcp_pool_name: 'DRCP_POOL_GOORACLEDB_1'
     timeout-minutes: 60

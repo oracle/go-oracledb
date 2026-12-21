@@ -250,7 +250,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 			rows.Close()
 
 			// Checking out a connection from the pool will attach a connection to a DRCP pooled server.
-			if !isDrcpAttached(t, tt.className, poolName, "") {
+			if !isDrcpAttached(t, tt.className, poolName, "", dbInfo.Version.Major >= 23) {
 				t.Fatalf("Should be attached now")
 			}
 
@@ -260,7 +260,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 			if err != nil {
 				t.Fatalf("close of DRCP connection failed: %v", err)
 			}
-			if !isDrcpDetached(t, tt.className, poolName, "") {
+			if !isDrcpDetached(t, tt.className, poolName, "", dbInfo.Version.Major >= 23) {
 				t.Fatalf("Should be detached now")
 			} else {
 				t.Logf("detached from drcp")
@@ -289,6 +289,12 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 		poolName = "SYS_DEFAULT_CONNECTION_POOL"
 	}
 	t.Logf("Testing Pool name: [%v]", poolName)
+
+	dbInfo, err := getRemoteServerDetails()
+	if err != nil {
+		t.Fatalf("get details of DB failed [%v]", err)
+	}
+	t.Logf("DB info: %v", dbInfo)
 
 	tests := []struct {
 		name  string
@@ -328,7 +334,7 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Can't ping on connection: %v", err)
 			}
-			if !isDrcpAttached(t, "SHARED", poolName, "") {
+			if !isDrcpAttached(t, "SHARED", poolName, "", dbInfo.Version.Major >= 23) {
 				t.Fatalf("Should be attached now")
 			}
 		})
@@ -336,12 +342,12 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 
 }
 
-func isDrcpAttached(t *testing.T, expectedClass string, expectedPool string, expectedPurity string) bool {
+func isDrcpAttached(t *testing.T, expectedClass string, expectedPool string, expectedPurity string, isAtLeast23 bool) bool {
 	t.Helper()
-	return checkDrcpAttach(t, expectedClass, expectedPool, expectedPurity)
+	return checkDrcpAttach(t, expectedClass, expectedPool, expectedPurity, isAtLeast23)
 }
 
-func isDrcpDetached(t *testing.T, expectedClass string, expectedPool string, expectedPurity string) bool {
+func isDrcpDetached(t *testing.T, expectedClass string, expectedPool string, expectedPurity string, isAtLeast23 bool) bool {
 	t.Helper()
 
 	// Depending on the version of the remote DB, it seems that DRCP stat views are not immedialty
@@ -351,7 +357,7 @@ func isDrcpDetached(t *testing.T, expectedClass string, expectedPool string, exp
 	var attached bool = false
 	for round := range 10 {
 		t.Logf("checking detach, round [%v]", round)
-		attached = checkDrcpAttach(t, expectedClass, expectedPool, expectedPurity)
+		attached = checkDrcpAttach(t, expectedClass, expectedPool, expectedPurity, isAtLeast23)
 		if attached {
 			time.Sleep(1)
 		} else {
@@ -395,14 +401,8 @@ func getRemoteServerDetails() (DBInfo, error) {
 // returns:
 //
 //	true if attached, false otherwise.
-func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, expectedPurity string) bool {
+func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, expectedPurity string, isAtLeast23 bool) bool {
 	t.Helper()
-
-	var attachedClass sql.NullString
-	var poolName sql.NullString
-	var purity sql.NullString
-	var tag sql.NullString
-	var connection_status sql.NullString
 
 	drvConfig := NewOracleDriverConfig()
 
@@ -429,76 +429,91 @@ func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, ex
 
 	t.Logf("isDrcpAttached looking for class=[%q], pool=[%q], purity=[%q]", expectedClass, expectedPool, expectedPurity)
 	var query string
-	if expectedPool != "" {
-		query = `SELECT cclass_name, pool_name, purity, tag, connection_status
+	if isAtLeast23 {
+		query = `SELECT cclass_name, pool_name, purity, connection_status
 		   FROM v$cpool_conn_info
 		  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
 	} else {
-		query = `SELECT cclass_name, purity, tag, connection_status
+		query = `SELECT cclass_name, purity, connection_status
 		   FROM v$cpool_conn_info
 		  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
 	}
 	args := []any{expectedClass}
 
-	if expectedPool != "" {
-		query += fmt.Sprintf(` AND pool_name = :%d`, len(args)+1)
-		args = append(args, strings.ToUpper(expectedPool))
-	}
-	if expectedPurity != "" {
-		query += fmt.Sprintf(` AND purity = :%d`, len(args)+1)
-		args = append(args, expectedPurity)
-	}
-
-	rows := privdb.QueryRowContext(context.Background(), query, args...)
-	if rows.Err() != nil {
-		if rows.Err().(oracleErrors.SQLError).ErrorCode() == string(oracleErrors.TableOrViewNotFound) {
-			// requires "Grant SELECT ON SYS.V_$CPOOL_CONN_INFO"
-			t.Skipf("cannot verify DRCP attachment (missing privileges?): %v", rows.Err())
-		}
-		if errors.Is(sql.ErrNoRows, rows.Err()) {
-			t.Logf("DRCP connection class %q was not found in v$cpool_conn_info", expectedClass)
-			return false
-		}
-		t.Fatalf("query v$cpool_conn_info for attached DRCP class %q failed: %v", expectedClass, rows.Err())
-	}
-	if expectedPool != "" {
-		err = rows.Scan(&attachedClass, &poolName, &purity, &tag, &connection_status)
-	} else {
-		err = rows.Scan(&attachedClass, &purity, &tag, &connection_status)
-	}
+	rows, err := privdb.QueryContext(context.Background(), query, args...)
 	if err != nil {
-		t.Fatalf("scan v$cpool_conn_info for attached DRCP class failed: %v", err)
+		t.Fatalf("query failed: %v", err)
 	}
-
-	t.Logf("DRCP conn info class %q , pool %q , purity %q, tag %q, status %q",
-		attachedClass.String, poolName.String, purity.String, tag.String, connection_status.String)
-
-	if connection_status.String != "ACTIVE" {
-		t.Logf("Not active state")
+	if rows.Err() != nil && rows.Err().(oracleErrors.SQLError).ErrorCode() == string(oracleErrors.TableOrViewNotFound) {
+		// requires "Grant SELECT ON SYS.V_$CPOOL_CONN_INFO"
+		t.Skipf("cannot verify DRCP attachment (missing privileges?): %v", rows.Err())
+	}
+	if errors.Is(sql.ErrNoRows, rows.Err()) {
+		t.Logf("DRCP connection class %q was not found in v$cpool_conn_info", expectedClass)
 		return false
 	}
+	defer rows.Close()
 
-	return true
+	for rows.Next() {
+		var attachedClass sql.NullString
+		var poolName sql.NullString
+		var purity sql.NullString
+		var connection_status sql.NullString
+
+		if isAtLeast23 {
+			err = rows.Scan(&attachedClass, &poolName, &purity, &connection_status)
+		} else {
+			err = rows.Scan(&attachedClass, &purity, &connection_status)
+		}
+		if err != nil {
+			t.Fatalf("scan v$cpool_conn_info for attached DRCP class failed: %v", err)
+		}
+
+		t.Logf("DRCP conn info class %q , pool %q , purity %q, status %q",
+			attachedClass.String, poolName.String, purity.String, connection_status.String)
+
+		if attachedClass.Valid && !strings.HasSuffix(attachedClass.String, expectedClass) {
+			continue
+		}
+
+		if len(expectedPool) > 0 && poolName.Valid && !strings.EqualFold(poolName.String, expectedPool) {
+			continue
+		}
+		if len(expectedPurity) > 0 && purity.Valid && !strings.EqualFold(purity.String, expectedPurity) {
+			continue
+		}
+		if connection_status.Valid && connection_status.String == "ACTIVE" {
+			return true
+		}
+	}
+
+	return false
 }
 
 func dumpActivePooledConnections(privdb *sql.DB, t *testing.T) {
 	var attachedClass sql.NullString
-
 	var purity sql.NullString
-	var tag sql.NullString
+	var connID sql.NullString
+	var userName sql.NullString
+	var serviceName sql.NullString
 	var connection_status sql.NullString
+	var poolName sql.NullString
 
 	allRows, err := privdb.QueryContext(context.Background(),
-		"SELECT cclass_name, purity, tag, connection_status FROM v$cpool_conn_info")
+		`SELECT ci.con_id, ci.username, ci.service,  ci.cclass_name, ci.connection_status, ci.purity,  cc.pool_name 
+FROM V_$CPOOL_CONN_INFO ci LEFT JOIN V_$CPOOL_CC_INFO cc ON cc.cclass_name = ci.cclass_name AND cc.con_id = ci.con_id;`)
 	if err != nil {
 		t.Fatalf("select v$cpool_conn_info failed: %v", err)
 	}
 	defer allRows.Close()
 	for allRows.Next() {
-		err := allRows.Scan(&attachedClass, &purity, &tag, &connection_status)
+		err := allRows.Scan(&connID, &userName, &serviceName, &attachedClass,
+			&connection_status, &purity, &poolName)
 		if err == nil {
-			t.Logf("dumpActivePooledConnections class=%q, purity=%q, tag=%q, connection_status=%q",
-				attachedClass.String, purity.String, tag.String, connection_status.String)
+			t.Logf("dumpActivePooledConnections connid=%q, poolName=%q, user=%q, service=%q, class=%q, connection_status=%q, purity=%q",
+				connID.String, poolName.String, userName.String, serviceName.String, attachedClass.String,
+				connection_status.String, purity.String,
+			)
 		} else {
 			t.Logf("v$cpool_conn_info Scan failed %v", err)
 		}
@@ -604,7 +619,6 @@ func TestDriver_DRCP_PoolName(t *testing.T) {
 	}
 
 	dbInfo, _ := getRemoteServerDetails()
-
 	if dbInfo.Version.Major < 23 {
 		t.Skip("ADD_POOL API not available prioro to 23ai")
 	}
@@ -667,7 +681,7 @@ func TestDriver_DRCP_PoolName(t *testing.T) {
 			t.Logf("new connection created [%v]", cnx)
 
 			// here we are already attached as going out of th pool attaches us.
-			if !isDrcpAttached(t, tt.className, tt.poolName, "") {
+			if !isDrcpAttached(t, tt.className, tt.poolName, "", dbInfo.Version.Major >= 23) {
 				t.Errorf("Should be attached now")
 			}
 
@@ -743,6 +757,8 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 	}
 	t.Logf("Testing Pool name: [%v]", poolName)
 
+	dbInfo, _ := getRemoteServerDetails()
+
 	tests := []struct {
 		name      string
 		cfunc     func(poolName string, className string, purity string, config *TestConfig) (*sql.DB, error)
@@ -788,7 +804,7 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 
 			// here we are already attached as going out of th pool attaches us.
 			if !isDrcpAttached(t, tt.className, "",
-				tt.purity) {
+				tt.purity, dbInfo.Version.Major >= 23) {
 				t.Errorf("Should be attached now")
 			}
 			cnx.Close()
