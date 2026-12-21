@@ -35,14 +35,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - rdbms: base-database-service-19c
-          - rdbms: base-database-service-21c
-          - rdbms: base-database-service-26ai
-          - rdbms: autonomous-transaction-processing-serverless-19c
-          - rdbms: autonomous-transaction-processing-serverless-26ai
-          - rdbms: base-database-service-26ai-rac
-    timeout-minutes: 60
+         target:
+            - rdbms: 'base-database-service-19c'
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
+            - rdbms: base-database-service-21c
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
+            - rdbms: base-database-service-26ai
+              drcp_pool_name: 'DRCP_POOL_GOORACLEDB_1'
+            - rdbms: autonomous-transaction-processing-serverless-19c
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
+            - rdbms: autonomous-transaction-processing-serverless-26ai
+              drcp_pool_name: 'DRCP_POOL_GOORACLEDB_1'
+            - rdbms: base-database-service-26ai-rac
+              drcp_pool_name: 'DRCP_POOL_GOORACLEDB_1'
+    timeout-minutes:
     env:
       TEST_CATEGORY: ${{ case(github.event.inputs.test_category == '', 'functional', github.event.inputs.test_category) }}
     steps:
@@ -56,7 +62,7 @@ jobs:
         id: create_database
         uses: oracle-actions/setup-testpilot@ad55a0d7294112c44a9cc9a38f4b3d293da8fcf0 # 1.0.31
         with:
-          oci-service: ${{ matrix.rdbms }}
+          oci-service: ${{ matrix.target.rdbms }}
           action: create
           user: ${{ env.VALIDATION_USER_NAME }}
           fully-qualified-names: true
@@ -69,6 +75,7 @@ jobs:
           database-protocol: ${{ steps.create_database.outputs.database_protocol }}
           database-user: ${{ steps.create_database.outputs.database_user }}
           database-password: ${{ steps.create_database.outputs.database_password }}
+          drcp-pool-name: ${{matrix.target.drcp_pool_name}}
       - run: |
           mkdir -p ${{ github.workspace }}/coverage/full_func
       - run: |
