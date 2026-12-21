@@ -250,7 +250,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 			rows.Close()
 
 			// Checking out a connection from the pool will attach a connection to a DRCP pooled server.
-			if !isDrcpAttached(t, tt.className, "", "") {
+			if !isDrcpAttached(t, tt.className, poolName, "") {
 				t.Fatalf("Should be attached now")
 			}
 
@@ -260,7 +260,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 			if err != nil {
 				t.Fatalf("close of DRCP connection failed: %v", err)
 			}
-			if !isDrcpDetached(t, tt.className, "", "") {
+			if !isDrcpDetached(t, tt.className, poolName, "") {
 				t.Fatalf("Should be detached now")
 			} else {
 				t.Logf("detached from drcp")
@@ -328,7 +328,7 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Can't ping on connection: %v", err)
 			}
-			if !isDrcpAttached(t, "SHARED", "", "") {
+			if !isDrcpAttached(t, "SHARED", poolName, "") {
 				t.Fatalf("Should be attached now")
 			}
 		})
@@ -483,7 +483,7 @@ func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, ex
 
 func dumpActivePooledConnections(privdb *sql.DB, t *testing.T) {
 	var attachedClass sql.NullString
-	var poolName sql.NullString
+
 	var purity sql.NullString
 	var tag sql.NullString
 	var connection_status sql.NullString
@@ -497,8 +497,8 @@ func dumpActivePooledConnections(privdb *sql.DB, t *testing.T) {
 	for allRows.Next() {
 		err := allRows.Scan(&attachedClass, &purity, &tag, &connection_status)
 		if err == nil {
-			t.Logf("dumpActivePooledConnections class=%q, pool=%q, purity=%q, tag=%q, connection_status=%q",
-				attachedClass.String, poolName.String, purity.String, tag.String, connection_status.String)
+			t.Logf("dumpActivePooledConnections class=%q, purity=%q, tag=%q, connection_status=%q",
+				attachedClass.String, purity.String, tag.String, connection_status.String)
 		} else {
 			t.Logf("v$cpool_conn_info Scan failed %v", err)
 		}
