@@ -55,6 +55,7 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	internallob "github.com/oracle/go-oracledb/v26/internal/lob"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
@@ -221,7 +222,11 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
 	}
+	statementTransferred := false
 	defer func() {
+		if statementTransferred {
+			return
+		}
 		err := stmt.Close()
 		if err != nil {
 			common.Odl.Warn("Connection.ExecContext: failed to close statement", "error", err)
@@ -230,6 +235,28 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 	result, err := stmt.QueryContext(ctx, args)
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
+	}
+	// Direct-query Rows own their temporary Statement until Rows.Close so the
+	// cursor and locator-backed values share one lifetime.
+	switch rows := result.(type) {
+	case *ttcRows:
+		if !rows.takeStatementOwnership(stmt) {
+			return nil, c.shelf.LocalizeError(common.NewOracleError(
+				oracleErrors.StatementExecutionFailed,
+				errors.New("query Rows closed before Statement ownership transfer"),
+				"query",
+			))
+		}
+		statementTransferred = true
+	case *ttcRowsRefCursorImplicitFetch:
+		if !rows.takeStatementOwnership(stmt) {
+			return nil, c.shelf.LocalizeError(common.NewOracleError(
+				oracleErrors.StatementExecutionFailed,
+				errors.New("implicit Rows closed before Statement ownership transfer"),
+				"query",
+			))
+		}
+		statementTransferred = true
 	}
 	return result, nil
 }
@@ -273,7 +300,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 			// If an error occurs during cancellation, mark the connection as
 			// invalid so that it will be dropped form the pool
 			common.Odl.Debug("Statement cancellation failed, invalidate conection")
-			c._isValid = false
+			c.markInvalid()
 			e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
 			return c.shelf.LocalizeError(e)
 		}
@@ -282,7 +309,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 		if err != nil {
 			// If an error occurs while retrieving the response, mark the
 			// connection as invalid so that it will be dropped form the pool
-			c._isValid = false
+			c.markInvalid()
 			if errors.Is(err, cancelContext.Err()) {
 				common.Odl.Debug("The cancellation timed out before the result was received, connection invalidated")
 				// if the context was cancelled, return the original context
@@ -301,7 +328,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 			// after a cancel execution the TTIOER message should be an errror
 			// if it is not, return a protocol violation and invalidate the
 			// connection
-			c._isValid = false
+			c.markInvalid()
 			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, ctx.Err()))
 		}
 		// Return the error to the calling statement
@@ -310,7 +337,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	}
 	// cancellation was not attempted, force disconnect
 	common.Odl.Debug("Statement cancellation timeout is 0, do not try to cancel just invalidate the connection")
-	c._isValid = false
+	c.markInvalid()
 	// ungracefully close the connection
 	c.close(false)
 	return ctx.Err()
@@ -368,9 +395,12 @@ func (c *connection) _handleEndOfCallStatus(msg driverCommon.Message[driverCommo
 	// If the connectionShouldBeDropped flag was received in TTISTA or TTIOER, it means
 	// that the connection is being drained and it should be closed and not
 	// released to the connection pool
-	c._isValid = !msg.(connectionStatusProvider).isBeingDrained()
+	status := msg.(connectionStatusProvider)
+	if status.isBeingDrained() {
+		c.markInvalid()
+	}
 	// check for active transaction
-	transactionState := msg.(connectionStatusProvider).transactionState()
+	transactionState := status.transactionState()
 	currentTransaction := c.shelf.getTransaction()
 	switch transactionState {
 	case active:
@@ -439,10 +469,10 @@ func (c *connection) notify(event eventType, e eventData) {
 	switch event {
 	case streamerStaleEvent:
 		c._logger.Fine("Connection.notify: streamer stale received")
-		c._isValid = false
+		c.markInvalid()
 	case streamerOverFlowEvent:
 		c._logger.Fine("Connection.notify: streamer overflow received")
-		c._isValid = false
+		c.markInvalid()
 	case sessionPropertiesUpdateEvent:
 		common.Odl.Debug("Connection.notify: session properties changed")
 		c.handleSessionPropertyChange(e)
@@ -454,7 +484,17 @@ func (c *connection) notify(event eventType, e eventData) {
 	}
 }
 
-// CheckNamedValue handles binds that need driver-specific conversion.
+// markInvalid marks the connection and its LOB state invalid.
+func (c *connection) markInvalid() {
+	if !c._isValid {
+		return
+	}
+	c._isValid = false
+	invalidateAndDiscardLobSession(c.shelf)
+}
+
+// CheckNamedValue handles native binds and preserves typed LOB locators before
+// database/sql default value conversion.
 func (c *connection) CheckNamedValue(nv *driver.NamedValue) error {
 	return c.shelf.LocalizeError(checkNamedValue(nv))
 }
@@ -469,7 +509,11 @@ func checkNamedValue(nv *driver.NamedValue) error {
 	// native bind types here instead of giving each type its own checker.
 	switch nv.Value.(type) {
 	case datatype.VectorFloat64, datatype.VectorFloat32,
-		datatype.VectorInt8, datatype.VectorBinary, datatype.Long, datatype.LongRaw, driver.Rows:
+		datatype.VectorInt8, datatype.VectorBinary, datatype.Long, datatype.LongRaw,
+		internallob.BindProvider,
+		// connectionWrapper.Fetch passes an already-decoded driver.Rows to the internal
+		// REF CURSOR statement executor. This is not a REF CURSOR OUT-bind destination.
+		driver.Rows:
 		return nil
 	}
 	if out, ok := nv.Value.(sql.Out); ok {

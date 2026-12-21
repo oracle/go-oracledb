@@ -183,6 +183,38 @@ func (s *testStringScanner) Scan(src any) error {
 	return nil
 }
 
+// TestQueryRunState_CopiesLobColumn checks that reusing the RXD buffer
+// cannot change a buffered row's prefix, locator or length.
+func TestQueryRunState_CopiesLobColumn(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		prefix common.B1Array
+		form   common.UB1
+	}{
+		{name: "BLOB with a binary prefix", prefix: common.B1Array{0, 0xff}},
+		{name: "NCLOB with national character metadata", prefix: common.B1Array{0, 'A'}, form: FormNChar},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			metadata := &lobColumnContext{CharsetForm: test.form, TotalLobLength: 3, LobLocator: persistentTestLobLocator()}
+			rxd := &tTIrxd{row: []columnPayload{{data: test.prefix, lob: metadata}}}
+			state := &queryRunState{rows: newTTCRows(nil)}
+			state.handleRXDRow(rxd)
+
+			// Simulate the next row overwriting all three parts of the column.
+			test.prefix[0] = 1
+			metadata.LobLocator[0] = 1
+			metadata.TotalLobLength = 0
+			got := state.rows.rowData[0][0]
+			if got.data.(common.B1Array)[0] != 0 || got.lob.LobLocator[0] != 0 ||
+				got.lob.TotalLobLength != 3 || got.lob.CharsetForm != test.form {
+				t.Fatal("buffered row changed when the RXD message was reused")
+			}
+		})
+	}
+}
+
 func TestStatementExecutorExec_HandleRXDRow_UsesScannerDestination(t *testing.T) {
 	t.Parallel()
 	decoderRegistry := newCodecRegistry[DtyType, *typeDecoder]()

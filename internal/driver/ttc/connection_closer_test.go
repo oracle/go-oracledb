@@ -44,6 +44,7 @@ import (
 
 	common2 "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
+	internallob "github.com/oracle/go-oracledb/v26/internal/lob"
 )
 
 func TestConnectionCloser_Close(t *testing.T) {
@@ -68,9 +69,19 @@ func TestConnectionCloser_Close(t *testing.T) {
 
 	// Clean error message so that connection close succeeds
 	mockStr.pullMsg = &mockOer{}
-	err := connection.Close()
+	checkout, err := connection.LOBCheckout()
 	if err != nil {
+		t.Fatalf("get checkout identity: %v", err)
+	}
+	handle := registerLOBBindTestHandle(t, shelf, internallob.BLOB)
+	if err := connection.Close(); err != nil {
 		t.Errorf("expected no error, got %v", err)
+	}
+	if checkout.Active() || handle.HandleLive() {
+		t.Fatal("connection close retained live LOB state")
+	}
+	if handle, err := connection.CreateTemporaryLOB(t.Context(), internallob.BLOB); handle != nil || err == nil {
+		t.Fatal("closed connection offered a new LOB session")
 	}
 
 	if !mockFac.getMsgForFuncCalled {

@@ -261,6 +261,37 @@ func TestBlobExecutor_Read(t *testing.T) {
 	}
 }
 
+// TestBlobExecutor_ReadRejectsAmountMismatch verifies that a BLOB read
+// rejects a server byte count that disagrees with the returned payload.
+func TestBlobExecutor_ReadRejectsAmountMismatch(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		payload []byte
+		amount  driverCommon.UB8
+	}{
+		{name: "nonzero count without a payload", amount: 1},
+		{name: "payload with a zero count", payload: []byte("a")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			shelf, _, _ := newLobTestShelf(8192)
+			wire := &fakeStreamer{
+				preHooks:  make(map[driverCommon.MessageType]StreamerPreUnmarshallCallback),
+				postHooks: make(map[driverCommon.MessageType]StreamerPostUnmarshallCallback),
+			}
+			shelf.RegisterMessageStreamer(wire)
+			appendTestLobResponse(wire, test.payload, test.amount, nil)
+			executor := newBlobExecutorWithShelf(shelf)
+			data, amount, err := executor.read(t.Context(), newLocator(newTestLocator(false), 1), 1)
+			requireErrorCode(t, err, oracleErrors.InvalidLOBBuffer)
+			if len(data) != 0 || amount != 0 {
+				t.Fatalf("mismatched response returned %d bytes and amount %d", len(data), amount)
+			}
+		})
+	}
+}
+
 // TestBlobExecutor_ReadRejectsOversizedServerResponse verifies that a TTILOBD
 // frame that exceeds the requested BLOB buffer is reported as a LOB execution
 // error after the shared executor wraps the protocol validation failure.
@@ -279,6 +310,7 @@ func TestBlobExecutor_ReadRejectsOversizedServerResponse(t *testing.T) {
 
 	_, _, err := newBlobExecutorWithShelf(shelf).read(ctx, newLocator(locatorBytes, 1), 1)
 	requireErrorCode(t, err, oracleErrors.LobExecError)
+	requireErrorCode(t, errors.Unwrap(err), oracleErrors.FailUnmarshal)
 }
 
 // TestBlobExecutor_Errors verifies BLOB-specific validation and transport
