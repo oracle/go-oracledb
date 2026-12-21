@@ -44,12 +44,15 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
+	driverConf "github.com/oracle/go-oracledb/v26/oracle/config"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
 // connectionNegotiator implements the Negotiator interface for TTC connections.
 type connectionNegotiator struct {
-	_dataBuffer driverCommon.DataBuffer
+	_dataBuffer           driverCommon.DataBuffer
+	_connectionProperties *driverConf.OracleDriverConfig
 }
 
 // newConnectionNegotiator creates a new instance of connectionNegotiator.
@@ -63,8 +66,9 @@ func (cn *connectionNegotiator) Negotiate(ctx context.Context) (*driverCommon.Se
 	var dty *tTIdty
 
 	common.Odl.Fine("connectionNegotiator: Negotiation start")
-	// 1. Create Shelf & Session Context
+	// 1. Create Shelf & Session Context and install connection properties
 	shelf, sessCtx := _createShelfAndSessionContext()
+	shelf.UpdateDriverConfig(cn._connectionProperties)
 
 	// 2. Fetch new Marshaller & TTC Msg Streamer
 	_createAndRegisterMarshaller(cn._dataBuffer, shelf, true)
@@ -114,6 +118,15 @@ func (cn *connectionNegotiator) Negotiate(ctx context.Context) (*driverCommon.Se
 	// 7. Update Version based MessageFactory
 	_ = _createAndRegisterMessageFactory(shelf, int8(negotiatedTTCVersion))
 
+	// 8. Unmarshal server timezone
+	timeZoneDuration, err := converters.DecodeIntervalDayToSecondDuration(dty.timeZoneBytes)
+	if err != nil {
+		common.Odl.Debug("Could not decode server timezone interval", "error", err)
+	} else {
+		shelf.registerServerTimeZoneDuration(timeZoneDuration)
+		common.Odl.Fine("Decoded server timezone interval", "duration", timeZoneDuration)
+	}
+
 	common.Odl.Fine("connectionNegotiator: Negotiation complete", "SessionContext", sessCtx, "Shelf", shelf)
 
 	_createAndRegisterCodecFactory(shelf, int8(negotiatedTTCVersion))
@@ -125,6 +138,11 @@ func (cn *connectionNegotiator) Negotiate(ctx context.Context) (*driverCommon.Se
 // SetDataBuffer Sets the data buffer used to create the marshaler within the negotiator
 func (cn *connectionNegotiator) SetDataBuffer(buf driverCommon.DataBuffer) {
 	cn._dataBuffer = buf
+}
+
+// SetConnectionProperties sets the connection properties used during negotiation.
+func (cn *connectionNegotiator) SetConnectionProperties(properties *driverConf.OracleDriverConfig) {
+	cn._connectionProperties = properties
 }
 
 // _negotiateDatatype negotiates the datatype (TTIDTY) and returns the negotiated *ttc.tTIdty.
@@ -286,9 +304,9 @@ func _createAndRegisterMarshaller(
 		mar = NewMarshalEngine(buf, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
 		common.Odl.Fine("connectionNegotiator: Creating TTC Marshaller")
 	}
-	if props := shelf.GetConnectionProperties(); props != nil {
+	if props := shelf.GetDriverConfig(); props != nil {
 		if marshalEngine, ok := mar.(*MarshalEngine); ok {
-			marshalEngine.setDefaultLobPrefetchSize(int64(props.GetDefaultLobPrefetchSize()))
+			marshalEngine.setDefaultLobPrefetchSize(int64(props.DriverProperties.GetDefaultLobPrefetchSize()))
 		}
 	}
 	shelf.RegisterMarshaller(mar)

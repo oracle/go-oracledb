@@ -170,6 +170,298 @@ func TestDriver_Prepared_Insert_Blob_Large(t *testing.T) {
 	runPreparedInsertBlob(t, createObjectName("blob1_large"), rows)
 }
 
+// TestDriver_Insert_BlobPayloadBindOrdering verifies that a large BLOB payload
+// stays paired with its named placeholder when its column appears before or
+// after the key column. The named arguments are supplied in the opposite order.
+func TestDriver_Insert_BlobPayloadBindOrdering(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	ctx := context.Background()
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	table := createObjectName("blob_payload_bind_order")
+	if err := createTable(ctx, db, table, map[string]string{
+		"record_key":   "VARCHAR2(40) PRIMARY KEY",
+		"blob_payload": "BLOB",
+	}); err != nil {
+		t.Fatalf("failed to create BLOB bind-order table: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := dropTable(ctx, db, table); err != nil {
+			t.Errorf("failed to drop BLOB bind-order table %s: %v", table, err)
+		}
+	})
+
+	payload := make([]byte, 1<<20)
+	for i := range payload {
+		payload[i] = byte(i*31 + 7)
+	}
+
+	for _, tc := range []struct {
+		name          string
+		columns       string
+		placeholders  string
+		argumentOrder []string
+		recordKey     string
+	}{
+		{
+			name:          "payload_column_first",
+			columns:       "blob_payload, record_key",
+			placeholders:  ":blob_payload, :record_key",
+			argumentOrder: []string{"record_key", "blob_payload"},
+			recordKey:     "payload-column-first",
+		},
+		{
+			name:          "key_column_first",
+			columns:       "record_key, blob_payload",
+			placeholders:  ":record_key, :blob_payload",
+			argumentOrder: []string{"blob_payload", "record_key"},
+			recordKey:     "key-column-first",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			argsByName := map[string]any{
+				"blob_payload": sql.Named("blob_payload", payload),
+				"record_key":   sql.Named("record_key", tc.recordKey),
+			}
+			args := make([]any, 0, len(tc.argumentOrder))
+			for _, name := range tc.argumentOrder {
+				args = append(args, argsByName[name])
+			}
+
+			insertSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", table, tc.columns, tc.placeholders)
+			if _, err := db.ExecContext(ctx, insertSQL, args...); err != nil {
+				t.Fatalf("insert with %s order failed: %v", tc.name, err)
+			}
+
+			var got []byte
+			selectSQL := fmt.Sprintf("SELECT blob_payload FROM %s WHERE record_key = :record_key", table)
+			if err := db.QueryRowContext(ctx, selectSQL, sql.Named("record_key", tc.recordKey)).Scan(&got); err != nil {
+				t.Fatalf("select inserted BLOB for %s failed: %v", tc.name, err)
+			}
+			if !bytes.Equal(got, payload) {
+				t.Fatalf("BLOB bytes differ for %s: got %d bytes, want %d", tc.name, len(got), len(payload))
+			}
+		})
+	}
+}
+
+// TestDriver_Insert_ClobPayloadBindOrdering verifies that a large CLOB string
+// stays paired with its named placeholder when its column appears before or
+// after the key column. The named arguments are supplied in the opposite order.
+func TestDriver_Insert_ClobPayloadBindOrdering(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	ctx := context.Background()
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	table := createObjectName("clob_payload_bind_order")
+	if err := createTable(ctx, db, table, map[string]string{
+		"record_key":   "VARCHAR2(40) PRIMARY KEY",
+		"clob_payload": "CLOB",
+	}); err != nil {
+		t.Fatalf("failed to create CLOB bind-order table: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := dropTable(ctx, db, table); err != nil {
+			t.Errorf("failed to drop CLOB bind-order table %s: %v", table, err)
+		}
+	})
+
+	payload := strings.Repeat("x", 1<<20)
+	for _, tc := range []struct {
+		name          string
+		columns       string
+		placeholders  string
+		argumentOrder []string
+		recordKey     string
+	}{
+		{
+			name:          "payload_column_first",
+			columns:       "clob_payload, record_key",
+			placeholders:  ":clob_payload, :record_key",
+			argumentOrder: []string{"record_key", "clob_payload"},
+			recordKey:     "payload-column-first",
+		},
+		{
+			name:          "key_column_first",
+			columns:       "record_key, clob_payload",
+			placeholders:  ":record_key, :clob_payload",
+			argumentOrder: []string{"clob_payload", "record_key"},
+			recordKey:     "key-column-first",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			argsByName := map[string]any{
+				"clob_payload": sql.Named("clob_payload", payload),
+				"record_key":   sql.Named("record_key", tc.recordKey),
+			}
+			args := make([]any, 0, len(tc.argumentOrder))
+			for _, name := range tc.argumentOrder {
+				args = append(args, argsByName[name])
+			}
+
+			insertSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", table, tc.columns, tc.placeholders)
+			if _, err := db.ExecContext(ctx, insertSQL, args...); err != nil {
+				t.Fatalf("insert with %s order failed: %v", tc.name, err)
+			}
+
+			var got string
+			selectSQL := fmt.Sprintf("SELECT clob_payload FROM %s WHERE record_key = :record_key", table)
+			if err := db.QueryRowContext(ctx, selectSQL, sql.Named("record_key", tc.recordKey)).Scan(&got); err != nil {
+				t.Fatalf("select inserted CLOB for %s failed: %v", tc.name, err)
+			}
+			if got != payload {
+				t.Fatalf("CLOB text differs for %s: got %d bytes, want %d", tc.name, len(got), len(payload))
+			}
+		})
+	}
+}
+
+// TestDriver_Insert_MixedTypeBindOrdering checks named-bind association for a
+// mixed-type INSERT.
+//
+// Case:
+//   - SQL column and placeholder order: large_clob_text (40 KiB),
+//     short_varchar (19 bytes), blob_payload (64 KiB), small_clob_text
+//     (16 KiB), national_text (3 characters), amount (987654), record_id (17).
+//   - Named arguments are supplied in this order: national_text,
+//     small_clob_text, record_id, blob_payload, short_varchar, amount,
+//     large_clob_text.
+//
+// Expected:
+//   - At the 4,000-byte threshold, ordinary binds are sent first in placeholder
+//     order, followed by deferred binds in placeholder order:
+//     short_varchar, national_text, amount, record_id, large_clob_text,
+//     blob_payload, small_clob_text.
+//   - At the 32,767-byte threshold, small_clob_text remains with ordinary
+//     binds: short_varchar, small_clob_text, national_text, amount, record_id,
+//     large_clob_text, blob_payload.
+//   - Selecting the row returns each value in its matching column.
+func TestDriver_Insert_MixedTypeBindOrdering(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	ctx := context.Background()
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	table := createObjectName("mixed_type_bind_order")
+	if err := createTable(ctx, db, table, map[string]string{
+		"record_id":       "NUMBER PRIMARY KEY",
+		"large_clob_text": "CLOB",
+		"short_varchar":   "VARCHAR2(64)",
+		"blob_payload":    "BLOB",
+		"small_clob_text": "CLOB",
+		"national_text":   "NVARCHAR2(32)",
+		"amount":          "NUMBER",
+	}); err != nil {
+		t.Fatalf("failed to create mixed-type bind-order table: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := dropTable(ctx, db, table); err != nil {
+			t.Errorf("failed to drop mixed-type bind-order table %s: %v", table, err)
+		}
+	})
+
+	// These payload sizes exercise both RXD thresholds for deferred binds. The
+	// large Go string uses a CLOB destination; the shorter VARCHAR2 value stays small.
+	largeClobText := strings.Repeat("v", 40*1024)
+	shortVarchar := "short varchar value"
+	blobPayload := make([]byte, 64*1024)
+	for i := range blobPayload {
+		blobPayload[i] = byte(i*31 + 7)
+	}
+	smallClobText := strings.Repeat("c", 16*1024)
+	nationalText := "日本語"
+	recordID := int64(17)
+	amount := int64(987654)
+
+	// SQL column order defines placeholder order; named arguments use a
+	// different order to check that each name stays paired with its value.
+	columns := "large_clob_text, short_varchar, blob_payload, " +
+		"small_clob_text, national_text, amount, record_id"
+	placeholders := ":large_clob_text, :short_varchar, :blob_payload, " +
+		":small_clob_text, :national_text, :amount, :record_id"
+	insertSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", table, columns, placeholders)
+	argsByName := map[string]any{
+		"large_clob_text": sql.Named("large_clob_text", largeClobText),
+		"short_varchar":   sql.Named("short_varchar", shortVarchar),
+		"blob_payload":    sql.Named("blob_payload", blobPayload),
+		"small_clob_text": sql.Named("small_clob_text", smallClobText),
+		"national_text":   sql.Named("national_text", nationalText),
+		"amount":          sql.Named("amount", amount),
+		"record_id":       sql.Named("record_id", recordID),
+	}
+	argumentOrder := []string{
+		"national_text", "small_clob_text", "record_id", "blob_payload", "short_varchar", "amount", "large_clob_text",
+	}
+	args := make([]any, 0, len(argumentOrder))
+	for _, name := range argumentOrder {
+		args = append(args, argsByName[name])
+	}
+	if _, err := db.ExecContext(ctx, insertSQL, args...); err != nil {
+		t.Fatalf("insert with mixed-type named binds failed: %v", err)
+	}
+
+	selectSQL := fmt.Sprintf(
+		"SELECT large_clob_text, short_varchar, blob_payload, "+
+			"small_clob_text, national_text, amount FROM %s WHERE record_id = :record_id",
+		table,
+	)
+	var gotLargeClobText, gotShortVarchar, gotSmallClobText, gotNationalText string
+	var gotBlobPayload []byte
+	var gotAmount int64
+	if err := db.QueryRowContext(ctx, selectSQL, sql.Named("record_id", recordID)).Scan(
+		&gotLargeClobText,
+		&gotShortVarchar,
+		&gotBlobPayload,
+		&gotSmallClobText,
+		&gotNationalText,
+		&gotAmount,
+	); err != nil {
+		t.Fatalf("select inserted mixed-type row failed: %v", err)
+	}
+
+	if gotLargeClobText != largeClobText {
+		t.Errorf("large CLOB text differs: got %d bytes, want %d", len(gotLargeClobText), len(largeClobText))
+	}
+	if gotShortVarchar != shortVarchar {
+		t.Errorf("short VARCHAR2 value differs: got %q, want %q", gotShortVarchar, shortVarchar)
+	}
+	if !bytes.Equal(gotBlobPayload, blobPayload) {
+		t.Errorf("BLOB payload differs: got %d bytes, want %d", len(gotBlobPayload), len(blobPayload))
+	}
+	if gotSmallClobText != smallClobText {
+		t.Errorf("small CLOB text differs: got %d bytes, want %d", len(gotSmallClobText), len(smallClobText))
+	}
+	if gotNationalText != nationalText {
+		t.Errorf("NVARCHAR2 value differs: got %q, want %q", gotNationalText, nationalText)
+	}
+	if gotAmount != amount {
+		t.Errorf("NUMBER value differs: got %d, want %d", gotAmount, amount)
+	}
+}
+
 func runPreparedInsertClob(t *testing.T, table string, rows []clobRowData) {
 	t.Helper()
 

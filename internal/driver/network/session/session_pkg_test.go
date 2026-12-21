@@ -62,7 +62,6 @@ func TestCategoryExecutor(t *testing.T) {
 	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
 }
 
-type Version = oracleTest.Version
 type TestConfig = oracleTest.TestConfig
 type TestingEnvironment = oracleTest.TestingEnvironment
 
@@ -114,17 +113,24 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestReadBA", Categories: "unitary", Exclusive: false, Fn: TestReadBA},
 	{Name: "TestWriteUI8", Categories: "unitary", Exclusive: false, Fn: TestWriteUI8},
 	{Name: "TestWriteI32", Categories: "unitary", Exclusive: false, Fn: TestWriteI32},
+	{Name: "TestWriteI32OverflowKeepsRequestOpen", Categories: "unitary", Exclusive: false, Fn: TestWriteI32OverflowKeepsRequestOpen},
 	{Name: "TestWriteBA", Categories: "unitary", Exclusive: false, Fn: TestWriteBA},
 	{Name: "TestSkipNBytes", Categories: "unitary", Exclusive: false, Fn: TestSkipNBytes},
 	{Name: "TestIsInBreakReset", Categories: "unitary", Exclusive: false, Fn: TestIsInBreakReset},
 	{Name: "TestReadMultiPacket", Categories: "unitary", Exclusive: false, Fn: TestReadMultiPacket},
 	{Name: "TestFlush", Categories: "unitary", Exclusive: false, Fn: TestFlush},
+	{Name: "TestFlushMarksOnlyFinalDataPacket", Categories: "unitary", Exclusive: false, Fn: TestFlushMarksOnlyFinalDataPacket},
 	{Name: "TestSendReset", Categories: "unitary", Exclusive: false, Fn: TestSendReset},
 	{Name: "TestPrepareReadBufferWithData", Categories: "unitary", Exclusive: false, Fn: TestPrepareReadBufferWithData},
 	{Name: "TestReadUI32MultiPacket", Categories: "unitary", Exclusive: false, Fn: TestReadUI32MultiPacket},
 	{Name: "TestWriteUI16WithFlush", Categories: "unitary", Exclusive: false, Fn: TestWriteUI16WithFlush},
 	{Name: "TestSendWithBreak", Categories: "unitary", Exclusive: false, Fn: TestSendWithBreak},
 	{Name: "TestCancelOperation", Categories: "unitary", Exclusive: false, Fn: TestCancelOperation},
+	{Name: "TestCancelDuringReadLeavesResetToMain", Categories: "unitary", Exclusive: true, Fn: TestCancelDuringReadLeavesResetToMain},
+	{Name: "TestCancelOutsideReadIsHandledByMain", Categories: "unitary", Exclusive: true, Fn: TestCancelOutsideReadIsHandledByMain},
+	{Name: "TestCancellationPreservesDataThatReleasesRead", Categories: "unitary", Exclusive: true, Fn: TestCancellationPreservesDataThatReleasesRead},
+	{Name: "TestCancelOutsideReadIsHandledBeforeSend", Categories: "unitary", Exclusive: true, Fn: TestCancelOutsideReadIsHandledBeforeSend},
+	{Name: "TestFailedReceiveLeavesDataPacketEmpty", Categories: "unitary", Exclusive: true, Fn: TestFailedReceiveLeavesDataPacketEmpty},
 	{Name: "TestHeaderMarshalUnmarshal", Categories: "unitary", Exclusive: false, Fn: TestHeaderMarshalUnmarshal},
 	{Name: "TestConnectPacketMarshal", Categories: "unitary", Exclusive: false, Fn: TestConnectPacketMarshal},
 	{Name: "TestDataPacketMarshal", Categories: "unitary", Exclusive: false, Fn: TestDataPacketMarshal},
@@ -143,7 +149,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestControlPacketUnmarshal", Categories: "unitary", Exclusive: false, Fn: TestControlPacketUnmarshal},
 	{Name: "TestResendPacketUnmarshal", Categories: "unitary", Exclusive: false, Fn: TestResendPacketUnmarshal},
 	{Name: "TestContains", Categories: "unitary", Exclusive: false, Fn: TestContains},
-	{Name: "TestGenUUID", Categories: "unitary", Exclusive: false, Fn: TestGenUUID},
 	{Name: "TestNewSessionAttsDefaults", Categories: "unitary", Exclusive: false, Fn: TestNewSessionAttsDefaults},
 	{Name: "TestSessionAttsSetFromDescription", Categories: "unitary", Exclusive: false, Fn: TestSessionAttsSetFromDescription},
 	{Name: "TestSessionAttsSetFromNil", Categories: "unitary", Exclusive: false, Fn: TestSessionAttsSetFromNil},
@@ -159,7 +164,6 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestPrepareWithSystemTrust", Categories: "unitary", Exclusive: false, Fn: TestPrepareWithSystemTrust},
 	{Name: "TestPrepareDefaultTimeout", Categories: "unitary", Exclusive: false, Fn: TestPrepareDefaultTimeout},
 	{Name: "TestPrepareWalletError", Categories: "unitary", Exclusive: false, Fn: TestPrepareWalletError},
-	{Name: "TestPrepareUUIDError", Categories: "unitary", Exclusive: false, Fn: TestPrepareUUIDError},
 	{Name: "TestPrepareNoPrefix", Categories: "unitary", Exclusive: false, Fn: TestPrepareNoPrefix},
 	{Name: "TestPrepareNonTCPSNoWalletLoad", Categories: "unitary", Exclusive: false, Fn: TestPrepareNonTCPSNoWalletLoad},
 	{Name: "TestWriteBytesWithContext", Categories: "unitary", Exclusive: false, Fn: TestWriteBytesWithContext},
@@ -167,4 +171,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestReadBytesWithContext", Categories: "unitary", Exclusive: false, Fn: TestReadBytesWithContext},
 	{Name: "TestPrepareClampsSDU", Categories: "unitary", Exclusive: false, Fn: TestPrepareClampsSDU},
 	{Name: "TestReadBytesWithContextDoesNotTruncateLargeLength", Categories: "unitary", Exclusive: false, Fn: TestReadBytesWithContextDoesNotTruncateLargeLength},
+	{Name: "TestCIDNode", Categories: "unitary", Exclusive: false, Fn: TestCIDNode},
+	{Name: "TestGetRemoteEndpoint", Categories: "unitary", Exclusive: false, Fn: TestGetRemoteEndpoint},
+	{Name: "TestSanitizeCIDValue", Categories: "unitary", Exclusive: false, Fn: TestSanitizeCIDValue},
+	{Name: "TestSendPacketCompressedTruncatedDataHeader", Categories: "unitary", Exclusive: false, Fn: TestSendPacketCompressedTruncatedDataHeader},
 }

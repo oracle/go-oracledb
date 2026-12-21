@@ -44,6 +44,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -101,6 +102,124 @@ func TestDriver_Table_Select(t *testing.T) {
 		t.Fatalf("rows err: %v", err)
 	}
 
+}
+
+// TestDriver_Table_Select creates the table, inserts a row, selects and decodes values, then cleans up.
+func TestDriver_Table_EmptyStringSelect(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	config := NewOracleDriverConfig()
+
+	config.Credentials.LogonMode = TestingConfig.Credentials.LogonMode
+	config.Credentials.User = TestingConfig.Credentials.Username
+	config.Credentials.Password = TestingConfig.Credentials.Password
+	config.ConnectDescriptor = TestingConfig.GetConnectionDSN()
+	config.DriverProperties.StrictNullValueHandling = true
+	connector, err := NewOracleConnector(config)
+
+	db := sql.OpenDB(connector)
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close db: %v", err)
+		}
+	}()
+	err = db.Ping()
+	if err != nil {
+		t.Fatalf("ping connection failed: %v", err)
+	}
+
+	table := createObjectName("t_select_string_empty")
+	//table := "godrivertest_261008_t_select_string_empty_943800"
+	ctx := context.Background()
+	cols := map[string]string{
+		"id": "number",
+		"A":  "varchar2(100)",
+		"B":  "varchar2(100)",
+		"C":  "varchar2(100)",
+	}
+	if err := createTable(ctx, db, table, cols); err != nil {
+		t.Fatalf("create table failed: %v", err)
+	}
+	defer func() {
+		if err := dropTable(ctx, db, table); err != nil {
+			t.Errorf("cleanup drop table %s failed: %v", table, err)
+		}
+	}()
+
+	if _, err := db.ExecContext(context.Background(), "INSERT INTO "+table+" (id, a,c) VALUES(42, 'AD','CD')"); err != nil {
+		t.Fatalf("insert failed: %v", err)
+	}
+
+	rows, err := db.QueryContext(context.Background(), "select id, A,B,C from "+table)
+	if err != nil {
+		t.Fatalf("select failed: %v", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id int64
+		var _a sql.NullString
+		var _b sql.NullString
+		var _c sql.NullString
+
+		if err := rows.Scan(&id, &_a, &_b, &_c); err != nil {
+			t.Fatalf("scan failed: %v", err)
+		}
+
+		t.Logf("row: id=%d a=%s b=%s c=%s", id, _a.String, _b.String, _c.String)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows err: %v", err)
+	}
+
+}
+
+// TestDriver_Select_LeadingCommentsAndWithClause verifies SELECT statements
+// with leading comments and a WITH clause execute and return their results.
+func TestDriver_Select_LeadingCommentsAndWithClause(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	defer db.Close()
+
+	tests := []struct {
+		name string
+		stmt string
+	}{
+		{
+			name: "line comment",
+			stmt: "-- leading comment\nSELECT 1 FROM dual",
+		},
+		{
+			name: "block comment",
+			stmt: "/* leading comment */ SELECT 1 FROM dual",
+		},
+		{
+			name: "with clause",
+			stmt: "WITH values_cte AS (SELECT 1 AS value FROM dual) SELECT value FROM values_cte",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var value int64
+			if err := db.QueryRowContext(context.Background(), test.stmt).Scan(&value); err != nil {
+				t.Fatalf("query failed: %v", err)
+			}
+			if value != 1 {
+				t.Fatalf("got %d, want 1", value)
+			}
+		})
+	}
 }
 
 // TestDriver_Select_5000Rows_NumberColumn verifies that the driver can fetch
@@ -427,7 +546,7 @@ func TestDriver_Exec_Query_cursor_leak(t *testing.T) {
 		}
 		db.Close()
 	}()
-
+	db.SetMaxOpenConns(1)
 	var limit int = 10000
 	for limit > 0 {
 
@@ -454,6 +573,7 @@ func TestDriver_Select_Query_cursor_leak(t *testing.T) {
 		t.Fatalf("failed to open test DB: %v", err)
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(1)
 	var limit int = 10000
 	for limit > 0 {
 		rows, err := db.QueryContext(context.Background(), "SELECT 1 FROM DUAL")
@@ -475,7 +595,6 @@ func TestDriver_Select_Query_cursor_leak(t *testing.T) {
 		rows.Close()
 		limit--
 	}
-
 }
 
 // TestDriver_PreparedStatement_Query_cursor_leak
@@ -511,7 +630,7 @@ func TestDriver_PreparedStatement_Query_cursor_leak(t *testing.T) {
 
 	var limit int = 0
 	ins := "INSERT INTO " + table + " (id, name) VALUES (:id, :d)"
-
+	db.SetMaxOpenConns(1)
 	for limit <= 10000 {
 		insStmt, err := db.PrepareContext(ctx, ins)
 		if err != nil {
@@ -1699,4 +1818,54 @@ func TestDriver_Select_NullFromComputedExpression(t *testing.T) {
 			t.Fatalf("scan failed: %v", err)
 		}
 	}
+}
+
+// TestDriver_Select_EmptySlice
+// Checks that we can insert empty byte array and fetch it back.
+func TestDriver_Select_EmptySlice(t *testing.T) {
+	t.Parallel()
+
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open DB: %v", err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	table := createObjectName("t_empty_slice")
+
+	cols := map[string]string{
+		"id":      "NUMBER PRIMARY KEY",
+		"payload": "RAW(30)",
+	}
+
+	if err := createTable(ctx, db, table, cols); err != nil {
+		t.Fatalf("create table failed: %v", err)
+	}
+	defer dropTable(ctx, db, table)
+
+	payload := []byte{}
+
+	ins := "INSERT INTO " + table + "  (id, payload) VALUES (1, :payload)"
+	insStmt, err := db.PrepareContext(ctx, ins)
+	if _, err := insStmt.ExecContext(ctx,
+		sql.Named("payload", payload),
+	); err != nil {
+		t.Fatalf("insert failed: %v", err)
+	}
+
+	var ppayload []byte
+	err = db.QueryRow("SELECT payload FROM " + table + " WHERE id = 1").Scan(&ppayload)
+	if err != nil {
+		t.Fatalf("select failed: %v", err)
+	}
+	if !bytes.Equal(payload, ppayload) {
+		t.Fatalf("payload mismatch")
+	}
+	t.Logf("payload type: %v, size: %v", reflect.TypeOf(ppayload), len(ppayload))
+
 }

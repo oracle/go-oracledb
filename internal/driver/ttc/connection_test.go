@@ -45,9 +45,11 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/oracle/config"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 	"golang.org/x/text/language"
@@ -75,15 +77,18 @@ func TestIsRefCursorDestination(t *testing.T) {
 	}
 }
 
+// TestConnection_ParseTimeZoneRejectsMalformedValues verifies valid timezone
+// offsets are accepted and malformed offsets return an error.
 func TestConnection_ParseTimeZoneRejectsMalformedValues(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		input     string
-		wantValid bool
+		name         string
+		input        string
+		wantDuration time.Duration
+		wantValid    bool
 	}{
-		{name: "valid positive timezone", input: "+05:30", wantValid: true},
-		{name: "valid negative timezone", input: "-08:15", wantValid: true},
+		{name: "valid positive timezone", input: "+05:30", wantDuration: 5*time.Hour + 30*time.Minute, wantValid: true},
+		{name: "valid negative timezone", input: "-08:15", wantDuration: -(8*time.Hour + 15*time.Minute), wantValid: true},
 		{name: "empty timezone", input: "", wantValid: false},
 		{name: "sign only timezone", input: "+", wantValid: false},
 		{name: "missing separator", input: "0530", wantValid: false},
@@ -99,12 +104,15 @@ func TestConnection_ParseTimeZoneRejectsMalformedValues(t *testing.T) {
 				}
 			}()
 
-			h, m, err := parseTimeZone(tt.input)
+			duration, err := parseTimeZone(tt.input)
 			if tt.wantValid {
 				if err != nil {
 					t.Fatalf("parseTimeZone(%q) should be valid: %v", tt.input, err)
 				}
-				fmt.Printf("PASS: accepted valid input %q -> (%d, %d)\n", tt.input, h, m)
+				if duration != tt.wantDuration {
+					t.Fatalf("parseTimeZone(%q) = %v, want %v", tt.input, duration, tt.wantDuration)
+				}
+				t.Logf("PASS: accepted valid input %q -> %v\n", tt.input, duration)
 				return
 			}
 
@@ -114,19 +122,22 @@ func TestConnection_ParseTimeZoneRejectsMalformedValues(t *testing.T) {
 			if sqlErr, ok := err.(oracleErrors.SQLError); !ok || sqlErr.ErrorCode() != string(oracleErrors.ServerTimeZoneError) {
 				t.Fatalf("parseTimeZone(%q) should return %s, got %T: %v", tt.input, oracleErrors.ServerTimeZoneError, err, err)
 			}
-			fmt.Printf("PASS: rejected malformed input %q with error: %v\n", tt.input, err)
+			t.Logf("PASS: rejected malformed input %q with error: %v\n", tt.input, err)
 		})
 	}
 }
 
+// TestNewConnectionReturnsServerTimezoneError verifies that connection setup
+// reports a server timezone initialization failure.
 func TestNewConnectionReturnsServerTimezoneError(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf[driverCommon.MessageType]()
-	shelf.RegisterMessageFactory(&mockFactory{returnMsg: NewOall18()})
+	shelf.RegisterMessageFactory(&mockFactory{returnMsg: newOall18()})
 	shelf.RegisterMessageStreamer(&mockStreamer{
 		pullMsg: &mockOer{err: common.NewOERMessageError("ORA-12345", "timezone query failed")},
 	})
 	shelf.RegisterLocalizationService(common.NewLocalizationService(language.English))
+	shelf.UpdateDriverConfig(config.NewOracleDriverConfig())
 
 	conn, err := newConnection(context.Background(), shelf, driverCommon.NewSessionContext(), &mockNetworkSession{})
 	if err == nil {
@@ -144,10 +155,12 @@ func TestNewConnectionReturnsServerTimezoneError(t *testing.T) {
 	}
 }
 
+// TestConnection_ExecContext_LocalizesError verifies that ExecContext returns
+// errors localized to the connection's language.
 func TestConnection_ExecContext_LocalizesError(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf[driverCommon.MessageType]()
-	shelf.RegisterMessageFactory(&mockFactory{returnMsg: NewOall18()})
+	shelf.RegisterMessageFactory(&mockFactory{returnMsg: newOall18()})
 	shelf.RegisterMessageStreamer(&mockStreamer{pullMsg: &mockOer{err: nil}})
 	shelf.RegisterLocalizationService(common.NewLocalizationService(language.French))
 	conn := newTestConnection(shelf, nil, &mockNetworkSession{})
@@ -169,10 +182,12 @@ func TestConnection_ExecContext_LocalizesError(t *testing.T) {
 	}
 }
 
+// TestConnection_QueryContext_LocalizesError verifies that QueryContext returns
+// errors localized to the connection's language.
 func TestConnection_QueryContext_LocalizesError(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf[driverCommon.MessageType]()
-	shelf.RegisterMessageFactory(&mockFactory{returnMsg: NewOall18()})
+	shelf.RegisterMessageFactory(&mockFactory{returnMsg: newOall18()})
 	shelf.RegisterMessageStreamer(&mockStreamer{pullMsg: &mockOer{err: nil}})
 	shelf.RegisterLocalizationService(common.NewLocalizationService(language.French))
 	conn := newTestConnection(shelf, nil, &mockNetworkSession{})
@@ -194,11 +209,13 @@ func TestConnection_QueryContext_LocalizesError(t *testing.T) {
 	}
 }
 
+// TestConnection_LocalizationStaysBoundToEachShelf verifies that localization
+// services remain isolated between connection shelves.
 func TestConnection_LocalizationStaysBoundToEachShelf(t *testing.T) {
 	t.Parallel()
 	newConn := func(lang language.Tag) *connection {
 		shelf := newShelf[driverCommon.MessageType]()
-		shelf.RegisterMessageFactory(&mockFactory{returnMsg: NewOall18()})
+		shelf.RegisterMessageFactory(&mockFactory{returnMsg: newOall18()})
 		shelf.RegisterMessageStreamer(&mockStreamer{pullMsg: &mockOer{err: nil}})
 		shelf.RegisterLocalizationService(common.NewLocalizationService(lang))
 		return newTestConnection(shelf, nil, &mockNetworkSession{})
@@ -233,6 +250,8 @@ func TestConnection_LocalizationStaysBoundToEachShelf(t *testing.T) {
 	}
 }
 
+// TestConnection_InvalidateOnOEROrSTA verifies that OER and STA status messages
+// invalidate a connection when the server requests it.
 func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf[driverCommon.MessageType]()
@@ -241,7 +260,7 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 	// Use mockFactoryWithList at startup to bypass server time zone
 	mockFactoryWithList := &mockFactoryWithList{
 		returnMsg: []driverCommon.Message[driverCommon.MessageType]{
-			NewOall18(),
+			newOall18(),
 			&mockOer{err: common.NewOERMessageError("ORA-12345", "dont read server time zone")}},
 	}
 	// Initialize the buffer will the message headers
@@ -297,10 +316,65 @@ func TestConnection_InvalidateOnOEROrSTA(t *testing.T) {
 			if !ok {
 				t.Fatal("Message should implement connectionStatusReceiver")
 			}
-			if connection._isValid != !connectionStatus.isBeingDrainned() {
-				t.Fatalf("isValid should be %t, but was %t", !connectionStatus.isBeingDrainned(), connection._isValid)
+			if connection._isValid != !connectionStatus.isBeingDrained() {
+				t.Fatalf("isValid should be %t, but was %t", !connectionStatus.isBeingDrained(), connection._isValid)
 			}
 		})
+	}
+}
+
+// TestConnection_EndOfCallStatusUpdatesTransactionState verifies that an
+// inactive end-of-call status marks and unregisters a standard transaction.
+func TestConnection_EndOfCallStatusUpdatesTransactionState(t *testing.T) {
+	t.Parallel()
+
+	connection := &connection{_isValid: true, shelf: newShelf[driverCommon.MessageType]()}
+	inactiveMessage := &tTIoer{
+		_supportsEndOfCallStatus: true,
+		eocStatus:                &endOfCallStatus{},
+	}
+	if _, err := connection._handleEndOfCallStatus(inactiveMessage, nil); err != nil {
+		t.Fatalf("inactive end-of-call status failed: %v", err)
+	}
+	if connection.shelf.getTransaction() != nil {
+		t.Fatal("an end-of-call status should not create a local transaction")
+	}
+
+	activeMessage := &tTIoer{
+		_supportsEndOfCallStatus: true,
+		eocStatus: &endOfCallStatus{
+			endOfCallStatusFlags: driverCommon.UB4(ttiEocCur),
+		},
+	}
+	if _, err := connection._handleEndOfCallStatus(activeMessage, nil); err != nil {
+		t.Fatalf("active end-of-call status failed: %v", err)
+	}
+	if connection.shelf.getTransaction() != nil {
+		t.Fatal("an end-of-call status should not create a local transaction")
+	}
+
+	transaction := newTransaction(connection, context.Background())
+	transaction.transactionState(transactionStartedClient)
+	connection.shelf.registerTransaction(transaction)
+	if transaction._transactionState != transactionStartedClient {
+		t.Fatalf("standard transaction state = %v, want client started", transaction._transactionState)
+	}
+	if _, err := connection._handleEndOfCallStatus(activeMessage, nil); err != nil {
+		t.Fatalf("active end-of-call status for standard transaction failed: %v", err)
+	}
+	if transaction._transactionState != transactionStartedServer {
+		t.Fatalf("standard transaction state = %v, want server started", transaction._transactionState)
+	}
+
+	transaction.transactionState(transactionEndedClient)
+	if _, err := connection._handleEndOfCallStatus(inactiveMessage, nil); err != nil {
+		t.Fatalf("inactive end-of-call status for standard transaction failed: %v", err)
+	}
+	if transaction._transactionState != transactionEndedServer {
+		t.Fatalf("standard transaction state = %v, want server ended", transaction._transactionState)
+	}
+	if connection.shelf.getTransaction() != nil {
+		t.Fatal("inactive end-of-call status left the standard transaction registered")
 	}
 }
 
@@ -458,6 +532,7 @@ func (m *connInvalidationMsg) GetMsgCode() driverCommon.MessageType { return m.m
 func (m *connInvalidationMsg) UnmarshalFrom(_ context.Context, _ driverCommon.Marshaller) error {
 	return nil
 }
-func (m *connInvalidationMsg) isBeingDrainned() bool {
+func (m *connInvalidationMsg) isBeingDrained() bool {
 	return m.connectionShouldBeDropped
 }
+func (m *connInvalidationMsg) transactionState() endOfCallStatusTransactionState { return unknown }

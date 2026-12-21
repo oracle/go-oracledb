@@ -554,11 +554,16 @@ func EncodeDecimal(v driver.Value) ([]byte, error) {
 	if math.IsNaN(num) || math.IsInf(num, _signAny) {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "NUMBER", "Encode", driverCommon.ReasonInvalidValue, "finite number")
 	}
-	abs := math.Abs(num)
-	if abs >= 1e126 || (abs > 0 && abs < 1e-130) {
+	if !InNumberRange(num) {
 		return nil, common.NewOracleError(oracleErrors.ConverterRange, nil, "NUMBER", "Encode", driverCommon.ReasonOutOfRange, "[1e-130, 1e126)")
 	}
 	return EncodeFloat(num)
+}
+
+// InNumberRange reports whether the magnitude of a float64 fits Oracle NUMBER.
+func InNumberRange(num float64) bool {
+	abs := math.Abs(num)
+	return abs == 0 || (abs >= 1e-130 && abs < 1e126)
 }
 
 /*

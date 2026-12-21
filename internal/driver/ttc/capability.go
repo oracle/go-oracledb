@@ -133,8 +133,9 @@ const (
 	koleLob2Cap2gbPrefetch         = "KOLE_LOB2_CAP_2GB_PREFETCH"
 	kpccapCtbShrdKeys              = "KPCCAP_CTB_SHRD_KEYS"
 	kpccapCtbTtc5Vector            = "KPCCAP_CTB_TTC5_VECTOR"
-	kpccapCtbTtc5FlexTxn           = "KPCCAP_CTB_TTC5_FLEX_TXN"
+	kpccapCtbTtc5PipelineBreak     = "KPCCAP_CTB_TTC5_PIPELINE_BREAK"
 	kpccapCtbTtc5CqnPull           = "KPCCAP_CTB_TTC5_CQN_PULL"
+	kpccapCtbTtc5SessionlessTxn    = "KPCCAP_CTB_TTC5_SESSIONLESS_TXN"
 	kpccapCtbTtc5PdbParams         = "KPCCAP_CTB_TTC5_PDB_PARAMS"
 	kpccapCtbTtcspareAltsess       = "KPCCAP_CTB_TTCSPARE_ALTSESS"
 	kpccapCtbFeatureBackportSpare2 = "KPCCAP_CTB_FEATURE_BACKPORT_SPARE2"
@@ -145,7 +146,7 @@ const (
 	kpccapCtRaft                   = "KPCCAP_CT_RAFT"
 	kpccapCtVectorFeatureBinary    = "KPCCAP_CT_VECTOR_FEATURE_BINARY"
 	kpccapCtVectorFeatureSparse    = "KPCCAP_CT_VECTOR_FEATURE_SPARSE"
-	kpccapCtResetState             = "KPCCAP_CT_RESET_STATE"
+	kpccapCtResetLogin             = "KPCCAP_CT_RESET_LOGIN"
 	// Runtime capabilities
 	kpccapRtCompat                 = "KPCCAP_RT_COMPAT"
 	kpccapRtTzEx                   = "KPCCAP_RT_TZ_EX"
@@ -241,46 +242,47 @@ func newCapabilityMetadata() *capability {
 			koleLobCapTmplocSz:             {index: 23, value: 0x08, isFlag: true, isDefault: true},         // Flag indicating that temporary LOB locator size is KOLBLTLMXL
 			koleLobCapRemDataInt:           {index: 23, value: 0x10, isFlag: true, isDefault: true},         // flag indicating that define of remote LOB as char works (data interface)
 			// "KOLE_LOB_CAP_ARRAY": {index: 23, flag: 0x20, isFlag: true}, // flag for LOB array read/write -> not included for some reason
-			koleLobCapPrfch:                {index: 23, value: 0x40, isFlag: true, isDefault: true},          // LOB capabilities for 11g begin here
-			koleLobCap12c:                  {index: 23, value: 0x80, isFlag: true, isDefault: true},          // Enables smart lob creation on the server side
-			kpccapCtKpin:                   {index: 24, value: 1, isFlag: false, isDefault: true},            // Not used default value
-			kpccapCtAqPropDqa:              {index: 25, value: 0x00, isFlag: true, isDefault: true},          // AQ not supported
-			kpccapCtbTtc2Zlnp:              {index: 26, value: 0x04, isFlag: true, isDefault: true},          // can peer handle new key-val pairs
-			kpccapCtUb2dty:                 {index: 27, value: 0x01, isFlag: true, isDefault: true},          // ub2 dty support
-			kpccapCtReplLcrx2y:             {index: 28, value: 0x01, isFlag: true, isDefault: true},          // Streams LCRX2Y propagation capability
-			kpccapCtAstr:                   {index: 29, value: 0x00, isFlag: true, isDefault: true},          // Not used default value
-			kpccapCtObfuscate:              {index: 30, value: 0x00, isFlag: true, isDefault: true},          // Not used default value
-			kpccapCtbOci2Cqc:               {index: 31, value: 0x04, isFlag: true, isDefault: true},          // remote handles OCI query caching
-			kpccapCtbOci2Edition:           {index: 31, value: 0x08, isFlag: true, isDefault: true},          // application EDITION
-			kpccapCtbOci2Srvcp:             {index: 31, value: 0x10, isFlag: true, isDefault: true},          // Server-side Connection pooling
-			kpccapCtProxy:                  {index: 32, value: 0x00, isFlag: true, isDefault: true},          // Not used default value
-			kpccapCtStrmsCca:               {index: 33, value: 0x00, isFlag: true, isDefault: true},          // Not used default value
-			kpccapCtMaxocfn:                {index: 34, value: maxOcfn, isFlag: false, isDefault: true},      // understanding Server Piggyback Function code
-			kpccapCtbOci3Ocssync:           {index: 35, value: 0x20, isFlag: true, isDefault: true},          // sessstate sync via s2c piggyback
-			kpccapCtbOci3AppcontAuto:       {index: 35, value: 0x80, isFlag: true, isDefault: true},          // Client to send pdbuid when getting PDB's startup time in OFGI request
-			kpccapCtbXMLCsxxmlt:            {index: 36, value: 0x01, isFlag: true, isDefault: true},          // client can decode CSX XMLType image
-			kpccapCtbXMLLobstrImgOnly:      {index: 36, value: 0x02, isFlag: true, isDefault: true},          // client can understand only lob/string based images
-			kpccapCtbTtc3Colmetadata:       {index: 37, value: 0x01, isFlag: true, isDefault: true},          // column metadata byte
-			kpccapCtbTtc3Tzver:             {index: 37, value: 0x02, isFlag: true, isDefault: true},          // remote to send timezone version
-			kpccapCtbTtc3Implres:           {index: 37, value: 0x10, isFlag: true, isDefault: true},          // Implicit Results feature, 12g
-			kpccapCtbTtc3BigchunkClr:       {index: 37, value: 0x20, isFlag: true, isDefault: true},          // ttcclr supports big chunks
-			kpccapCtbTtc3KeepOutOrder:      {index: 37, value: 0x80, isFlag: true, isDefault: true},          // preserve out bind order
-			kpccapCtXstreamOut:             {index: 38, value: 0x00, isFlag: true, isDefault: true},          // XStream Out capability
-			kpccapCtDtysesssignRecVsn:      {index: 39, value: ttcFldVsn231, isFlag: false, isDefault: true}, // 20.1 ext 1
-			kpccapCtbTtc4FastReneg:         {index: 40, value: 0x02, isFlag: true, isDefault: true},          // can renegotiate post logon with 1 RPC
-			kpccapCtbTtc4Ibnm:              {index: 40, value: 0x04, isFlag: true, isDefault: true},          // supports inband notifications
-			kpccapCtbTtc4BigTztc:           {index: 40, value: 0x10, isFlag: true, isDefault: true},          // understands 4 byte length DST tables
-			kpccapCtbTtc4ExplBound:         {index: 40, value: 0x40, isFlag: true, isDefault: true},          // Explicit request boundary support
+			koleLobCapPrfch:                {index: 23, value: 0x40, isFlag: true, isDefault: true},           // LOB capabilities for 11g begin here
+			koleLobCap12c:                  {index: 23, value: 0x80, isFlag: true, isDefault: true},           // Enables smart lob creation on the server side
+			kpccapCtKpin:                   {index: 24, value: 1, isFlag: false, isDefault: true},             // Not used default value
+			kpccapCtAqPropDqa:              {index: 25, value: 0x00, isFlag: true, isDefault: true},           // AQ not supported
+			kpccapCtbTtc2Zlnp:              {index: 26, value: 0x04, isFlag: true, isDefault: true},           // can peer handle new key-val pairs
+			kpccapCtUb2dty:                 {index: 27, value: 0x01, isFlag: true, isDefault: true},           // ub2 dty support
+			kpccapCtReplLcrx2y:             {index: 28, value: 0x01, isFlag: true, isDefault: true},           // Streams LCRX2Y propagation capability
+			kpccapCtAstr:                   {index: 29, value: 0x00, isFlag: true, isDefault: true},           // Not used default value
+			kpccapCtObfuscate:              {index: 30, value: 0x00, isFlag: true, isDefault: true},           // Not used default value
+			kpccapCtbOci2Cqc:               {index: 31, value: 0x04, isFlag: true, isDefault: true},           // remote handles OCI query caching
+			kpccapCtbOci2Edition:           {index: 31, value: 0x08, isFlag: true, isDefault: true},           // application EDITION
+			kpccapCtbOci2Srvcp:             {index: 31, value: 0x10, isFlag: true, isDefault: true},           // Server-side Connection pooling
+			kpccapCtProxy:                  {index: 32, value: 0x00, isFlag: true, isDefault: true},           // Not used default value
+			kpccapCtStrmsCca:               {index: 33, value: 0x00, isFlag: true, isDefault: true},           // Not used default value
+			kpccapCtMaxocfn:                {index: 34, value: byte(maxOcfn), isFlag: false, isDefault: true}, // understanding Server Piggyback Function code
+			kpccapCtbOci3Ocssync:           {index: 35, value: 0x20, isFlag: true, isDefault: true},           // sessstate sync via s2c piggyback
+			kpccapCtbOci3AppcontAuto:       {index: 35, value: 0x80, isFlag: true, isDefault: true},           // Client to send pdbuid when getting PDB's startup time in OFGI request
+			kpccapCtbXMLCsxxmlt:            {index: 36, value: 0x01, isFlag: true, isDefault: true},           // client can decode CSX XMLType image
+			kpccapCtbXMLLobstrImgOnly:      {index: 36, value: 0x02, isFlag: true, isDefault: true},           // client can understand only lob/string based images
+			kpccapCtbTtc3Colmetadata:       {index: 37, value: 0x01, isFlag: true, isDefault: true},           // column metadata byte
+			kpccapCtbTtc3Tzver:             {index: 37, value: 0x02, isFlag: true, isDefault: false},          // remote to send timezone version
+			kpccapCtbTtc3Implres:           {index: 37, value: 0x10, isFlag: true, isDefault: true},           // Implicit Results feature, 12g
+			kpccapCtbTtc3BigchunkClr:       {index: 37, value: 0x20, isFlag: true, isDefault: true},           // ttcclr supports big chunks
+			kpccapCtbTtc3KeepOutOrder:      {index: 37, value: 0x80, isFlag: true, isDefault: true},           // preserve out bind order
+			kpccapCtXstreamOut:             {index: 38, value: 0x00, isFlag: true, isDefault: true},           // XStream Out capability
+			kpccapCtDtysesssignRecVsn:      {index: 39, value: ttcFldVsn231, isFlag: false, isDefault: true},  // 20.1 ext 1
+			kpccapCtbTtc4FastReneg:         {index: 40, value: 0x02, isFlag: true, isDefault: true},           // can renegotiate post logon with 1 RPC
+			kpccapCtbTtc4Ibnm:              {index: 40, value: 0x04, isFlag: true, isDefault: true},           // supports inband notifications
+			kpccapCtbTtc4BigTztc:           {index: 40, value: 0x10, isFlag: true, isDefault: true},           // understands 4 byte length DST tables
+			kpccapCtbTtc4ExplBound:         {index: 40, value: 0x40, isFlag: true, isDefault: true},           // Explicit request boundary support
 			kpccapCtSqlidLength:            {index: 41, value: sqlidLength, isFlag: false, isDefault: true},
-			koleLob2CapQuasi:               {index: 42, value: 0x01, isFlag: true, isDefault: true}, // flag used for V4 value based locator feature in 20c
-			koleLob2CapVbl32:               {index: 42, value: 0x02, isFlag: true, isDefault: true}, // For Value based locators, assume default prefetch of 32K
-			koleLob2Cap2gbPrefetch:         {index: 42, value: 0x04, isFlag: true, isDefault: true}, // LOB prefetch buffer can be up to 2G
-			kpccapCtbShrdKeys:              {index: 43, value: 0x00, isFlag: true, isDefault: true}, // Not used default value
-			kpccapCtbTtc5Vector:            {index: 44, value: 0x08, isFlag: true, isDefault: true}, // vector type supported
-			kpccapCtbTtc5FlexTxn:           {index: 44, value: 0x10, isFlag: true, isDefault: true}, // supports Flex transaction
-			kpccapCtbTtc5CqnPull:           {index: 44, value: 0x40, isFlag: true, isDefault: true}, // supports CQN pull model
-			kpccapCtbTtc5PdbParams:         {index: 44, value: 0x80, isFlag: true, isDefault: true}, // container params
-			kpccapCtbTtcspareAltsess:       {index: 45, value: 0x01, isFlag: true, isDefault: true}, // understands alter session pbk
+			koleLob2CapQuasi:               {index: 42, value: 0x01, isFlag: true, isDefault: true},  // flag used for V4 value based locator feature in 20c
+			koleLob2CapVbl32:               {index: 42, value: 0x02, isFlag: true, isDefault: true},  // For Value based locators, assume default prefetch of 32K
+			koleLob2Cap2gbPrefetch:         {index: 42, value: 0x04, isFlag: true, isDefault: true},  // LOB prefetch buffer can be up to 2G
+			kpccapCtbShrdKeys:              {index: 43, value: 0x00, isFlag: true, isDefault: true},  // Not used default value
+			kpccapCtbTtc5Vector:            {index: 44, value: 0x08, isFlag: true, isDefault: true},  // vector type supported
+			kpccapCtbTtc5PipelineBreak:     {index: 44, value: 0x10, isFlag: true, isDefault: false}, // supports pipeline break
+			kpccapCtbTtc5SessionlessTxn:    {index: 44, value: 0x20, isFlag: true, isDefault: true},  // supports sessionless transactions
+			kpccapCtbTtc5CqnPull:           {index: 44, value: 0x40, isFlag: true, isDefault: true},  // supports CQN pull model
+			kpccapCtbTtc5PdbParams:         {index: 44, value: 0x80, isFlag: true, isDefault: true},  // container params
+			kpccapCtbTtcspareAltsess:       {index: 45, value: 0x01, isFlag: true, isDefault: true},  // understands alter session pbk
 			kpccapCtbFeatureBackportSpare2: {index: 46, value: 0x00, isFlag: true, isDefault: true},
 			kpccapCtbFeatureBackportSpare3: {index: 47, value: 0x00, isFlag: true, isDefault: true},
 			kpccapCtbFeatureBackportSpare4: {index: 48, value: 0x00, isFlag: true, isDefault: true},
@@ -289,7 +291,7 @@ func newCapabilityMetadata() *capability {
 			kpccapCtRaft:                   {index: 51, value: 0x00, isFlag: true, isDefault: true},
 			kpccapCtVectorFeatureBinary:    {index: 52, value: 0x01, isFlag: true, isDefault: true}, // BINARY dimension type for VECTOR is supported
 			kpccapCtVectorFeatureSparse:    {index: 52, value: 0x02, isFlag: true, isDefault: true}, // Sparse encoding format for VECTOR is supported
-			kpccapCtResetState:             {index: 53, value: 0x35, isFlag: true, isDefault: true}, // supports reset of session state on connection reuse
+			kpccapCtResetLogin:             {index: 53, value: 0x02, isFlag: true, isDefault: true}, // supports LOGIN-level reset state
 		},
 		// Runtime capabilities
 		knownUsedRuntimeCapabilities: map[string]capabilityMetadata{
@@ -385,16 +387,15 @@ func (cap *capability) UnmarshalFrom(ctx context.Context, mar driverCommon.Marsh
 		common.Odl.Warn("Failed to unmarshal runtime capabilities", "error", err)
 		return common.NewOracleError(oracleErrors.FailUnmarshal, err, "Capability")
 	}
-	if length > 0 {
-		cap.runTimeCapabilities = make([]byte, length)
-		for i := range cap.runTimeCapabilities {
-			val, err := mar.UnmarshalUB1(ctx)
-			if err != nil {
-				common.Odl.Warn("Failed to unmarshal runtime capabilities", "error", err)
-				return common.NewOracleError(oracleErrors.FailUnmarshal, err, "Capability")
-			}
-			cap.runTimeCapabilities[i] = byte(val)
+	// Replace assumed capabilities even when the server reports none.
+	cap.runTimeCapabilities = make([]byte, length)
+	for i := range cap.runTimeCapabilities {
+		val, err := mar.UnmarshalUB1(ctx)
+		if err != nil {
+			common.Odl.Warn("Failed to unmarshal runtime capabilities", "error", err)
+			return common.NewOracleError(oracleErrors.FailUnmarshal, err, "Capability")
 		}
+		cap.runTimeCapabilities[i] = byte(val)
 	}
 	return nil
 }
@@ -444,9 +445,10 @@ func (cap *capability) adjustCapabilityFrom(serverCap *capability) {
 	cap.runTimeCapabilities[kpccapRtbTtc.index] |= kpccapRtbTtc.value
 
 	kpccapCtbTtc3Index := int(cap.knownUsedCompileTimeCapabilities[kpccapCtbTtc3Tzver].index)
-	if len(serverCap.compileTimeCapabilities) > kpccapCtbTtc3Index && serverCap.compileTimeCapabilities[kpccapCtbTtc3Index] != cap.knownUsedCompileTimeCapabilities[kpccapCtbTtc3Tzver].value {
-		cap.compileTimeCapabilities[kpccapCtbTtc3Index] &= ^cap.knownUsedCompileTimeCapabilities[kpccapCtbTtc3Tzver].value
-		cap.runTimeCapabilities[kpccapRtTz.index] &= ^kpccapRtTz.value
+	kpccapCtbTtc3TzverFlag := cap.knownUsedCompileTimeCapabilities[kpccapCtbTtc3Tzver].value
+	if len(serverCap.compileTimeCapabilities) > kpccapCtbTtc3Index &&
+		serverCap.compileTimeCapabilities[kpccapCtbTtc3Index]&kpccapCtbTtc3TzverFlag != kpccapCtbTtc3TzverFlag {
+		cap.compileTimeCapabilities[kpccapCtbTtc3Index] &= ^kpccapCtbTtc3TzverFlag
 	}
 }
 

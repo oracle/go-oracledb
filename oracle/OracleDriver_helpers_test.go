@@ -238,3 +238,114 @@ func parseTimeZone(timezone string) (int, int) {
 	TZM, _ := strconv.Atoi(items[1])
 	return sign * TZH, sign * TZM
 }
+
+type DatabaseVersion struct {
+	Major                 int
+	ReleaseUpdate         int
+	ReleaseUpdateRevision int
+	Increment             int
+	Extension             int
+}
+
+func (v DatabaseVersion) String() string {
+	return fmt.Sprintf("%d.%d.%d.%d.%d",
+		v.Major,
+		v.ReleaseUpdate,
+		v.ReleaseUpdateRevision,
+		v.Increment,
+		v.Extension,
+	)
+}
+
+type DBInfo struct {
+	ProductName  string
+	Version      DatabaseVersion
+	Name         string
+	User         string
+	Schema       string
+	Instance     string
+	IsPrivileged bool
+}
+
+func (bdi *DBInfo) String() string {
+	return fmt.Sprintf("DBInfo{ProductName=%s, Version=%s, Name=%s, User=%s, Schema=%s, Instance=%s, IsPrivileged=%v}",
+		bdi.ProductName, bdi.Version, bdi.Name, bdi.User, bdi.Schema, bdi.Instance, bdi.IsPrivileged)
+}
+
+type SessionInfo struct {
+	User string
+	Id   string
+}
+
+func (si *SessionInfo) String() string {
+	return fmt.Sprintf("SessionInfo{User=%s, SessionID=%s}", si.User, si.Id)
+}
+
+const componentInfoSQL = "SELECT PRODUCT, VERSION_FULL FROM product_component_version"
+const userEnvSQL = "SELECT SYS_CONTEXT('USERENV', 'DB_NAME') AS db_name,  SYS_CONTEXT('USERENV', 'INSTANCE_NAME') AS instance_name,  SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS current_schema , SYS_CONTEXT('USERENV', 'SESSION_USER') AS username FROM DUAL"
+const userSessionSQL = "SELECT SYS_CONTEXT('USERENV', 'SESSION_USER') AS username,  SYS_CONTEXT('USERENV', 'SID') AS sid FROM DUAL"
+const dbaSql = "SELECT SYS_CONTEXT('USERENV', 'ISDBA') AS is_sysdba FROM DUAL"
+
+// getRemoteDBDetails return information about the connected database
+func getRemoteDBDetails(db *sql.DB) (DBInfo, error) {
+
+	var result = DBInfo{}
+
+	row := db.QueryRow(componentInfoSQL)
+	err := row.Err()
+	if err != nil {
+		return result, err
+	}
+	var ver string
+	err = row.Scan(&result.ProductName, &ver)
+	if err != nil {
+		return result, err
+	}
+
+	components := strings.Split(ver, ".")
+	result.Version = DatabaseVersion{}
+	result.Version.Major, err = strconv.Atoi(components[0])
+	result.Version.ReleaseUpdate, err = strconv.Atoi(components[1])
+	result.Version.ReleaseUpdateRevision, err = strconv.Atoi(components[2])
+	result.Version.Increment, err = strconv.Atoi(components[3])
+	result.Version.Extension, err = strconv.Atoi(components[4])
+
+	row = db.QueryRow(userEnvSQL)
+	err = row.Err()
+	if err != nil {
+		return result, err
+	}
+	err = row.Scan(&result.Name, &result.Instance, &result.Schema, &result.User)
+	if err != nil {
+		return result, err
+	}
+
+	row = db.QueryRow(dbaSql)
+	err = row.Err()
+	if err != nil {
+		return result, err
+	}
+	err = row.Scan(&result.IsPrivileged)
+	if err != nil {
+		return result, err
+	}
+
+	return result, nil
+}
+
+func getConnectionDetails(connection *sql.Conn) (SessionInfo, error) {
+	var result = SessionInfo{}
+
+	row := connection.QueryRowContext(context.Background(), userSessionSQL)
+	err := row.Err()
+	if err != nil {
+		return result, err
+	}
+
+	err = row.Scan(&result.User, &result.Id)
+	if err != nil {
+		return result, err
+	}
+
+	return result, nil
+}

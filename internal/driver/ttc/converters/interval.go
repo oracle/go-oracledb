@@ -45,6 +45,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -79,8 +80,8 @@ const (
 	// not a wire-storage constraint; the years field is stored as a 4-byte signed int.
 	_maxYearPrecisionDigits = 9
 
-	// _intervalDSEncodingLen is the expected wire size for INTERVAL DAY TO SECOND.
-	_intervalDSEncodingLen = 11
+	// IntervalDSEncodingLen is the expected wire size for INTERVAL DAY TO SECOND.
+	IntervalDSEncodingLen = 11
 
 	// Time unit bounds
 	_hoursPerDay      = 24
@@ -104,6 +105,11 @@ const (
 
 	// Maximum fractional second value in nanoseconds
 	_maxFractionNs = 999999999
+
+	// Region-form INTERVAL DAY TO SECOND values use the high hour-byte range
+	// to mark a region ID and a separate bias for the encoded offset hour.
+	_intervalDSRegionIDFlag   = 120
+	_intervalDSRegionHourBias = 181
 
 	// Wire indexes for INTERVAL YEAR TO MONTH (5 bytes)
 	_ytmYearsStart = 0
@@ -322,24 +328,138 @@ func EncodeIntervalYearToMonth(v driver.Value) (driverCommon.B1Array, error) {
 }
 
 // INTERVAL DAY TO SECOND (D2S)
-// Wire (11 bytes):
+// Wire offset form (11 bytes):
 //   [0..3]:  big-endian int32 days XOR 0x80000000
 //   [4]:     hour   = 60 + hh (0..23)
 //   [5]:     minute = 60 + mi (0..59)
 //   [6]:     second = 60 + ss (0..59)
 //   [7..10]: big-endian uint32 fractional seconds in nanoseconds (0..999,999,999)
+// Wire Region-ID form (byte 4 > _intervalDSRegionIDFlag):
+//   [0..1]   big-endian uint16 days, biased by 0x8000
+//   [2..3]   packed Oracle region ID
+//   [4]      hour   encoded as 181 + hh
+//   [5]:     minute = 60 + mi (0..59)
+//   [6]:     second = 60 + ss (0..59)
+//   [7..10]: big-endian uint32 fractional seconds in nanoseconds (0..999,999,999)
 // Canonical string: "[+|-]DD HH:MM:SS[.FFFFFFFFF]"
 
-// DecodeIntervalDayToSecond converts an 11-byte INTERVAL DAY TO SECOND wire value
-// to its canonical string representation.
+// intervalDayToSecondComponents contains the signed components decoded from an
+// INTERVAL DAY TO SECOND wire value.
+type intervalDayToSecondComponents struct {
+	days        int64
+	hours       int64
+	minutes     int64
+	seconds     int64
+	nanoseconds int64
+	regionID    uint16
+	hasRegionID bool
+}
+
+// decodeIntervalDayToSecondComponents validates and decodes the components
+// shared by the INTERVAL DAY TO SECOND string and duration decoders.
 //
 // Input:
-//   - value: an 11-byte buffer with the layout:
+//   - value: an 11-byte buffer in either offset or region-ID form.
+//   - Offset form:
 //   - bytes 0..3 : big-endian int32 days, XOR'ed with 0x80000000
 //   - byte  4    : hour   encoded as 60 + hh (hh in [-23..+23])
+//   - Region-ID form (byte 4 > _intervalDSRegionIDFlag):
+//   - bytes 0..1 : big-endian uint16 days, biased by 0x8000
+//   - bytes 2..3 : packed Oracle region ID
+//   - byte  4    : hour   encoded as 181 + hh
+//   - Both forms:
 //   - byte  5    : minute encoded as 60 + mi (mi in [-59..+59])
 //   - byte  6    : second encoded as 60 + ss (ss in [-59..+59])
 //   - bytes 7..10: big-endian int32 fractional nanoseconds XOR'ed with 0x80000000
+//
+// Output:
+//
+// intervalDayToSecondComponents: containing days, hours, minutes, seconds,
+// nanoseconds, and optional region-ID metadata
+//
+// Possible errors:
+//   - invalid length (must be exactly 11): ConverterExpectedFormat/invalid-length
+//   - invalid hour bias byte:   ConverterRange/invalid-hour-bias
+//   - invalid minute bias byte: ConverterRange/invalid-minute-bias
+//   - invalid second bias byte: ConverterRange/invalid-second-bias
+//   - invalid fractional nanoseconds (abs > 999,999,999): ConverterRange/invalid-fraction
+func decodeIntervalDayToSecondComponents(value driverCommon.B1Array) (intervalDayToSecondComponents, error) {
+	if len(value) != IntervalDSEncodingLen {
+		common.Odl.Error(
+			"DecodeIntervalDayToSecond: unexpected interval value length",
+			"value",
+			value,
+			"expected-length",
+			IntervalDSEncodingLen)
+		return intervalDayToSecondComponents{}, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidLength, IntervalDSEncodingLen)
+	}
+
+	// An hour byte above LDIREGIDFLAG signals the region-ID form.
+	hb := value[_dsHourIdx]
+	mb := value[_dsMinuteIdx]
+	sb := value[_dsSecondIdx]
+	hasRegionID := int(hb) > _intervalDSRegionIDFlag
+	var days int64
+	var hoursSigned int64
+	var regionID uint16
+	if hasRegionID {
+		// Region form repurposes the first two bytes for a biased int16 day
+		// count and the next two bytes for the packed Oracle region ID.
+		days = int64(binary.BigEndian.Uint16(value[:2])) - 0x8000
+		regionID = uint16((int(value[2]&0x7f) << 6) | (int(value[3]&0xfc) >> 2))
+		hoursSigned = int64(hb) - _intervalDSRegionHourBias
+		minRegionHourByte := _intervalDSRegionHourBias - (_hoursPerDay - 1)
+		maxRegionHourByte := _intervalDSRegionHourBias + (_hoursPerDay - 1)
+		if hoursSigned < -(_hoursPerDay-1) || hoursSigned > _hoursPerDay-1 {
+			common.Odl.Error("DecodeIntervalDayToSecond: invalid region hour bias", "byte", hb, "expectedMin", minRegionHourByte, "expectedMax", maxRegionHourByte)
+			return intervalDayToSecondComponents{}, common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidHourBias, minRegionHourByte, maxRegionHourByte)
+		}
+	} else {
+		// Offset form stores days as an int32 with XOR bias.
+		rawDays := binary.BigEndian.Uint32(value[_dsDaysStart : _dsDaysStart+_dsDaysLen])
+		days = int64(int32(rawDays ^ _yearXorBias))
+		if hb < _minEncodedHour || hb > _maxEncodedHour {
+			common.Odl.Error("DecodeIntervalDayToSecond: invalid hour bias", "byte", hb, "expectedMin", _minEncodedHour, "expectedMax", _maxEncodedHour)
+			return intervalDayToSecondComponents{}, common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidHourBias, _minEncodedHour, _maxEncodedHour)
+		}
+		hoursSigned = int64(hb) - int64(_monthBias)
+	}
+	if mb < _minEncodedMinute || mb > _maxEncodedMinute {
+		common.Odl.Error("DecodeIntervalDayToSecond: invalid minute bias", "byte", mb, "expectedMin", _minEncodedMinute, "expectedMax", _maxEncodedMinute)
+		return intervalDayToSecondComponents{}, common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidMinuteBias, _minEncodedMinute, _maxEncodedMinute)
+	}
+	if sb < _minEncodedSecond || sb > _maxEncodedSecond {
+		common.Odl.Error("DecodeIntervalDayToSecond: invalid second bias", "byte", sb, "expectedMin", _minEncodedSecond, "expectedMax", _maxEncodedSecond)
+		return intervalDayToSecondComponents{}, common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidSecondBias, _minEncodedSecond, _maxEncodedSecond)
+	}
+	minsSigned := int64(mb) - int64(_monthBias)
+	secsSigned := int64(sb) - int64(_monthBias)
+
+	// Fractional seconds (nanoseconds) with XOR/offset bias
+	rawNs := binary.BigEndian.Uint32(value[_dsFracStart : _dsFracStart+_dsFracLen])
+	nsSigned := int64(int32(rawNs ^ _yearXorBias))
+	nsAbs := nsSigned
+	if nsAbs < 0 {
+		nsAbs = -nsAbs
+	}
+	if nsAbs > _maxFractionNs {
+		common.Odl.Error("DecodeIntervalDayToSecond: invalid fractional nanoseconds", "value", nsSigned)
+		return intervalDayToSecondComponents{}, common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidFraction, 0, _maxFractionNs)
+	}
+
+	return intervalDayToSecondComponents{
+		days:        days,
+		hours:       hoursSigned,
+		minutes:     minsSigned,
+		seconds:     secsSigned,
+		nanoseconds: nsSigned,
+		regionID:    regionID,
+		hasRegionID: hasRegionID,
+	}, nil
+}
+
+// DecodeIntervalDayToSecond converts an 11-byte INTERVAL DAY TO SECOND wire value
+// to its canonical string representation.
 //
 // Output:
 //   - Canonical string "[+|-]DD HH:MM:SS[.FFFFFFFFF]" where:
@@ -355,73 +475,35 @@ func EncodeIntervalYearToMonth(v driver.Value) (driverCommon.B1Array, error) {
 //   - invalid second bias byte: ConverterRange/invalid-second-bias
 //   - invalid fractional nanoseconds (abs > 999,999,999): ConverterRange/invalid-fraction
 func DecodeIntervalDayToSecond(value driverCommon.B1Array) (string, error) {
-	if len(value) != _intervalDSEncodingLen {
-		common.Odl.Error(
-			"DecodeIntervalDayToSecond: unexpected interval value length",
-			"value",
-			value,
-			"expected-length",
-			_intervalDSEncodingLen)
-		return "", common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidLength, _intervalDSEncodingLen)
+	components, err := decodeIntervalDayToSecondComponents(value)
+	if err != nil {
+		return "", err
 	}
 
-	// Days: int32 with XOR bias
-	rawDays := binary.BigEndian.Uint32(value[_dsDaysStart : _dsDaysStart+_dsDaysLen])
-	daysSigned := int32(rawDays ^ _yearXorBias)
-
-	// Hour/minute/second with +60 bias (allow negative components)
-	hb := value[_dsHourIdx]
-	mb := value[_dsMinuteIdx]
-	sb := value[_dsSecondIdx]
-	if hb < _minEncodedHour || hb > _maxEncodedHour {
-		common.Odl.Error("DecodeIntervalDayToSecond: invalid hour bias", "byte", hb, "expectedMin", _minEncodedHour, "expectedMax", _maxEncodedHour)
-		return "", common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidHourBias, _minEncodedHour, _maxEncodedHour)
-	}
-	if mb < _minEncodedMinute || mb > _maxEncodedMinute {
-		common.Odl.Error("DecodeIntervalDayToSecond: invalid minute bias", "byte", mb, "expectedMin", _minEncodedMinute, "expectedMax", _maxEncodedMinute)
-		return "", common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidMinuteBias, _minEncodedMinute, _maxEncodedMinute)
-	}
-	if sb < _minEncodedSecond || sb > _maxEncodedSecond {
-		common.Odl.Error("DecodeIntervalDayToSecond: invalid second bias", "byte", sb, "expectedMin", _minEncodedSecond, "expectedMax", _maxEncodedSecond)
-		return "", common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidSecondBias, _minEncodedSecond, _maxEncodedSecond)
-	}
-	hoursSigned := int(hb) - int(_monthBias)
-	minsSigned := int(mb) - int(_monthBias)
-	secsSigned := int(sb) - int(_monthBias)
-
-	// Fractional seconds (nanoseconds) with XOR/offset bias
-	rawNs := binary.BigEndian.Uint32(value[_dsFracStart : _dsFracStart+_dsFracLen])
-	nsSigned := int64(int32(rawNs ^ _yearXorBias))
-	nsAbs := nsSigned
-	if nsAbs < 0 {
-		nsAbs = -nsAbs
-	}
-	if nsAbs > _maxFractionNs {
-		common.Odl.Error("DecodeIntervalDayToSecond: invalid fractional nanoseconds", "value", nsSigned)
-		return "", common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonInvalidFraction, 0, _maxFractionNs)
-	}
-
-	// Determine sign from any component (all components share the same sign by encoding contract)
-	neg := daysSigned < 0 || hoursSigned < 0 || minsSigned < 0 || secsSigned < 0 || nsSigned < 0
+	// All components share the interval sign; use it to format their magnitudes.
+	neg := components.days < 0 || components.hours < 0 || components.minutes < 0 || components.seconds < 0 || components.nanoseconds < 0
 
 	// Absolute components for formatting
-	dd := daysSigned
+	dd := components.days
 	if dd < 0 {
 		dd = -dd
 	}
-	hh := hoursSigned
+	hh := components.hours
 	if hh < 0 {
 		hh = -hh
 	}
-	mm := minsSigned
+	mm := components.minutes
 	if mm < 0 {
 		mm = -mm
 	}
-	ss := secsSigned
+	ss := components.seconds
 	if ss < 0 {
 		ss = -ss
 	}
-	fs := nsAbs // 0..999,999,999
+	fs := components.nanoseconds
+	if fs < 0 {
+		fs = -fs
+	}
 
 	// Days formatting per tests
 	var daysStr string
@@ -446,6 +528,55 @@ func DecodeIntervalDayToSecond(value driverCommon.B1Array) (string, error) {
 		return fmt.Sprintf("-%s %02d:%02d:%02d.%s", daysStr, hh, mm, ss, fracStr), nil
 	}
 	return fmt.Sprintf("%s %02d:%02d:%02d.%s", daysStr, hh, mm, ss, fracStr), nil
+}
+
+// DecodeIntervalDayToSecondDuration decodes an INTERVAL DAY TO SECOND wire
+// value into a time.Duration. It returns an error if the interval exceeds the
+// range representable by time.Duration.
+func DecodeIntervalDayToSecondDuration(value driverCommon.B1Array) (time.Duration, error) {
+	components, err := decodeIntervalDayToSecondComponents(value)
+	if err != nil {
+		return 0, err
+	}
+
+	negative := components.days < 0 || components.hours < 0 || components.minutes < 0 || components.seconds < 0 || components.nanoseconds < 0
+	maxMagnitude := uint64(math.MaxInt64)
+	if negative {
+		// time.Duration can represent one more negative nanosecond than positive.
+		maxMagnitude++
+	}
+
+	parts := [...]struct {
+		value int64
+		unit  uint64
+	}{
+		{components.days, uint64(_nsPerDay)},
+		{components.hours, uint64(_nsPerHour)},
+		{components.minutes, uint64(_nsPerMinute)},
+		{components.seconds, uint64(_nsPerSecond)},
+		{components.nanoseconds, 1},
+	}
+	totalNanoseconds := uint64(0)
+	for _, part := range parts {
+		magnitude := part.value
+		if magnitude < 0 {
+			magnitude = -magnitude
+		}
+		magnitudeUnsigned := uint64(magnitude)
+		if magnitudeUnsigned > (maxMagnitude-totalNanoseconds)/part.unit {
+			common.Odl.Error("DecodeIntervalDayToSecondDuration: duration out of range", "components", components)
+			return 0, common.NewOracleError(oracleErrors.ConverterRange, nil, "IntervalDayToSecond", "Decode", driverCommon.ReasonOutOfRange, math.MinInt64, math.MaxInt64)
+		}
+		totalNanoseconds += magnitudeUnsigned * part.unit
+	}
+
+	if negative {
+		if totalNanoseconds == uint64(math.MaxInt64)+1 {
+			return time.Duration(math.MinInt64), nil
+		}
+		return -time.Duration(totalNanoseconds), nil
+	}
+	return time.Duration(totalNanoseconds), nil
 }
 
 // EncodeIntervalDayToSecond converts a canonical string into an 11-byte
@@ -592,7 +723,7 @@ func EncodeIntervalDayToSecond(v driver.Value) (driverCommon.B1Array, error) {
 	}
 
 	// Assemble the 11-byte wire encoding using +60 bias for H/M/S and 0x80000000 XOR bias for day and fractional
-	encoded := make(driverCommon.B1Array, _intervalDSEncodingLen)
+	encoded := make(driverCommon.B1Array, IntervalDSEncodingLen)
 	rawDays := uint32(int32(daySigned)) ^ _yearXorBias
 	binary.BigEndian.PutUint32(encoded[_dsDaysStart:_dsDaysStart+_dsDaysLen], rawDays)
 	encoded[_dsHourIdx] = byte(int(_monthBias) + int(hhSigned)) // may be below/above 0x3C due to negative/positive hour

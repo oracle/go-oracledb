@@ -97,7 +97,7 @@ func TestConnectorConcurrentShardingIsolation(t *testing.T) {
 			}
 			return &mockConnectorNetworkSession{}, nil
 		},
-		func(*oracleconfig.OracleDriverConfig, driverCommon.NetworkSession, common.Registry[oracleProviders.Provider]) (driverCommon.ConnectionInstantiator, error) {
+		func(string, *oracleconfig.OracleDriverConfig, driverCommon.NetworkSession, common.Registry[oracleProviders.Provider]) (driverCommon.ConnectionInstantiator, error) {
 			return mockConnectorConnectionInstantiator{conn: mockConnectorDriverConn{}}, nil
 		})
 	if err != nil {
@@ -150,7 +150,7 @@ func TestConnectorShardingRetryAndCleanup(t *testing.T) {
 				return nil, errors.New("dial failed")
 			}
 			return ns, nil
-		}, func(*oracleconfig.OracleDriverConfig, driverCommon.NetworkSession, common.Registry[oracleProviders.Provider]) (driverCommon.ConnectionInstantiator, error) {
+		}, func(string, *oracleconfig.OracleDriverConfig, driverCommon.NetworkSession, common.Registry[oracleProviders.Provider]) (driverCommon.ConnectionInstantiator, error) {
 			return nil, authErr
 		})
 	if err != nil {

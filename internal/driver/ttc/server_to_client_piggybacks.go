@@ -39,6 +39,8 @@
 package ttc
 
 import (
+	"fmt"
+
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
@@ -46,11 +48,17 @@ import (
 
 // registerServerToClientPiggybacks registers server to client piggyback messages
 // callback functions
+//
+// Parameters:
+//   - shelf: TTC shelf whose message streamer receives the callback.
+//   - sessionContext: Session context updated by the callback.
 func registerServerToClientPiggybacks(shelf *ttiShelf[driverCommon.MessageType], sessionContext *driverCommon.SessionContext) {
 	messageStreamer := shelf.GetMessageStreamer().(MessageStreamerInterface)
 	sessionUpdater := &serverToClientPiggybackUpdater{
 		shelf:      shelf,
 		sessionCtx: sessionContext,
+		logger: common.Odl.With("serverToClientPiggybackUpdater",
+			sessionContext.GetClientProperties().GetProperty(driverCommon.SessionUuid)),
 	}
 	messageStreamer.RegisterPostUnmarshallCallback(TTISPF, sessionUpdater.handleServerToClientPiggyback)
 }
@@ -60,25 +68,59 @@ func registerServerToClientPiggybacks(shelf *ttiShelf[driverCommon.MessageType],
 type serverToClientPiggybackUpdater struct {
 	shelf      *ttiShelf[driverCommon.MessageType]
 	sessionCtx *driverCommon.SessionContext
+	logger     *common.OracleLogger
 }
 
-// handleServerToClientPiggyback handles server to client piggyback messages.
+// handleServerToClientPiggyback handles server-to-client piggyback messages.
+//
+// Parameters:
+//   - msg: Piggyback message to process.
+//   - e: Error returned while unmarshalling the message.
+//
+// Returns:
+//   - bool: Whether the message should remain in the queue.
+//   - error: Error if the message is not a supported server-to-client function.
 func (sessionUpdater serverToClientPiggybackUpdater) handleServerToClientPiggyback(msg driverCommon.Message[driverCommon.MessageType], e error) (bool, error) {
+	sessionUpdater.logger.Fine("handling server-to-client piggyback")
 	function, ok := msg.(driverCommon.Function)
 	if !ok {
 		return false, common.NewOracleError(oracleErrors.SPFNotFunction, nil)
 	}
+	if e != nil {
+		return false, e
+	}
 	functionCode := function.GetFuncCode()
 	switch functionCode {
-	case driverCommon.FunctionType(ocssync):
+	case ocssync:
 		return sessionUpdater.updateSessionProperties(msg, e)
+	case ocsessret:
+		return sessionUpdater.updateSessionRetProperties(msg)
+	case ocospid:
+		return sessionUpdater.updateOsPID(msg)
 	default:
 		return false, common.NewOracleError(oracleErrors.UnknownSPFFunction, nil, functionCode)
 	}
 
 }
 
-// updateSessionProperties handles OCSSYNC message. Updates session properties.
+// updateOsPID called when ttiSPFOCOspid message is received.
+// We actually do nothign about it.
+func (sessionUpdater serverToClientPiggybackUpdater) updateOsPID(msg driverCommon.Message[driverCommon.MessageType]) (bool, error) {
+	sessionUpdater.logger.Debug("got updateOsPID")
+	//ttiSPFOSPID, _ := msg.(*ttiSPFOCOspid)
+	return false, nil
+}
+
+// updateSessionProperties handles an OCSSYNC message, updates
+// session properties and raises session properties update event.
+//
+// Parameters:
+//   - msg: OCSSYNC message containing session properties.
+//   - e: Error returned while unmarshalling the message.
+//
+// Returns:
+//   - bool: False because the message should not remain in the queue.
+//   - error: The unmarshalling error, if any.
 func (sessionUpdater serverToClientPiggybackUpdater) updateSessionProperties(msg driverCommon.Message[driverCommon.MessageType], e error) (bool, error) {
 	if e != nil {
 		return false, e
@@ -86,7 +128,47 @@ func (sessionUpdater serverToClientPiggybackUpdater) updateSessionProperties(msg
 
 	ttiSPFOCSSync, _ := msg.(*ttiSPFOCSSync)
 
-	sessionUpdater.sessionCtx.UpdateSessionProperties(ttiSPFOCSSync.getKeyValueArr())
+	properties := ttiSPFOCSSync.getKeyValueArr()
+	sessionUpdater.sessionCtx.UpdateSessionProperties(properties)
+	sessionUpdater.shelf.getEventService().post(sessionPropertiesUpdateEvent, propertiesEventData{properties: properties})
+
+	return false, nil
+}
+
+// updateSessionRetProperties handles ocsessret message. Updates session properties.
+func (sessionUpdater serverToClientPiggybackUpdater) updateSessionRetProperties(msg driverCommon.Message[driverCommon.MessageType]) (bool, error) {
+
+	ttiSPFOCSessret, _ := msg.(*ttiSPFOCSessret)
+
+	if sessionUpdater.logger.Enabled(common.BackgroundContext, common.OlFine) {
+		sessionUpdater.logger.Fine("ttiSPFOCSessret/flags",
+			"sessgetTagMismatch", ttiSPFOCSessret.sessretflags&sessgetTagMismatch > 0,
+			"sessgetPurityNew", ttiSPFOCSessret.sessretflags&sessgetPurityNew > 0,
+			"sessgetSessionChanged", ttiSPFOCSessret.sessretflags&sessgetSessionChanged > 0,
+			"sessgetStmtCacheDestroy", ttiSPFOCSessret.sessretflags&sessgetStmtCacheDestroy > 0)
+	}
+
+	if ttiSPFOCSessret.sessretflags&sessgetSessionChanged == sessgetSessionChanged {
+		var sid = sessionUpdater.sessionCtx.GetSessionProperties().GetProperty(authSessionId)
+		var serialid = sessionUpdater.sessionCtx.GetSessionProperties().GetProperty(authSerialNumber)
+		if (sid != ttiSPFOCSessret.getSessretidx()) || (serialid != ttiSPFOCSessret.getSessretser()) {
+			if sessionUpdater.logger.Enabled(common.BackgroundContext, common.OlFine) {
+				sessionUpdater.logger.Fine(fmt.Sprintf("ttiSPFOCSessret/flags SessionId %v -> %v, SessionSerial %v -> %v",
+					sid,
+					ttiSPFOCSessret.getSessretidx(),
+					serialid,
+					ttiSPFOCSessret.getSessretser()))
+			}
+			props := driverCommon.NewProperties[string]()
+			props.SetProperty(authSessionId, ttiSPFOCSessret.getSessretidx())
+			props.SetProperty(authSerialNumber, ttiSPFOCSessret.getSessretser())
+			sessionUpdater.logger.Debug("updateSessionRetProperties", authSessionId, ttiSPFOCSessret.getSessretidx(), authSerialNumber, ttiSPFOCSessret.getSessretser())
+			sessionUpdater.sessionCtx.UpdateSessionProperties(props)
+			sessionUpdater.shelf.getEventService().post(drcpAttachedSessionChangedEvent, nil)
+		} else {
+			sessionUpdater.logger.Warn("session changed received but IDs are the same")
+		}
+	}
 
 	return false, nil
 }

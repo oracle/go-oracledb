@@ -42,13 +42,15 @@ import (
 	"testing"
 	"time"
 
+	common2 "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
 
 func TestConnectionCloser_Close(t *testing.T) {
 	t.Parallel()
 	mockFac := &mockFactory{
-		returnMsg: NewOall18(),
+		returnMsg: newOall18(),
+		logger:    &common2.Odl,
 	}
 	mockStr := &mockStreamer{}
 
@@ -98,7 +100,8 @@ func TestConnectionCloser_Close(t *testing.T) {
 func TestConnectionCloser_CloseWithTimeout(t *testing.T) {
 	t.Parallel()
 	mockFac := &mockFactory{
-		returnMsg: NewOall18(),
+		returnMsg: newOall18(),
+		logger:    &common2.Odl,
 	}
 	mockStr := &mockStreamer{
 		pullMsg: &mockOer{err: nil},
@@ -150,4 +153,36 @@ func TestConnectionCloser_CloseWithTimeout(t *testing.T) {
 		t.Errorf("Disconnect not called")
 	}
 
+}
+
+// TestConnectionCloser_CloseUngracefully verifies that an ungraceful close
+// skips TTC logoff, requests an NSFIMM network disconnect, and marks the
+// connection closed.
+func TestConnectionCloser_CloseUngracefully(t *testing.T) {
+	t.Parallel()
+	mockFac := &mockFactory{returnMsg: newOall18()}
+	mockStr := &mockStreamer{}
+	mockNs := &mockNetworkSession{}
+
+	shelf := newShelf[common.MessageType]()
+	shelf.RegisterMessageFactory(mockFac)
+	shelf.RegisterMessageStreamer(mockStr)
+	connection := newTestConnection(shelf, nil, mockNs)
+
+	if err := connection.close(false); err != nil {
+		t.Fatalf("close(false) error = %v, want nil", err)
+	}
+
+	if got := mockNs.disconnectCalls.Load(); got != 1 {
+		t.Errorf("Disconnect calls = %d, want 1", got)
+	}
+	if got := mockNs.disconnectFlags.Load(); got != int32(common.NSFIMM) {
+		t.Errorf("Disconnect flags = %#x, want %#x", got, common.NSFIMM)
+	}
+	if !connection._isClosed {
+		t.Error("connection was not marked closed")
+	}
+	if mockFac.getMsgForFuncCalled || mockStr.pushCalled || mockStr.pullCalled {
+		t.Error("ungraceful close performed TTC logoff")
+	}
 }

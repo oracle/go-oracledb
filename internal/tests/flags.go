@@ -55,11 +55,13 @@ var ConfigName string
 type TestCategoryList []string
 
 func (s *TestCategoryList) String() string {
-	return strings.Join(*s, ",")
+	return fmt.Sprint(*s)
 }
 
 func (s *TestCategoryList) Set(value string) error {
-	*s = append(*s, value)
+	for _, cat := range strings.Split(value, ",") {
+		*s = append(*s, cat)
+	}
 	return nil
 }
 

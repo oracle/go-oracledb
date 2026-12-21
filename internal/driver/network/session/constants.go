@@ -171,6 +171,7 @@ const (
 	NSPDADAT  = 10    // Start of Data
 	NSPDAFEOF = 0x40  // "End of file"
 	NSPDAFCMP = 0x400 // "Compressed data"
+	NSPDAFAPP = 0x800 // End of request
 
 	// Marker Packet
 	NSPMKTYP = 8  // Marker type

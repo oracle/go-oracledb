@@ -55,7 +55,7 @@ func TestShardingConnectDataLengthLimit(t *testing.T) {
 		Address:       naming.Address{Protocol: driverCommon.ProtocolTCP, Host: "127.0.0.1", Port: 1},
 		ConnectString: "(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=test)(SHARDING_KEY_B64=" + strings.Repeat("A", 65535) + ")))",
 	}
-	_, err := ConnectToOption(context.Background(), option)
+	_, err := ConnectToOption(context.Background(), option, "sharding-length-test")
 	if err == nil || !strings.Contains(err.Error(), "protocol limit") {
 		t.Fatalf("expected length rejection before dial, got %v", err)
 	}

@@ -277,9 +277,10 @@ func (nt *nttcp) nTConnect(ctx context.Context, address Address) error {
 		httpsProxyPort = httpsProxyPortOrDefault(httpsProxyPort)
 		dialAddress = net.JoinHostPort(httpsProxy, strconv.Itoa(httpsProxyPort))
 	}
-	common.OdlT(nt.atts.Connectionid).Debug("dialing remote host")
+	common.OdlT(nt.atts.Connectionid).Debug("dialing remote host", "ip", dialAddress)
 	conn, err := dialer.DialContext(dialCtxToBeUsed, "tcp", dialAddress)
 	if err != nil {
+		common.OdlT(nt.atts.Connectionid).Debug("error while dialing", "error", err)
 		if httpsProxy == "" {
 			return normalizeDialError(dialCtxToBeUsed, err, address, nt.atts.Connectionid)
 		}
@@ -420,11 +421,12 @@ func (nt *nttcp) Connect(ctx context.Context, address Address) error {
 }
 
 func (nt *nttcp) Disconnect() error {
-	nt.connected = false
-	if nt.stream != nil {
-		err := nt.stream.Close()
-		nt.stream = nil
-		return err
+	common.Odl.Debug("disconnecting TCP adapter")
+	if !nt.connected {
+		return nil
 	}
-	return nil
+	err := nt.stream.Close()
+	nt.stream = nil
+	nt.connected = false
+	return err
 }

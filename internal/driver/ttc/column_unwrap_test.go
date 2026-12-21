@@ -46,6 +46,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 )
 
@@ -114,13 +115,19 @@ func TestColumnUnwrapSelection(t *testing.T) {
 }
 
 // TestColumnDecoderRegistrations checks every built-in decoder version has an
-// explicit wire reader and that only CLOB, BLOB and JSON use specialized framing.
+// explicit wire reader, including specialized framing for LONG, LOB, JSON,
+// VECTOR, and REF CURSOR values.
 func TestColumnDecoderRegistrations(t *testing.T) {
 	t.Parallel()
 	specialized := map[DtyType]map[int8]columnUnwrapFunc{
+		// LONG and LONG RAW use CLR payloads with a size limit and two trailing
+		// SB2 row fields, so the generic CLR reader would leave the row misaligned.
+		DtyLng:  {MinTTCProtocolVersion: unwrapLongColumn},
+		DtyLbi:  {MinTTCProtocolVersion: unwrapLongColumn},
 		DtyClob: {MinTTCProtocolVersion: unwrapClobColumn},
 		DtyBlob: {MinTTCProtocolVersion: unwrapBlobColumn},
 		DtyJSON: {MinTTCProtocolVersion: unwrapJSONColumn},
+		DtyVec:  {MinTTCProtocolVersion: unwrapVectorColumn},
 		DtyCur: {
 			MinTTCProtocolVersion: unwrapRefCursorColumn12,
 			17:                    unwrapRefCursorColumn17,
@@ -218,8 +225,8 @@ func TestColumnUnwrapWire(t *testing.T) {
 	}
 }
 
-// TestColumnUnwrapDispatch verifies that the dispatcher publishes only a
-// successfully read payload, and that PL/SQL indicators remain outside handlers.
+// TestColumnUnwrapDispatch verifies that the selected handler decodes a payload
+// and consumes its applicable PL/SQL OUT-bind indicator.
 func TestColumnUnwrapDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -247,7 +254,8 @@ func TestColumnUnwrapDispatch(t *testing.T) {
 	}
 	rxd.setCodecFactory(factory)
 	rxd.setNumberofReturningArgs(1)
-	rxd.setColumnContexts([]columnContext{{DataType: DtyJSON}})
+	rxd.isPlSql = true
+	rxd.setColumnContexts([]columnContext{{DataType: DtyJSON, isOutBind: true}})
 	// Native JSON has no inner indicators; only the outer PL/SQL indicator follows.
 	mar := createMarshaller([]byte{0, 0, 0x55}, 0, 0)
 	if err := rxd.UnmarshalFrom(ctx, mar); err != nil {
@@ -324,6 +332,11 @@ func TestColumnPayloadConstructedValues(t *testing.T) {
 	}
 	if (columnPayload{}).clone().data != nil {
 		t.Fatal("NULL clone changed")
+	}
+	emptyClone := (columnPayload{data: driverCommon.B1Array{}}).clone()
+	emptyBytes, ok := emptyClone.data.(driverCommon.B1Array)
+	if !ok || emptyBytes == nil || len(emptyBytes) != 0 {
+		t.Fatalf("empty clone = %#v; want non-nil empty byte array", emptyClone.data)
 	}
 }
 
@@ -413,7 +426,7 @@ func TestColumnUnwrapExecutors(t *testing.T) {
 	messageFactory := NewMessageFactoryForProtocol(20, nil).(*SimpleFactory)
 	messageFactory.codecFactory.(*CodecFactoryImpl).decoders = registry
 	shelf.RegisterMessageFactory(messageFactory)
-	processor := statementProcessor{shelf: shelf, sessCtx: driverCommon.NewSessionContext()}
+	processor := statementProcessor{shelf: shelf, sessCtx: driverCommon.NewSessionContext(), logger: &common.Odl}
 	exec := statementExecutorExec{statementProcessor: processor, outDestPtrs: []any{new(string)}, outColumnContexts: []columnContext{{DataType: DtyCur}}}
 	plsql := &statementExecutorPlSql{statementExecutorExec: exec}
 	dml := &statementExecutorDML{statementExecutorExec: exec}
@@ -447,7 +460,8 @@ func TestColumnUnwrapExecutors(t *testing.T) {
 			t.Fatal("RXD did not retain its injected codec factory")
 		}
 	}
-	shelf.RegisterMessageFactory(&SimpleFactory{msgregistry: NewRegistry[driverCommon.MessageType]()})
+
+	shelf.RegisterMessageFactory(createTestFactory(-1, NewRegistry[driverCommon.MessageType](), nil))
 	for _, makeRXD := range create {
 		if _, err := makeRXD(nil); err == nil {
 			t.Fatal("expected message factory error")
@@ -455,8 +469,7 @@ func TestColumnUnwrapExecutors(t *testing.T) {
 	}
 }
 
-// TestColumnUnwrapPLSQLFailures checks the row-level indicator boundary for
-// fresh and BVC rows; indicator bytes must not be consumed by scalar handlers.
+// TestColumnUnwrapPLSQLFailures checks indicator reads for fresh and BVC-present rows.
 func TestColumnUnwrapPLSQLFailures(t *testing.T) {
 	t.Parallel()
 	for _, bvc := range []bool{false, true} {
@@ -464,7 +477,8 @@ func TestColumnUnwrapPLSQLFailures(t *testing.T) {
 			rxd := newTTIrxd().(*tTIrxd)
 			rxd.setCodecFactory(NewCodecFactoryForProtocol(MinTTCProtocolVersion))
 			rxd.setNumberofReturningArgs(1)
-			rxd.setColumnContexts([]columnContext{{DataType: DtyVCS}})
+			rxd.isPlSql = true
+			rxd.setColumnContexts([]columnContext{{DataType: DtyVCS, isOutBind: true}})
 			rxd.setPrevRow([]columnPayload{{}})
 			bits := driverCommon.NewBitSet(1)
 			bits.SetBytes(0, []byte{1})

@@ -410,8 +410,8 @@ func TestMarshalCLR(t *testing.T) {
 		offset int
 	}{
 		{"short length", 10, 0},
-		{"length equal to TTCC_MXIN", _checkSize, 0},
-		{"length greater than TTCC_MXIN", _checkSize + 1, 0},
+		{"length equal to TTCC_MXIN", _chunkSize, 0},
+		{"length greater than TTCC_MXIN", _chunkSize + 1, 0},
 		{"with offset", 10, 5},
 	}
 
@@ -453,8 +453,8 @@ func TestMarshalCLR(t *testing.T) {
 				remaining := tt.length - tt.offset
 				for remaining > 0 {
 					chunkSize := remaining
-					if chunkSize > _checkSize {
-						chunkSize = _checkSize
+					if chunkSize > _chunkSize {
+						chunkSize = _chunkSize
 					}
 					// Verify the 4-byte chunk length
 					chunkLen := binary.LittleEndian.Uint32(dataBuffer.bytes[pos : pos+4])
@@ -1031,8 +1031,8 @@ func TestUnmarshalCLR(t *testing.T) {
 		offset int
 	}{
 		{"short length", 10, 0},
-		{"length equal to TTCC_MXIN", _checkSize, 0},
-		{"length greater than TTCC_MXIN", _checkSize + 1, 0},
+		{"length equal to TTCC_MXIN", _chunkSize, 0},
+		{"length greater than TTCC_MXIN", _chunkSize + 1, 0},
 		{"with offset", 10, 5},
 	}
 
@@ -1075,8 +1075,8 @@ func TestUnmarshalCLRColumnData(t *testing.T) {
 		offset int
 	}{
 		{"short length", 10, 0},
-		{"length equal to TTCC_MXIN", _checkSize, 0},
-		{"length greater than TTCC_MXIN", _checkSize + 1, 0},
+		{"length equal to TTCC_MXIN", _chunkSize, 0},
+		{"length greater than TTCC_MXIN", _chunkSize + 1, 0},
 		{"with offset", 10, 5},
 	}
 
@@ -1148,8 +1148,8 @@ func TestUnmarshalCLRColumnDataRejectsInvalidLongChunkLengths(t *testing.T) {
 
 func TestUnmarshalCLRColumnDataRejectsAggregateLengthAboveMaximum(t *testing.T) {
 	t.Parallel()
-	fullChunks := _maximumLongCLRAggregateLength / _maximumLongCLRChunkLength
-	finalLength := (_maximumLongCLRAggregateLength % _maximumLongCLRChunkLength) + 1
+	fullChunks := _maxCLRColumnLength / _maximumLongCLRChunkLength
+	finalLength := (_maxCLRColumnLength % _maximumLongCLRChunkLength) + 1
 	dataBuffer := &aggregateLimitDataBuffer{
 		chunkLength: _maximumLongCLRChunkLength,
 		fullChunks:  fullChunks,
@@ -1413,15 +1413,15 @@ func TestMarshalCLRNoSpace(t *testing.T) {
 		{"short length buffer size 0", 10, 0, 0},
 		{"short length buffer size 1", 10, 0, 1},
 		{"short length buffer size length", 10, 0, 10},
-		{"length equal to TTCC_MXIN size 0", _checkSize, 0, 0},
-		{"length equal to TTCC_MXIN size 1", _checkSize, 0, 1},
-		{"length equal to TTCC_MXIN size 3 (cannot read length)", _checkSize, 0, 3},
-		{"length equal to TTCC_MXIN size length", _checkSize, 0, _checkSize},
-		{"length greater than TTCC_MXIN size 0", _checkSize + 1, 0, 0},
-		{"length greater than TTCC_MXIN size 1", _checkSize + 1, 0, 1},
-		{"length greater than TTCC_MXIN size length", _checkSize + 1, 0, _checkSize},
-		{"length greater than TTCC_MXIN size length + 11", _checkSize + 1, 0, _checkSize + 11},
-		{"length greater than TTCC_MXIN size length + 13", _checkSize + 1, 0, _checkSize + 13},
+		{"length equal to TTCC_MXIN size 0", _chunkSize, 0, 0},
+		{"length equal to TTCC_MXIN size 1", _chunkSize, 0, 1},
+		{"length equal to TTCC_MXIN size 3 (cannot read length)", _chunkSize, 0, 3},
+		{"length equal to TTCC_MXIN size length", _chunkSize, 0, _chunkSize},
+		{"length greater than TTCC_MXIN size 0", _chunkSize + 1, 0, 0},
+		{"length greater than TTCC_MXIN size 1", _chunkSize + 1, 0, 1},
+		{"length greater than TTCC_MXIN size length", _chunkSize + 1, 0, _chunkSize},
+		{"length greater than TTCC_MXIN size length + 11", _chunkSize + 1, 0, _chunkSize + 11},
+		{"length greater than TTCC_MXIN size length + 13", _chunkSize + 1, 0, _chunkSize + 13},
 	}
 
 	for _, tt := range tests {

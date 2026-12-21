@@ -16,7 +16,6 @@ on:
         default: sanity
 env:
   VALIDATION_USER_NAME: ogd_test_user
-  ORACLE_DRIVER_MODULE: "github.com/oracle/go-oracledb/v26/oracle"
   COVERAGE_THRESHOLD: 80
 
 concurrency:

@@ -98,8 +98,8 @@ func EncodeDate(v driver.Value) (driverCommon.B1Array, error) {
 	return driverCommon.B1Array{cent, yr, mon, day, hh, mm, ss}, nil
 }
 
-// decodeDate decodes an Oracle 7-byte DATE payload into a time.Time (in local time zone).
-func DecodeDate(b driverCommon.B1Array) (time.Time, error) {
+// DecodeDate interprets an Oracle 7-byte DATE in the server's time zone.
+func DecodeDate(b driverCommon.B1Array, serverTimeZoneDuration time.Duration) (time.Time, error) {
 	if len(b) != _dateLength {
 		return time.Time{}, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "DATE", "Decode", driverCommon.ReasonInvalidLength, strconv.Itoa(_dateLength))
 	}
@@ -111,8 +111,8 @@ func DecodeDate(b driverCommon.B1Array) (time.Time, error) {
 	hour := int(b[4]) - _hourBias
 	minute := int(b[5]) - _minuteBias
 	second := int(b[6]) - _secondBias
-	// Build time in local zone; adjust as needed by callers.
-	return time.Date(year, month, day, hour, minute, second, 0, time.Local), nil
+	loc := time.FixedZone("", int(serverTimeZoneDuration/time.Second))
+	return time.Date(year, month, day, hour, minute, second, 0, loc), nil
 }
 
 // Oracle TIMESTAMP (without timezone) is an 11-byte encoding:
@@ -155,14 +155,14 @@ func DecodeTimestamp(b driverCommon.B1Array) (time.Time, error) {
 
 	switch length {
 	case _dateLength:
-		dt, err = DecodeDate(b)
+		dt, err = DecodeDate(b, 0)
 		ns = 0
 	default:
 		if length > _timestampLength {
 			return time.Time{}, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "TIMESTAMP", "Decode", driverCommon.ReasonInvalidLength, "<="+strconv.Itoa(_timestampLength))
 		}
 		fracLen := length - _dateLength
-		dt, err = DecodeDate(b[:_dateLength])
+		dt, err = DecodeDate(b[:_dateLength], 0)
 		if err == nil {
 			var fracBytes [_fractionalByteCount]byte
 			copy(fracBytes[_fractionalByteCount-fracLen:], b[_dateLength:])
@@ -237,7 +237,7 @@ func DecodeTimestampWithTimeZone(b driverCommon.B1Array) (time.Time, error) {
 		return time.Time{}, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "TIMESTAMP WITH TIME ZONE", "Decode", driverCommon.ReasonInvalidLength, ">="+strconv.Itoa(_dateLength+_tzTrailingBytes))
 	}
 	// Date/time components
-	dt, err := DecodeDate(b[:_dateLength])
+	dt, err := DecodeDate(b[:_dateLength], 0)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -288,7 +288,7 @@ func EncodeTimestampWithLocalTimeZone(v driver.Value) (driverCommon.B1Array, err
 }
 
 // Decode converts a common.B1Array containing a TIMESTAMP WITH LOCAL TIME ZONE encoding into a time.Time value in the local time zone.
-func DecodeTimestampWithLocalTimeZone(value driverCommon.B1Array, serverTimeZoneOffset int16) (time.Time, error) {
+func DecodeTimestampWithLocalTimeZone(value driverCommon.B1Array, serverTimeZoneDuration time.Duration) (time.Time, error) {
 
 	if len(value) < _dateLength {
 		return time.Time{}, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "TIMESTAMP WITH LOCAL TIME ZONE", "Decode", driverCommon.ReasonInvalidLength, ">="+strconv.Itoa(_dateLength))
@@ -317,9 +317,9 @@ func DecodeTimestampWithLocalTimeZone(value driverCommon.B1Array, serverTimeZone
 		ns = (uint32(fracBytes[0]) << 24) | (uint32(fracBytes[1]) << 16) | (uint32(fracBytes[2]) << 8) | uint32(fracBytes[3])
 	}
 
-	// We get the time in server time zone, since we want to create it as UTC, we
-	// need to add the server time zone offset (in seconds)
+	// We get the time in the server time zone. To create it as UTC, subtract the
+	// server time zone duration.
 	utc := time.Date(year, month, day, hour, minute, second, int(ns), time.UTC)
-	utc = utc.Add(time.Second * time.Duration(-1*serverTimeZoneOffset))
+	utc = utc.Add(-serverTimeZoneDuration)
 	return utc.In(time.Local), nil
 }

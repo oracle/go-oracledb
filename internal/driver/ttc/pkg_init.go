@@ -40,6 +40,7 @@ package ttc
 
 import (
 	"container/list"
+	"database/sql/driver"
 	"reflect"
 	"strconv"
 	"time"
@@ -256,33 +257,33 @@ func init() {
 
 	// ========================= FUNCTION -> MESSAGE Registry =========================
 	// Register FunctionType → Message implementations
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oauth}, 18, NewOAuth18)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oauth}, 18, newOAuth18)
 	if err != nil {
 		common.Odl.Warn("Failed to register function oauth", "error", err)
 	}
 
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oauth}, MinTTCProtocolVersion, NewOAuth)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oauth}, MinTTCProtocolVersion, newOAuth)
 	if err != nil {
 		common.Odl.Warn("Failed to register function oauth", "error", err)
 	}
 
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oSesskey}, 18, NewOSesskey18)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oSesskey}, 18, newOSesskey18)
 	if err != nil {
 		common.Odl.Warn("Failed to register function oSesskey", "error", err)
 	}
 
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oSesskey}, MinTTCProtocolVersion, NewOSesskey)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oSesskey}, MinTTCProtocolVersion, newOSesskey)
 	if err != nil {
 		common.Odl.Warn("Failed to register function oSesskey", "error", err)
 	}
 
 	// Register OALL8 execute/query function
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oAll8}, 18, NewOall18)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oAll8}, 18, newOall18)
 	if err != nil {
 		common.Odl.Warn("Failed to register function oAll8", "error", err)
 	}
 
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oAll8}, MinTTCProtocolVersion, NewOall)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oAll8}, MinTTCProtocolVersion, newOall)
 	if err != nil {
 		common.Odl.Warn("Failed to register function oAll8", "error", err)
 	}
@@ -298,17 +299,27 @@ func init() {
 	}
 
 	// Register oauth function response handler
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oauth}, MinTTCProtocolVersion, NewOAuthRPA)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oauth}, MinTTCProtocolVersion, newOAuthRPA)
 	if err != nil {
 		common.Odl.Warn("Failed to register oauth function reply", "error", err)
 	}
 
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oSesskey}, MinTTCProtocolVersion, NewOSesskeyRPA)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oSesskey}, MinTTCProtocolVersion, newOSesskeyRPA)
 	if err != nil {
 		common.Odl.Warn("Failed to register oSessionKey function reply", "error", err)
 	}
 
-	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTISPF, functionType: driverCommon.FunctionType(ocssync)}, -1, newttiSPFOCSSync)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTISPF, functionType: ocospid}, -1, newttiSPFOCOspid)
+	if err != nil {
+		common.Odl.Warn("Failed to register SPF function", "error", err)
+	}
+
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTISPF, functionType: ocsessret}, -1, newttiSPFOCSessret)
+	if err != nil {
+		common.Odl.Warn("Failed to register SPF function", "error", err)
+	}
+
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTISPF, functionType: ocssync}, -1, newttiSPFOCSSync)
 	if err != nil {
 		common.Odl.Warn("Failed to register SPF function", "error", err)
 	}
@@ -343,6 +354,16 @@ func init() {
 	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: occa}, MinTTCProtocolVersion, newOcca)
 	if err != nil {
 		common.Odl.Warn("Failed to register function occa", "error", err)
+	}
+
+	// Register the OSESSSTATE request-boundary piggyback function
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: oSessState}, 18, newOSessStatePfn18)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oSessState", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: oSessState}, MinTTCProtocolVersion, newOSessStatePfn)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oSessState", "error", err)
 	}
 
 	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oAll8}, MinTTCProtocolVersion, newTTIOallRPA)
@@ -380,6 +401,54 @@ func init() {
 	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: rollback}, 18, newRollback18)
 	if err != nil {
 		common.Odl.Warn("Failed to register Commit function", "error", err)
+	}
+
+	// Register session get  functions (used to DRCP attach)
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIONEWAYFN, functionType: ocsessrls}, MinTTCProtocolVersion, newttiOCSessrel)
+	if err != nil {
+		common.Odl.Warn("Failed to register Commit function", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIONEWAYFN, functionType: ocsessrls}, 18, newttiOCSessrel18)
+	if err != nil {
+		common.Odl.Warn("Failed to register OCSSESSREL protocol 18 function", "error", err)
+	}
+
+	// Register OTXSE transaction start and RPA.
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oTxSe}, 18, newOTxSe18)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oTxSe", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oTxSe}, MinTTCProtocolVersion, newOTxSe)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oTxSe", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oTxSe}, MinTTCProtocolVersion, newOTxSeRPA)
+	if err != nil {
+		common.Odl.Warn("Failed to register OTxSe function reply", "error", err)
+	}
+
+	// Register OTXEN transaction end and RPA.
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oTxEn}, 18, newOTxEn18)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oTxEn", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIFUN, functionType: oTxEn}, MinTTCProtocolVersion, newOTxEn)
+	if err != nil {
+		common.Odl.Warn("Failed to register function oTxEn", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIRPA, functionType: oTxEn}, MinTTCProtocolVersion, newOTxEnRPA)
+	if err != nil {
+		common.Odl.Warn("Failed to register OTxEn function reply", "error", err)
+	}
+
+	// Register OTXSE transaction start piggy-back message.
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: oTxSe}, 18, newOTxSePfn18)
+	if err != nil {
+		common.Odl.Warn("Failed to register piggyback function oTxSe", "error", err)
+	}
+	err = FunctionRegistry.Register(functionRegistryKey{messageType: TTIPFN, functionType: oTxSe}, MinTTCProtocolVersion, newOTxSePfn)
+	if err != nil {
+		common.Odl.Warn("Failed to register piggyback function oTxSe", "error", err)
 	}
 
 	// Initialize our type representation table
@@ -768,70 +837,100 @@ func init() {
 
 	// ========================= TYPE CODEC Registry =========================
 	// Register default encoders.
-	if err := EncoderRegistry.Register(reflect.TypeOf(""), MinTTCProtocolVersion, converters.EncodeVarchar); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf("")}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeVarchar)); err != nil {
 		common.Odl.Warn("Failed to register string encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(int16(0)), MinTTCProtocolVersion, converters.EncodeInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(int16(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeInt)); err != nil {
 		common.Odl.Warn("Failed to register int16 encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(int32(0)), MinTTCProtocolVersion, converters.EncodeInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(int32(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeInt)); err != nil {
 		common.Odl.Warn("Failed to register int32 encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(int(0)), MinTTCProtocolVersion, converters.EncodeInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(int(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeInt)); err != nil {
 		common.Odl.Warn("Failed to register int encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(int64(0)), MinTTCProtocolVersion, converters.EncodeInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(int64(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeInt)); err != nil {
 		common.Odl.Warn("Failed to register int64 encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(int8(0)), MinTTCProtocolVersion, converters.EncodeInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(int8(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeInt)); err != nil {
 		common.Odl.Warn("Failed to register int8 encoder", "error", err)
 	}
 
-	if err := EncoderRegistry.Register(reflect.TypeOf(uint8(0)), MinTTCProtocolVersion, converters.EncodeUInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(uint8(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeUInt)); err != nil {
 		common.Odl.Warn("Failed to register uint8 encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(uint16(0)), MinTTCProtocolVersion, converters.EncodeUInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(uint16(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeUInt)); err != nil {
 		common.Odl.Warn("Failed to register uint16 encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(uint32(0)), MinTTCProtocolVersion, converters.EncodeUInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(uint32(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeUInt)); err != nil {
 		common.Odl.Warn("Failed to register uint32 encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(uint(0)), MinTTCProtocolVersion, converters.EncodeUInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(uint(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeUInt)); err != nil {
 		common.Odl.Warn("Failed to register uint encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(uint64(0)), MinTTCProtocolVersion, converters.EncodeUInt); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(uint64(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeUInt)); err != nil {
 		common.Odl.Warn("Failed to register uint64 encoder", "error", err)
 	}
 
-	if err := EncoderRegistry.Register(reflect.TypeOf(float32(0)), MinTTCProtocolVersion, converters.EncodeFloat); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(float32(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeFloat)); err != nil {
 		common.Odl.Warn("Failed to register float32 encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(float64(0)), MinTTCProtocolVersion, converters.EncodeFloat); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(float64(0))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeFloat)); err != nil {
 		common.Odl.Warn("Failed to register float64 encoder", "error", err)
 	}
-	if err := EncoderRegistry.Register(reflect.TypeOf(time.Time{}), MinTTCProtocolVersion, converters.EncodeTimestampWithTimeZone); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorFloat64(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorFloat64)); err != nil {
+		common.Odl.Warn("Failed to register VectorFloat64 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorFloat32(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorFloat32)); err != nil {
+		common.Odl.Warn("Failed to register VectorFloat32 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorInt8(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorInt8)); err != nil {
+		common.Odl.Warn("Failed to register VectorInt8 encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(datatype.VectorBinary(nil))}, MinTTCProtocolVersion, newVectorBindEncoder(converters.EncodeVectorBinary)); err != nil {
+		common.Odl.Warn("Failed to register VectorBinary encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[converters.BinaryDoubleBind]()}, MinTTCProtocolVersion, newCLRBindEncoder(func(v driver.Value) (driverCommon.B1Array, error) {
+		return converters.EncodeBinaryDouble(float64(v.(converters.BinaryDoubleBind)))
+	})); err != nil {
+		common.Odl.Warn("Failed to register binary double encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(time.Time{})}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeTimestampWithTimeZone)); err != nil {
 		common.Odl.Warn("Failed to register time.Time encoder", "error", err)
 	}
 
-	if err := EncoderRegistry.Register(reflect.TypeOf([]byte(nil)), MinTTCProtocolVersion, converters.EncodeBinary); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf([]byte(nil))}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeBinary)); err != nil {
 		common.Odl.Warn("Failed to register []byte encoder", "error", err)
 	}
 
-	if err := EncoderRegistry.Register(reflect.TypeOf(nil), MinTTCProtocolVersion, converters.EncodeNull); err != nil {
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(nil)}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeNull)); err != nil {
 		common.Odl.Warn("Failed to register nil encoder", "error", err)
 	}
 	// bool is version dependent
-	err = EncoderRegistry.Register(reflect.TypeOf(true), MinTTCProtocolVersion, converters.EncodeBooleanAsNumber)
+	err = EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(true)}, MinTTCProtocolVersion, newCLRBindEncoder(converters.EncodeBooleanAsNumber))
 	if err != nil {
 		common.Odl.Warn("Failed to register string bool (v<=17) encoder", "error", err)
 	}
-	err = EncoderRegistry.Register(reflect.TypeOf(true), 18, converters.EncodeBoolean)
+	err = EncoderRegistry.Register(encoderKey{goType: reflect.TypeOf(true)}, 18, newCLRBindEncoder(converters.EncodeBoolean))
 	if err != nil {
 		common.Odl.Warn("Failed to register string bool (v>=18) encoder", "error", err)
 	}
+	// LONG and LONG RAW encoder entry
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.Long]()}, MinTTCProtocolVersion,
+		newCLRBindEncoder(func(value driver.Value) (driverCommon.B1Array, error) {
+			return converters.EncodeVarchar(string(value.(datatype.Long)))
+		})); err != nil {
+		common.Odl.Warn("Failed to register LONG encoder", "error", err)
+	}
+	if err := EncoderRegistry.Register(encoderKey{goType: reflect.TypeFor[datatype.LongRaw]()}, MinTTCProtocolVersion,
+		newCLRBindEncoder(func(value driver.Value) (driverCommon.B1Array, error) {
+			return converters.EncodeBinary([]byte(value.(datatype.LongRaw)))
+		})); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW encoder", "error", err)
+	}
 
 	// Register default decoders with explicit wire readers. Scalar types use CLR;
-	// CLOB, JSON, and BLOB supply their specialized framing readers.
+	// CLOB, JSON, BLOB, and VECTOR supply their specialized framing readers.
 	if err := DecoderRegistry.Register(DtyNum, MinTTCProtocolVersion,
 		newTypeDecoder(
 			DecodeNumberColumn,
@@ -925,6 +1024,20 @@ func init() {
 		GetScanTypeForBinaryColumn, unwrapCLRColumn)); err != nil {
 		common.Odl.Warn("Failed to register binary decoder", "error", err)
 	}
+	if err := DecoderRegistry.Register(DtyVec, MinTTCProtocolVersion, newTypeDecoder(
+		DecodeVectorColumn, GetScanTypeForVectorColumn, unwrapVectorColumn)); err != nil {
+		common.Odl.Warn("Failed to register VECTOR decoder", "error", err)
+	}
+
+	// LONG and LONG RAW decoder entry
+	if err := DecoderRegistry.Register(DtyLng, MinTTCProtocolVersion, newTypeDecoder(DecodeVarcharColumn,
+		GetScanTypeForVarcharColumn, unwrapLongColumn)); err != nil {
+		common.Odl.Warn("Failed to register LONG decoder", "error", err)
+	}
+	if err := DecoderRegistry.Register(DtyLbi, MinTTCProtocolVersion, newTypeDecoder(DecodeBinaryColumn,
+		GetScanTypeForBinaryColumn, unwrapLongColumn)); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW decoder", "error", err)
+	}
 
 	if err := DecoderRegistry.Register(DtyClob, MinTTCProtocolVersion,
 		newTypeDecoder(DecodeClob, GetScanTypeForCLOBColumn, unwrapClobColumn)); err != nil {
@@ -1009,8 +1122,36 @@ func init() {
 	if err := BindOacRegistry.Register(reflect.TypeOf(float64(0)), MinTTCProtocolVersion, bindOacType{bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable { return newTTIOacNumber() }, maxLength: converters.MaxNumberLength, scale: driverCommon.SB1(NumberScaleFloatSentinel)}); err != nil {
 		common.Odl.Warn("Failed to register float64 bind OAC", "error", err)
 	}
+	if err := BindOacRegistry.Register(reflect.TypeFor[converters.BinaryDoubleBind](), MinTTCProtocolVersion, bindOacType{
+		bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable {
+			return newTTIoac(DtyIbDouble, converters.MaxBinaryDoubleLength)
+		},
+		maxLength: converters.MaxBinaryDoubleLength,
+	}); err != nil {
+		common.Odl.Warn("Failed to register binary double bind OAC", "error", err)
+	}
 	if err := BindOacRegistry.Register(reflect.TypeOf([]byte(nil)), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacBytes, maxLength: 32767}); err != nil {
 		common.Odl.Warn("Failed to register []byte bind OAC", "error", err)
+	}
+	for _, vectorType := range []reflect.Type{
+		reflect.TypeOf(datatype.VectorFloat64(nil)),
+		reflect.TypeOf(datatype.VectorFloat32(nil)),
+		reflect.TypeOf(datatype.VectorInt8(nil)),
+		reflect.TypeOf(datatype.VectorBinary(nil)),
+	} {
+		if err := BindOacRegistry.Register(vectorType, MinTTCProtocolVersion, bindOacType{
+			bindOacFunc: newTTIOacVectorBind,
+			maxLength:   converters.MaxVarcharLength,
+		}); err != nil {
+			common.Odl.Warn("Failed to register VECTOR bind OAC", "goType", vectorType, "error", err)
+		}
+	}
+	// LONG and LONG RAW bind OACs
+	if err := BindOacRegistry.Register(reflect.TypeFor[datatype.Long](), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacLong, maxLength: converters.MaxLongValueLength}); err != nil {
+		common.Odl.Warn("Failed to register LONG bind OAC", "error", err)
+	}
+	if err := BindOacRegistry.Register(reflect.TypeFor[datatype.LongRaw](), MinTTCProtocolVersion, bindOacType{bindOacFunc: newTTIOacLongRaw, maxLength: converters.MaxLongValueLength}); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW bind OAC", "error", err)
 	}
 
 	if err := BindOacRegistry.Register(reflect.TypeOf(nil), MinTTCProtocolVersion, bindOacType{bindOacFunc: func(driverCommon.UB4) driverCommon.Marshallable { return newTTIOacNull() }, maxLength: converters.MaxNullLength}); err != nil {
@@ -1044,14 +1185,24 @@ func init() {
 	if err := DefineOacRegistry.Register(DtyBlob, MinTTCProtocolVersion, newTTIOacBlobDefine); err != nil {
 		common.Odl.Warn("Failed to register BLOB define OAC", "error", err)
 	}
+	if err := DefineOacRegistry.Register(DtyVec, MinTTCProtocolVersion, newTTIOacVectorDefine); err != nil {
+		common.Odl.Warn("Failed to register VECTOR define OAC", "error", err)
+	}
 
 	if err := DefineOacRegistry.Register(DtyVCS, MinTTCProtocolVersion, func(columnContext columnContext, _ driverCommon.UB4) driverCommon.Marshallable {
 		return newTTIOacVarcharDefine(columnContext)
 	}); err != nil {
 		common.Odl.Warn("Failed to register VARCHAR define OAC", "error", err)
 	}
+	if err := DefineOacRegistry.Register(DtyLng, MinTTCProtocolVersion, newTTIOacLongDefine); err != nil {
+		common.Odl.Warn("Failed to register LONG define OAC", "error", err)
+	}
+	if err := DefineOacRegistry.Register(DtyLbi, MinTTCProtocolVersion, newTTIOacLongRawDefine); err != nil {
+		common.Odl.Warn("Failed to register LONG RAW define OAC", "error", err)
+	}
 
 	_sqlKindMap["select"] = select_
+	_sqlKindMap["with"] = select_
 	_sqlKindMap["insert"] = dml
 	_sqlKindMap["update"] = dml
 	_sqlKindMap["delete"] = dml

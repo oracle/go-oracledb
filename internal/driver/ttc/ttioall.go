@@ -69,8 +69,10 @@ const (
 	maxLength = 2147483647
 	// plsqlMaxLength is the maximum length when marshalling PL/SQL.
 	plsqlMaxLength = 32760
-	// maxValue is a sentinel UB4 used for prefetch size to indicate "use server maximum".
-	maxValue = 0xFFFFFFFF
+	// maxValueClientBuffer is the maximum client buffer size
+	maxValueClientBuffer = 0xFFFFFFFF
+	// maxRowsToFetch is the maximum number of rows to fetch
+	maxRowsToFetch = 0x7FFFFFFF
 	// implicitResultPrefetchRowCount bounds rows returned for each implicit
 	// cursor in the execution response. The OALL8 max-value sentinel is not valid
 	// for the implicit-result prefetch protocol on all server versions.
@@ -99,16 +101,16 @@ type tTIOall struct {
 	defineOACs []driverCommon.Marshallable
 }
 
-// NewOall18 constructs a new OALL8 TTC function message with default limits.
-func NewOall18() driverCommon.Message[driverCommon.MessageType] {
+// newOall18 constructs a new OALL8 TTC function message with default limits.
+func newOall18() driverCommon.Message[driverCommon.MessageType] {
 	return &tTIOall{
 		headerMarshaller: &ttiFunHeader18{ttiFunHeader: &ttiFunHeader{_funcType: oAll8}},
 		maxLength:        maxLength,
 	}
 }
 
-// NewOall constructs a new OALL8 TTC function message with default limits.
-func NewOall() driverCommon.Message[driverCommon.MessageType] {
+// newOall constructs a new OALL8 TTC function message with default limits.
+func newOall() driverCommon.Message[driverCommon.MessageType] {
 	return &tTIOall{
 		headerMarshaller: &ttiFunHeader{_funcType: oAll8},
 		maxLength:        maxLength,
@@ -138,8 +140,8 @@ func (m *tTIOall) setMaxLength(n driverCommon.UB4) { m.maxLength = n }
 
 // setRowsToFetch sets the number of rows to prefetch to maxValue for select.
 func (m *tTIOall) setRowsToFetch() {
-	m.maxClientBuffer = maxValue
-	m.rowsToFetch = maxValue
+	m.maxClientBuffer = maxValueClientBuffer
+	m.rowsToFetch = maxRowsToFetch
 
 }
 

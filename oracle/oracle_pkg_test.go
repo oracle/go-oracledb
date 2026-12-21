@@ -44,6 +44,7 @@ import (
 	"testing"
 
 	oracleTest "github.com/oracle/go-oracledb/v26/internal/tests"
+	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
 func TestMain(m *testing.M) {
@@ -62,6 +63,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestConnectorConcurrentShardingIsolation", Categories: "unitary", Exclusive: false, Fn: TestConnectorConcurrentShardingIsolation},
 	{Name: "TestConnectorShardingRetryAndCleanup", Categories: "unitary", Exclusive: false, Fn: TestConnectorShardingRetryAndCleanup},
 	{Name: "TestShardingGSMIntegration", Categories: "functional", Exclusive: false, Fn: TestShardingGSMIntegration},
+	{Name: "TestDriver_Vector_Basic", Categories: "functional", Exclusive: false, Fn: TestDriver_Vector_Basic},
+	{Name: "TestDriver_Vector_SpecialFloatValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Vector_SpecialFloatValues},
 	{Name: "TestDriver_ConfigurationWithConnectorBasic", Categories: "functional", Exclusive: true, Fn: TestDriver_ConfigurationWithConnectorBasic},
 	{Name: "TestDriver_ConfigurationWithConnectorWithEnvOverwrite", Categories: "functional", Exclusive: true, Fn: TestDriver_ConfigurationWithConnectorWithEnvOverwrite},
 	{Name: "TestDriver_ConfigurationWithConnectorWithFlagOverwrite", Categories: "functional", Exclusive: true, Fn: TestDriver_ConfigurationWithConnectorWithFlagOverwrite},
@@ -84,7 +87,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestEnquoteIdentifier", Categories: "unitary", Exclusive: false, Fn: TestEnquoteIdentifier},
 	{Name: "TestDriver_ConfigurationWithCredentialsWithDsnNegative", Categories: "unitary", Exclusive: false, Fn: TestDriver_ConfigurationWithCredentialsWithDsnNegative},
 	{Name: "TestDriver_ConfigurationLogging", Categories: "unitary", Exclusive: true, Fn: TestDriver_ConfigurationLogging},
-	{Name: "TestDriver_ApplyDriverLoggingConfigPreservedByOpenConnector", Categories: "unitary", Exclusive: false, Fn: TestDriver_ApplyDriverLoggingConfigPreservedByOpenConnector},
+	{Name: "TestDriver_ApplyDriverLoggingConfigPreservedByOpenConnector", Categories: "unitary", Exclusive: true, Fn: TestDriver_ApplyDriverLoggingConfigPreservedByOpenConnector},
+	{Name: "TestDriver_ApplyDriverLoggingConfigCanBeUpdated", Categories: "unitary", Exclusive: true, Fn: TestDriver_ApplyDriverLoggingConfigCanBeUpdated},
 	{Name: "TestDriver_OpenConnectorUsesNSParamOverConfig", Categories: "unitary", Exclusive: false, Fn: TestDriver_OpenConnectorUsesNSParamOverConfig},
 	{Name: "TestDriver_Table_Create", Categories: "sanity,functional", Exclusive: false, Fn: TestDriver_Table_Create},
 	{Name: "TestDriver_DropTable_DeniesAccess", Categories: "functional", Exclusive: false, Fn: TestDriver_DropTable_DeniesAccess},
@@ -94,6 +98,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_PLSQL_AnonymousBlock_Sanity", Categories: "functional", Exclusive: false, Fn: TestDriver_PLSQL_AnonymousBlock_Sanity},
 	{Name: "TestDriver_PLSQL_CreateInsertSelectDrop", Categories: "functional", Exclusive: false, Fn: TestDriver_PLSQL_CreateInsertSelectDrop},
 	{Name: "TestDriver_RefCursorOut", Categories: "functional", Exclusive: false, Fn: TestDriver_RefCursorOut},
+	{Name: "TestDriver_RefCursorOut_leak", Categories: "robustness", Exclusive: true, Fn: TestDriver_RefCursorOut_leak},
 	{Name: "TestDriver_RefCursorOutAsSQLRows", Categories: "functional", Exclusive: false, Fn: TestDriver_RefCursorOutAsSQLRows},
 	{Name: "TestDriver_RefCursorConnectionOwnership", Categories: "functional", Exclusive: false, Fn: TestDriver_RefCursorConnectionOwnership},
 	{Name: "TestDriver_RefCursorNullOutClearsDestination", Categories: "functional", Exclusive: false, Fn: TestDriver_RefCursorNullOutClearsDestination},
@@ -103,9 +108,14 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestConnectionWrapperGetRowsFetchError", Categories: "unitary", Exclusive: false, Fn: TestConnectionWrapperGetRowsFetchError},
 	{Name: "TestDriver_RefCursorMultipleOut", Categories: "functional", Exclusive: false, Fn: TestDriver_RefCursorMultipleOut},
 	{Name: "TestDriver_ImplicitResults", Categories: "functional", Exclusive: false, Fn: TestDriver_ImplicitResults},
+	{Name: "TestDriver_ImplicitResults_leak", Categories: "robustness", Exclusive: true, Fn: TestDriver_ImplicitResults_leak},
 	{Name: "TestDriver_ImplicitResultsPrefetchesAllRows", Categories: "functional", Exclusive: false, Fn: TestDriver_ImplicitResultsPrefetchesAllRows},
 	{Name: "TestDriver_RefCursorOutWithScalar", Categories: "functional", Exclusive: false, Fn: TestDriver_RefCursorOutWithScalar},
 	{Name: "TestDriver_PLSQL_BreakCausedByTimeout", Categories: "functional", Exclusive: false, Fn: TestDriver_PLSQL_BreakCausedByTimeout},
+	{Name: "TestDriver_CancelRowLockWait", Categories: "functional", Exclusive: false, Fn: TestDriver_CancelRowLockWait},
+	{Name: "TestDriver_CancelRowLockWaitDeadline", Categories: "functional", Exclusive: false, Fn: TestDriver_CancelRowLockWaitDeadline},
+	{Name: "TestDriver_CancelSleepDeadline", Categories: "functional", Exclusive: false, Fn: TestDriver_CancelSleepDeadline},
+	{Name: "TestDriver_CancelActivePLSQLLoopDeadline", Categories: "functional", Exclusive: false, Fn: TestDriver_CancelActivePLSQLLoopDeadline},
 	{Name: "TestDriver_Select_BooleanTypes_23c", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BooleanTypes_23c},
 	{Name: "TestDriver_Select_CharacterTypes", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_CharacterTypes},
 	{Name: "TestDriver_Select_DATE", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_DATE},
@@ -120,8 +130,12 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_VarcharLargePayload", Categories: "functional", Exclusive: false, Fn: TestDriver_VarcharLargePayload},
 	{Name: "TestDriver_Select_Number_MaxPrecisionScale", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionScale},
 	{Name: "TestDriver_Select_Number_MaxPrecisionInteger", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_MaxPrecisionInteger},
+	{Name: "TestDriver_Select_Number_Uint64Bind", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_Uint64Bind},
 	{Name: "TestDriver_Select_Number_And_BinaryDouble", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_Number_And_BinaryDouble},
+	{Name: "TestDriver_SelectZeroLengthColumns", Categories: "functional", Exclusive: false, Fn: TestDriver_SelectZeroLengthColumns},
+	{Name: "TestDriver_Select_BinaryDoubleSpecialValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BinaryDoubleSpecialValues},
 	{Name: "TestDriver_Table_Select", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select},
+	{Name: "TestDriver_Select_LeadingCommentsAndWithClause", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_LeadingCommentsAndWithClause},
 	{Name: "TestTimeoutConnectWithTransportConnectTimeout", Categories: "functional", Exclusive: false, Fn: TestTimeoutConnectWithTransportConnectTimeout},
 	{Name: "TestTimeoutConnectWithTransportConnectTimeoutAndContext", Categories: "functional", Exclusive: false, Fn: TestTimeoutConnectWithTransportConnectTimeoutAndContext},
 	{Name: "TestTimeoutConnectWithTransportConnectTimeoutAndContextGreater", Categories: "functional/cyclops", Exclusive: false, Fn: TestTimeoutConnectWithTransportConnectTimeoutAndContextGreater},
@@ -134,6 +148,8 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestTimeoutConnectTimeoutPrecedence3", Categories: "functional/cyclops", Exclusive: false, Fn: TestTimeoutConnectTimeoutPrecedence3},
 	{Name: "TestTimeoutConnectTimeoutPrecedence4", Categories: "functional", Exclusive: false, Fn: TestTimeoutConnectTimeoutPrecedence4},
 	{Name: "TestDriver_Functional_SelectDual", Categories: "sanity,functional", Exclusive: false, Fn: TestDriver_Functional_SelectDual},
+	{Name: "TestDriver_Functional_SelectDualSmallValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Functional_SelectDualSmallValues},
+	{Name: "TestDriver_Functional_ExecSleepWithTimeout", Categories: "functional", Exclusive: false, Fn: TestDriver_Functional_ExecSleepWithTimeout},
 	{Name: "TestDriver_SimpleConnection", Categories: "sanity,functional", Exclusive: false, Fn: TestDriver_SimpleConnection},
 	{Name: "TestDriver_Authentication_TTIWRN", Categories: "functional", Exclusive: true, Fn: TestDriver_Authentication_TTIWRN},
 	{Name: "TestDriver_Authentication_Proxy", Categories: "functional", Exclusive: false, Fn: TestDriver_Authentication_Proxy},
@@ -200,13 +216,50 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_Prepared_Insert_Clob_Large", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Clob_Large},
 	{Name: "TestDriver_Prepared_Insert_Blob_Small", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Blob_Small},
 	{Name: "TestDriver_Prepared_Insert_Blob_Large", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_Insert_Blob_Large},
+	{Name: "TestDriver_Insert_BlobPayloadBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_Insert_BlobPayloadBindOrdering},
+	{Name: "TestDriver_Insert_ClobPayloadBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_Insert_ClobPayloadBindOrdering},
+	{Name: "TestDriver_Insert_MixedTypeBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_Insert_MixedTypeBindOrdering},
 
 	{Name: "TestReadOnlyTransaction", Categories: "functional", Exclusive: false, Fn: TestReadOnlyTransaction},
+	{Name: "TestConnectionTransactionPoolIsolation", Categories: "functional", Exclusive: false, Fn: TestConnectionTransactionPoolIsolation},
+	{Name: "TestResumeSessionlessTxPropagatesError", Categories: "unitary", Exclusive: false, Fn: TestResumeSessionlessTxPropagatesError},
+	{Name: "TestSessionlessTransactionWrappersRejectUnsupportedConnection", Categories: "unitary", Exclusive: false, Fn: TestSessionlessTransactionWrappersRejectUnsupportedConnection},
+	{Name: "TestGlobalTransactionIDString", Categories: "unitary", Exclusive: false, Fn: TestGlobalTransactionIDString},
+
+	{Name: "TestSessionlessTransactionCommit", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionCommit},
+	{Name: "TestSessionlessTransactionRollback", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionRollback},
+	{Name: "TestSessionlessTransactionContextCancellationRollsBack", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionContextCancellationRollsBack},
+	{Name: "TestTransactionOperationsRejectStaleTransactions", Categories: "functional", Exclusive: false, Fn: TestTransactionOperationsRejectStaleTransactions},
+	{Name: "TestSessionlessTransactionOperationContextCancellation", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionOperationContextCancellation},
+	{Name: "TestSessionlessTransactionPreparedStatement", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionPreparedStatement},
+	{Name: "TestSessionlessTransactionPreparedStatementClosedAfterEnd", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionPreparedStatementClosedAfterEnd},
+	{Name: "TestSessionlessTransactionStartTwice", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionStartTwice},
+	{Name: "TestSessionlessTransactionStartAfterSuspendSameConnection", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionStartAfterSuspendSameConnection},
+	{Name: "TestSessionlessTransactionRejectsSerializableIsolation", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionRejectsSerializableIsolation},
+	{Name: "TestSessionlessTransactionResumeTwice", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeTwice},
+	{Name: "TestSessionlessTransactionResumeTwiceDifferentConnection", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeTwiceDifferentConnection},
+	{Name: "TestSessionlessTransactionCommitPLSQL", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionCommitPLSQL},
+	{Name: "TestSessionlessTransactionAPIBeginPLSQLSuspendThenAPISuspend", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionAPIBeginPLSQLSuspendThenAPISuspend},
+	{Name: "TestSessionlessTransactionPLSQLEndThenSuspend", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionPLSQLEndThenSuspend},
+	{Name: "TestSessionlessTransactionPLSQLEndThenAPIEnd", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionPLSQLEndThenAPIEnd},
+	{Name: "TestSessionlessTransactionCommitPLSQLRunQueryBeforeSessionless", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionCommitPLSQLRunQueryBeforeSessionless},
+	{Name: "TestSessionlessTransactionCommitPLSQLConn", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionCommitPLSQLConn},
+	{Name: "TestSessionlessTransactionResumeValidation", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeValidation},
+	{Name: "TestSessionlessTransactionSQLCommitOrRollbackThenSuspend", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionSQLCommitOrRollbackThenSuspend},
+	{Name: "TestSessionlessTransactionAPIOperationResults", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionAPIOperationResults},
+	{Name: "TestSessionlessTransactionResumeSameConnection", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeSameConnection},
+	{Name: "TestSessionlessTransactionResumeAfterConnectionClose", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionResumeAfterConnectionClose},
+	{Name: "TestSessionlessTransactionRegularTransactionConflict", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionRegularTransactionConflict},
+	{Name: "TestSessionlessTransactionGlobalTransactionIDUniqueness", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionGlobalTransactionIDUniqueness},
+	{Name: "TestSessionlessTransactionTimeout", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionTimeout},
+	{Name: "TestSessionlessTransactionUnsupportedConnection", Categories: "functional", Exclusive: false, Fn: TestSessionlessTransactionUnsupportedConnection},
 
 	{Name: "TestDriver_Table_Select_JSON", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_JSON},
 	{Name: "TestDriver_Table_Select_NullJSON", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_NullJSON},
 	{Name: "TestDriver_Table_Select_CLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_CLOB},
 	{Name: "TestDriver_Table_Select_BLOB", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Select_BLOB},
+	{Name: "TestDriver_EmptyLOBValuesAreNotNull", Categories: "functional", Exclusive: false, Fn: TestDriver_EmptyLOBValuesAreNotNull},
+	{Name: "TestDriver_NullLOBValuesWithStrictNullHandling", Categories: "functional", Exclusive: false, Fn: TestDriver_NullLOBValuesWithStrictNullHandling},
 	{Name: "TestDriver_Table_Insert_Select_CLOB_BLOB_MultiRows", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_Select_CLOB_BLOB_MultiRows},
 	{Name: "TestDriver_Table_Insert_Select_JSON_MultiRows", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_Select_JSON_MultiRows},
 
@@ -293,16 +346,40 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_OSON_ZeroValue", Categories: "unitary", Exclusive: false, Fn: TestDriver_OSON_ZeroValue},
 	{Name: "TestDriver_OSON_NullDistinction", Categories: "functional", Exclusive: false, Fn: TestDriver_OSON_NullDistinction},
 	{Name: "TestDriver_OpenConnectorPreservesQuotedInParameters", Categories: "unitary", Exclusive: false, Fn: TestDriver_OpenConnectorPreservesQuotedInParameters},
+	{Name: "TestDriver_Select_BLOB_Type", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_BLOB_Type},
+	{Name: "TestDriver_DRCP_Basic", Categories: "functional,sanity", Exclusive: false, Fn: TestDriver_DRCP_Basic},
+	{Name: "TestDriver_DRCP_ClassAutoGen", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_ClassAutoGen},
+	{Name: "TestDriver_DRCP_SessionChanged", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_SessionChanged},
+	{Name: "TestDriver_DRCP_SessionChangedBindSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_SessionChangedBindSelect},
+	{Name: "TestDriver_DRCP_SessionChangedPLSQL", Categories: "functional", Exclusive: false, Fn: TestDriver_DRCP_SessionChangedPLSQL},
+	{Name: "TestDriver_Table_EmptyStringSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_EmptyStringSelect},
+	{Name: "TestDriver_LongSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongSelect},
+	{Name: "TestDriver_LongClobNclobSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongClobNclobSelect},
+	{Name: "TestDriver_LongRawSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongRawSelect},
+	{Name: "TestDriver_LongPLSQLInsertSQLSelect", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLInsertSQLSelect},
+	{Name: "TestDriver_LongPLSQLSelectOut", Categories: "functional", Exclusive: false, Fn: TestDriver_LongPLSQLSelectOut},
+	{Name: "TestDriver_LongBindOrdering", Categories: "functional", Exclusive: false, Fn: TestDriver_LongBindOrdering},
+	{Name: "TestConnectorRegisterProviderMakesProviderAvailableToConnectionFactory", Categories: "unitary", Exclusive: false, Fn: TestConnectorRegisterProviderMakesProviderAvailableToConnectionFactory},
+	{Name: "TestDriver_Functional_NetworkCompression", Categories: "disabled", Exclusive: false, Fn: TestDriver_Functional_NetworkCompression},
+	{Name: "TestDriver_Functional_SelectDualBOOLEAN", Categories: "functional", Exclusive: false, Fn: TestDriver_Functional_SelectDualBOOLEAN},
+	{Name: "TestDriver_Select_EmptySlice", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_EmptySlice},
+	{Name: "TestDriver_Table_Insert_LargeNumber", Categories: "functional", Exclusive: false, Fn: TestDriver_Table_Insert_LargeNumber},
+	{Name: "TestDriver_implementDriverContext", Categories: "unitary", Exclusive: false, Fn: TestDriver_implementDriverContext},
 }
 
 func TestCategoryExecutor(t *testing.T) {
 	oracleTest.RunCategoryExecutor(t, oracleTest.TestCategories, testCases)
 }
 
-type Version = oracleTest.Version
 type TestConfig = oracleTest.TestConfig
 type TestingEnvironment = oracleTest.TestingEnvironment
 
 var DefaultTestConfig *TestConfig
 var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
+
+func isExpectedError(err error, expected oracleErrors.ErrorCode) bool {
+	return (err.(oracleErrors.SQLError).ErrorCode() == string(expected))
+}
+
+const UserRequestCancelErrorCode = "ORA-01013"

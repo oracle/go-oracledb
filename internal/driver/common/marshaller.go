@@ -209,11 +209,14 @@ type Marshaller interface {
 	//  - An error if the marshaling operation fails.
 	UnmarshalCLR(context.Context, B1Array, int) (int, error)
 
-	// UnmarshalCLRColumnData Reads a CLR
+	// UnmarshalCLRColumnData reads a CLR column value in short, NULL, or chunked
+	// form, up to the maximum CLR column payload length.
+	// Parameters:
+	//   - context: Request context used while reading.
 	// Returns:
-	//  - The address of a B1Array containing the bytes
-	//  - The actual length read
-	//  - An error if the marshaling operation fails.
+	//   - data: Raw value bytes; NULL returns nil.
+	//   - length: Number of value bytes read; NULL returns zero.
+	//   - err: Non-nil if the wire data is malformed, truncated, or exceeds the maximum CLR column payload length.
 	UnmarshalCLRColumnData(context.Context) (B1Array, int, error)
 
 	// UnmarshalB1Array Reads an array of bytes

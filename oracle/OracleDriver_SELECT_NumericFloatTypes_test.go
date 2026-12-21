@@ -786,6 +786,110 @@ func TestDriver_Select_Number_And_BinaryDouble(t *testing.T) {
 	}
 }
 
+// TestDriver_Select_BinaryDoubleSpecialValues verifies that Go float64 values
+// round-trip through an Oracle BINARY_DOUBLE column as a prepared INSERT
+// switches between NUMBER and BINARY_DOUBLE binds. It checks exact equality
+// for finite values, including both finite extremes and the smallest positive
+// subnormal. Infinities must retain their sign, NaN must scan as NaN, and
+// either zero input may scan as zero of either sign.
+func TestDriver_Select_BinaryDoubleSpecialValues(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("open test DB: %v", err)
+	}
+	defer db.Close()
+
+	ctx := t.Context()
+	table := createObjectName("binary_double_special")
+	if err := createTable(ctx, db, table, map[string]string{"id": "NUMBER PRIMARY KEY", "val": "BINARY_DOUBLE NOT NULL"}); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	defer func() {
+		if err := dropTable(ctx, db, table); err != nil {
+			t.Errorf("drop table %s: %v", table, err)
+		}
+	}()
+
+	insert, err := db.PrepareContext(ctx, "INSERT INTO "+table+" (id, val) VALUES (:1, :2)")
+	if err != nil {
+		t.Fatalf("prepare insert: %v", err)
+	}
+	defer insert.Close()
+
+	// Reuse the insert across transitions between NUMBER and BINARY_DOUBLE binds.
+	cases := []struct {
+		name string
+		want float64
+	}{
+		{"ordinary decimal", 0.5},
+		{"positive infinity", math.Inf(1)},
+		{"zero", 0},
+		{"negative infinity", math.Inf(-1)},
+		{"NaN", math.NaN()},
+		{"maximum finite", math.MaxFloat64},
+		{"minimum finite", -math.MaxFloat64},
+		{"smallest positive", math.SmallestNonzeroFloat64},
+		{"negative zero", math.Copysign(0, -1)},
+	}
+	for id, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := insert.ExecContext(ctx, id, tc.want); err != nil {
+				t.Fatalf("insert %v: %v", tc.want, err)
+			}
+			var got float64
+			if err := db.QueryRowContext(ctx, "SELECT val FROM "+table+" WHERE id = :1", id).Scan(&got); err != nil {
+				t.Fatalf("read BINARY_DOUBLE: %v", err)
+			}
+			if got != tc.want && !(math.IsNaN(got) && math.IsNaN(tc.want)) {
+				t.Errorf("BINARY_DOUBLE round trip: got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDriver_Select_Number_Uint64Bind checks that unsigned Go values round trip
+// through an Oracle NUMBER(20,0) bind. The cases straddle the signed int64 limit
+// where database/sql's default conversion would reject the input. Scanning back
+// into uint64 must recover the exact value, including for a pointer bind.
+func TestDriver_Select_Number_Uint64Bind(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	defer db.Close()
+
+	max := uint64(math.MaxUint64)
+	for _, tc := range []struct {
+		name string
+		bind any
+		want uint64
+	}{
+		{"max_int64", uint64(math.MaxInt64), math.MaxInt64},
+		{"first_above_max_int64", uint64(math.MaxInt64) + 1, uint64(math.MaxInt64) + 1},
+		{"max_uint64", max, max},
+		{"max_uint64_pointer", &max, max},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const query = "SELECT CAST(:1 AS NUMBER(20,0)) FROM DUAL"
+			var got uint64
+			if err := db.QueryRowContext(context.Background(), query, tc.bind).Scan(&got); err != nil {
+				t.Fatalf("round trip for %d (%T): %v", tc.want, tc.bind, err)
+			}
+			if got != tc.want {
+				t.Errorf("got %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDriver_Select_Number_MaxPrecisionInteger(t *testing.T) {
 	t.Parallel()
 	if TestingConfig == nil {

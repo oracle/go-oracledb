@@ -118,6 +118,16 @@ func TestCapabilityNewDefault(t *testing.T) {
 	}
 }
 
+func TestDefaultCapabilityAdvertisesLoginResetState(t *testing.T) {
+	t.Parallel()
+
+	cap := newDefaultCapability()
+	resetState := cap.knownUsedCompileTimeCapabilities[kpccapCtResetLogin]
+	if got := cap.compileTimeCapabilities[resetState.index] & resetState.value; got != resetState.value {
+		t.Errorf("LOGIN reset-state capability = %#x, want %#x", got, resetState.value)
+	}
+}
+
 // TestCapabilityMarshalTo_Success checks success path marshaling.
 func TestCapabilityMarshalTo_Success(t *testing.T) {
 	t.Parallel()
@@ -195,6 +205,27 @@ func TestCapabilityUnmarshalFrom_Success(t *testing.T) {
 	}
 	if !bytes.Equal(cap.runTimeCapabilities, testRunCaps()) {
 		t.Errorf("server run time capabilities mismatch: got %v, want %v", cap.runTimeCapabilities, testRunCaps())
+	}
+}
+
+// TestCapabilityUnmarshalFrom_EmptyRuntimeCapabilities clears assumed server
+// runtime capabilities when the server explicitly reports an empty array.
+func TestCapabilityUnmarshalFrom_EmptyRuntimeCapabilities(t *testing.T) {
+	t.Parallel()
+	payload := makeTestPayload(testCompileCaps(), []byte{})
+	buf := NewArrayDataBuffer(1024)
+	buf.WriteBytesWithContext(context.Background(), payload)
+
+	cap := newCapability()
+	engine := NewNativeMarshalEngine(buf, common.BIG_ENDIAN)
+	if err := cap.UnmarshalFrom(context.Background(), engine); err != nil {
+		t.Fatalf("UnmarshalFrom returned error: %v", err)
+	}
+	if len(cap.runTimeCapabilities) != 0 {
+		t.Fatalf("runtime capabilities = %v, want empty", cap.runTimeCapabilities)
+	}
+	if got := cap.toMap()[kpccapRtbTtc32k]; got.IsSet {
+		t.Fatalf("32K VARCHAR capability = %+v, want unset", got)
 	}
 }
 
