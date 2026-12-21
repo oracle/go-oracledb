@@ -48,7 +48,7 @@ jobs:
               drcp_pool_name: 'DRCP_POOL_GOORACLEDB_1'
             - rdbms: base-database-service-26ai-rac
               drcp_pool_name: 'DRCP_POOL_GOORACLEDB_1'
-    timeout-minutes:
+    timeout-minutes: 60
     env:
       TEST_CATEGORY: ${{ case(github.event.inputs.test_category == '', 'functional', github.event.inputs.test_category) }}
     steps:
