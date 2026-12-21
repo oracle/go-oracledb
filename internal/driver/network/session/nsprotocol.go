@@ -172,6 +172,11 @@ func (ns *networkSession) GetRemotePort() int {
 	return remoteAddr.Port
 }
 
+// SupportsFastAuthentication reports whether the server advertised fast authentication.
+func (ns *networkSession) SupportsFastAuthentication() bool {
+	return ns.supportsFastAuth
+}
+
 func (ns *networkSession) getRemoteTCPAddr() *net.TCPAddr {
 	type remoteAddrProvider interface {
 		RemoteAddr() net.Addr
@@ -272,6 +277,9 @@ func isDownHostError(ctx context.Context, err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
+// handleAccept validates the ACCEPT packet and initializes the connected session.
+// Fast authentication requires both protocol support and the server's ACCEPT flag.
+// Packet validation, transport verification, and session setup errors are returned to the caller.
 func (ns *networkSession) handleAccept(ctx context.Context, p *acceptPacket) error {
 	if ns.sAtts.version < TNS_VERSION_MINIMUM {
 		err := ns.Disconnect(ctx, 0)
@@ -290,7 +298,10 @@ func (ns *networkSession) handleAccept(ctx context.Context, p *acceptPacket) err
 		}
 		acceptFlag2 := binary.BigEndian.Uint32(p.buf[NSPACFL2:])
 		ns.endOfRequestSupport = (acceptFlag2&TNS_ACCEPT_FLAG_HAS_END_OF_REQUEST != 0)
-		ns.supportsFastAuth = (acceptFlag2&TNS_ACCEPT_FLAG_FAST_AUTH != 0)
+
+		if ns.sAtts.version >= TNS_VERSION_MIN_FAST_AUTH {
+			ns.supportsFastAuth = acceptFlag2&TNS_ACCEPT_FLAG_FAST_AUTH != 0
+		}
 	}
 
 	tlsadapter, ok := ns.ntAdapter.(interface {

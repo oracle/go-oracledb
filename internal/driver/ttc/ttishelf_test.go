@@ -108,7 +108,7 @@ func TestNewMessageStreamerRegistersConnectionValidator(t *testing.T) {
 	t.Parallel()
 
 	shelf := newShelf[driverCommon.MessageType]()
-	streamer := NewMessageStreamer(shelf)
+	streamer := newMessageStreamer(shelf, newMarshallerFactory(newMockMarshaller()))
 	validators := shelf._validatorRegistry.GetAll()
 
 	if len(validators) != 1 {

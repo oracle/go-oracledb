@@ -59,16 +59,22 @@ import (
 // network session and the connector's currently registered providers.
 //
 // Parameters:
-//   - sessionUid : uuid that will be set on newly created connection environment
+//
+//   - sessionUid: UUID for the new connection environment.
+//
 //   - config: the Oracle driver configuration for the connection attempt.
+//
 //   - ns: the established network session to bind to the instantiator.
+//
 //   - providerRegistry: the provider registry registered on the connector for this attempt.
+//
+//   - isReneg: whether the server requested renegotiation.
 //
 // Returns:
 //   - a connection instantiator bound to ns.
 //   - an error if the instantiator cannot be created.
 type ConnInstantiatorFactory func(sessionUid string,
-	config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider]) (driverCommon.ConnectionInstantiator, error)
+	config *oracleconfig.OracleDriverConfig, ns driverCommon.NetworkSession, providerRegistry common.Registry[oracleProviders.Provider], isReneg bool) (driverCommon.ConnectionInstantiator, error)
 
 // ConnCreator opens a network session for a specific connection option and
 // connection identifier.
@@ -215,12 +221,20 @@ func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
 	// synthesized from EZConnect (such as POOL_NAME) are included there too.
 	connConfig := c.connectorConfig.Clone()
 	connConfig.ConnectDescriptor = connectedOption.ConnectString
-	connInstantiator, err := c.connInstantiatorFactory(sessionUid, connConfig, ns, c.providerRegistry)
+	connInstantiator, err := c.connInstantiatorFactory(sessionUid, connConfig, ns, c.providerRegistry, false)
 	if err != nil {
 		e := common.NewOracleError(oracleErrors.ConnectFailed, err)
 		return nil, localizationService.LocalizeError(e)
 	}
 	connection, err := connInstantiator.GetConnection(ctx)
+	if errors.Is(err, driverCommon.ErrTTIRENEG) {
+		common.OdlT(sessionUid).Fine("TTIINIT rejected; resuming normal TTC negotiation")
+		fallback, fallbackErr := c.connInstantiatorFactory(sessionUid, connConfig, ns, c.providerRegistry, true)
+		if fallbackErr != nil {
+			return nil, localizationService.LocalizeError(common.NewOracleError(oracleErrors.ConnectFailed, fallbackErr))
+		}
+		connection, err = fallback.GetConnection(ctx)
+	}
 	if err == nil {
 		// Connection established successfully no clean-up needed.
 		isConnectionEstablished = true
