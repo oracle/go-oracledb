@@ -63,6 +63,6 @@ runs:
               -e "s/TEST_DB_PASSWORD/\"${{ inputs.database-password }}\"/g" \
               -e "s/TEST_DB_PORT/${{ inputs.database-port }}/g" \
               -e "s/TEST_DB_PROTOCOL/\"${{ inputs.database-protocol }}\"/g" \
-              -e "s/DRCP_POOL_NAME/"\"${{ inputs.drcp-pool-name }}\"/g"
+              -e "s/DRCP_POOL_NAME/\"${{ inputs.drcp-pool-name }}\"/g"
           > "${{ inputs.configuration-file }}"
         cat ${{ inputs.configuration-file }}
