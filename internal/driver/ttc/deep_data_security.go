@@ -159,6 +159,13 @@ func (c *connection) SetEndUserSecurityContext(securityContext common.EndUserSec
 	if c.securityContextSupport.supportError != "" {
 		return c.shelf.LocalizeError(common.NewOracleError(c.securityContextSupport.supportError, nil))
 	}
+	registered, err := c.hasSecurityContextProvider()
+	if err != nil {
+		return c.shelf.LocalizeError(err)
+	}
+	if registered {
+		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.EndUserSecurityContextProviderRegistered, nil))
+	}
 
 	// there are 2 levels of checks:
 	// 1- if the streamer had been swiched which gives 2 possibilities:
@@ -245,6 +252,13 @@ func (c *connection) ClearEndUserSecurityContext() error {
 	if c.securityContextSupport.supportError != "" {
 		return c.shelf.LocalizeError(common.NewOracleError(c.securityContextSupport.supportError, nil))
 	}
+	registered, err := c.hasSecurityContextProvider()
+	if err != nil {
+		return c.shelf.LocalizeError(err)
+	}
+	if registered {
+		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.EndUserSecurityContextProviderRegistered, nil))
+	}
 	// if there is no streamer registered we are fine
 	streamer, present := c.shelf.GetMessageStreamer().(*securityContextStreamer)
 	if !present {
@@ -261,6 +275,24 @@ func (c *connection) ClearEndUserSecurityContext() error {
 		common.Odl.Debug("Deep Data Security: internal context cleared")
 	}
 	return nil
+}
+
+// hasSecurityContextProvider reports whether the connector has an application provider registered.
+func (c *connection) hasSecurityContextProvider() (bool, error) {
+	registry := c.shelf.getProviderRegistry()
+	if registry == nil {
+		return false, nil
+	}
+	provider, err := registry.Get(reflect.TypeFor[providers.EndUserSecurityContextProvider]())
+	if err != nil {
+		return false, common.NewOracleError(oracleErrors.InternalError, err)
+	}
+	if provider != nil {
+		if common.Odl.Enabled(context.Background(), common.OlDebug) {
+			common.Odl.Debug("Deep Data Security: application provider is registered")
+		}
+	}
+	return provider != nil, nil
 }
 
 // clearEndUserSecurityContext releases the borrower's internal selection and

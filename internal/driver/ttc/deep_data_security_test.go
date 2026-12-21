@@ -306,13 +306,14 @@ func TestSecurityContextHashInclusion(t *testing.T) {
 
 // testSecurityContextProvider records provider calls.
 type testSecurityContextProvider struct {
-	calls int
+	calls    int
+	selected common.EndUserSecurityContext
 }
 
-// EndUserSecurityContext records the call and returns an empty security context.
+// EndUserSecurityContext records the call and returns the selected security context.
 func (p *testSecurityContextProvider) EndUserSecurityContext(context.Context) (common.EndUserSecurityContext, error) {
 	p.calls++
-	return common.EndUserSecurityContext{}, nil
+	return p.selected, nil
 }
 
 // newSecurityContextTestConnection builds a connection with a configurable transport and server capability.
