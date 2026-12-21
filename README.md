@@ -222,6 +222,7 @@ Example using flags:
 Besides driver properties, here is the list of environment variables that can be set.
 
 - ORACLE_GO_DRIVER_DEBUG_PACKETS activates dumps of exchanged packets (requires sensitive logging parameter to be enabled)
+- ORACLE_GO_DRIVER_USE_DEFAULT_TLS_GROUPS=true leaves TLS key exchange group selection to Go's crypto/tls defaults, allowing Go's GODEBUG settings to control the default hybrid groups. When unset or false, the driver uses its explicit PQ-capable group list.
 
 ### Errors
 Errors are returned as `oracle.SQLError` which implements Go's `Error` interface and adds an `ErrorCode() string` function that allows to retrieve the error code which will be either "ORA-XXXXX" for Oracle Database errors, or "OGD-XXXXX" for driver errors.
