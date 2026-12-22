@@ -40,11 +40,11 @@ const (
 	urowidNewExternalType = 6 // New external table ROWIDNew external table ROWID
 )
 
-// Universal ROWID component length definitions.
-// layout is one type-indicator byte, then object (4 bytes), file (2), block (4), and slot (2)—13 bytes total.
 const (
+	// Universal ROWID component length definitions.
+	// layout is one type-indicator byte, then object (4 bytes), file (2), block (4), and slot (2)—13 bytes total.
 	urowidTypeOffset      = 0
-	urowidTypeFieldLength = 1
+	urowidTypeFieldLength = 1 // length of type indicator
 
 	urowidObjectFieldOffset = urowidTypeFieldLength
 	urowidObjectFieldLength = 4 // length of object number
@@ -60,20 +60,22 @@ const (
 
 	urowidComponentLength = urowidObjectFieldLength + urowidFileFieldLength + urowidBlockFieldLength + urowidSlotFieldLength + 1 // +1 for tyope indicator
 
+	// ROWID component length definitions.
+	// layout is RBA (4 bytes)-partitionID (2 bytes)-table id (1 byte)-block number (4 butes)-slot number(2 bytes).
 	rowidDefRbaFieldOffset = 0
-	rowidDefRbaFieldLength = 4
+	rowidDefRbaFieldLength = 4 // length of RBA
 
 	rowidDefPartitionIdFieldOffset = rowidDefRbaFieldOffset + rowidDefRbaFieldLength
-	rowidDefPartitionIdFieldLength = 2
+	rowidDefPartitionIdFieldLength = 2 // length of partition ID
 
 	rowidDefTableIdFieldOffset = rowidDefPartitionIdFieldOffset + rowidDefPartitionIdFieldLength
-	rowidDefTableIdFieldLength = 1
+	rowidDefTableIdFieldLength = 1 // length of table ID
 
 	rowidDefBlockNumberFieldOffset = rowidDefTableIdFieldOffset + rowidDefTableIdFieldLength
-	rowidDefBlockNumberFieldLength = 4
+	rowidDefBlockNumberFieldLength = 4 // length of block number
 
 	rowidDefSlotNumberFieldOffset = rowidDefBlockNumberFieldOffset + rowidDefBlockNumberFieldLength
-	rowidDefSlotNumberFieldLength = 2
+	rowidDefSlotNumberFieldLength = 2 // length of slot number
 
 	rowidDefComponentLength = rowidDefRbaFieldLength + rowidDefPartitionIdFieldLength + rowidDefTableIdFieldLength + rowidDefBlockNumberFieldLength + rowidDefSlotNumberFieldLength
 )
@@ -87,12 +89,12 @@ var (
 	urowidTypePrefix = [...]byte{' ', 'A', '*', '-', '(', ')', '&'}
 )
 
-// appendKgrd42b converts an integer into a fixed-width sequence of base-64 characters and appends it to dst.
+// appendBase64Representation converts an integer into a fixed-width sequence of base-64 characters and appends it to dst.
 // parameters:
 //   - dst: destiniation byte array
 //   - value: the integer to convert
 //   - digits: how many base-64 characters to append for that integer.
-func appendKgrd42b(dst []byte, value uint64, digits int) []byte {
+func appendBase64Representation(dst []byte, value uint64, digits int) []byte {
 	start := len(dst)
 	dst = append(dst, make([]byte, digits)...)
 
@@ -118,7 +120,7 @@ Returns:
   - string: Printable ROWID value.
   - error: Non-nil if conversion failed
 */
-func DecodeRowidDef(data []byte) (string, error) {
+func DecodeRowidDef(data driverCommon.B1Array) (string, error) {
 	if len(data) != rowidDefComponentLength {
 		return "", common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil,
 			"ROWID", "Decode", driverCommon.ReasonInvalidLength, rowidDefComponentLength)
@@ -133,11 +135,11 @@ func DecodeRowidDef(data []byte) (string, error) {
 	reader.Seek(rowidDefSlotNumberFieldOffset)
 	var slotNumber, _ = reader.ReadUB2()
 
-	result := make([]byte, 0, 18)
-	result = appendKgrd42b(result, uint64(rba), 6)
-	result = appendKgrd42b(result, uint64(partitionID), 3)
-	result = appendKgrd42b(result, uint64(blockNumber), 6)
-	result = appendKgrd42b(result, uint64(slotNumber), 3)
+	result := make(driverCommon.B1Array, 0, 18)
+	result = appendBase64Representation(result, uint64(rba), 6)
+	result = appendBase64Representation(result, uint64(partitionID), 3)
+	result = appendBase64Representation(result, uint64(blockNumber), 6)
+	result = appendBase64Representation(result, uint64(slotNumber), 3)
 
 	return string(result), nil
 }
@@ -159,7 +161,7 @@ Returns:
   - string: Printable UROWID value.
   - error: Non-nil if conversion failed
 */
-func DecodeUrowid(data []byte) (string, error) {
+func DecodeUrowid(data driverCommon.B1Array) (string, error) {
 	rowidType := data[urowidTypeOffset]
 
 	if rowidType == urowidPhysicalType {
@@ -187,10 +189,10 @@ func DecodeUrowid(data []byte) (string, error) {
 		}
 
 		rowid := make([]byte, 0, 18)
-		rowid = appendKgrd42b(rowid, uint64(objectNumber), 6)
-		rowid = appendKgrd42b(rowid, uint64(fileNumber), 3)
-		rowid = appendKgrd42b(rowid, uint64(blockNumber), 6)
-		rowid = appendKgrd42b(rowid, uint64(slotNumber), 3)
+		rowid = appendBase64Representation(rowid, uint64(objectNumber), 6)
+		rowid = appendBase64Representation(rowid, uint64(fileNumber), 3)
+		rowid = appendBase64Representation(rowid, uint64(blockNumber), 6)
+		rowid = appendBase64Representation(rowid, uint64(slotNumber), 3)
 		return string(rowid), nil
 	}
 
