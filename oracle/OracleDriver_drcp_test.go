@@ -432,18 +432,18 @@ func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, ex
 	var query string
 	if isAtLeast23 {
 		query = `SELECT cclass_name, pool_name, purity, connection_status
-		   FROM SYS.v$cpool_conn_info
+		   FROM v$cpool_conn_info
 		  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
 	} else {
 		query = `SELECT cclass_name, purity, connection_status
-		   FROM SYS.v$cpool_conn_info
+		   FROM v$cpool_conn_info
 		  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
 	}
 	args := []any{expectedClass}
 
 	rows, err := privdb.QueryContext(context.Background(), query, args...)
 	if err != nil {
-		t.Fatalf("query failed: %v", err)
+		t.Fatalf("query failed: %v", err.Error())
 	}
 	if rows.Err() != nil && rows.Err().(oracleErrors.SQLError).ErrorCode() == string(oracleErrors.TableOrViewNotFound) {
 		// requires "Grant SELECT ON SYS.V_$CPOOL_CONN_INFO"
