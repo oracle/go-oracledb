@@ -194,7 +194,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get details of DB failed [%v]", err)
 	}
-	t.Logf("DB info: %v", dbInfo)
+	t.Logf("DB info: %v", dbInfo.String())
 
 	poolName := TestingConfig.Database.DrcpPoolName
 	if len(poolName) == 0 {
@@ -294,7 +294,7 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get details of DB failed [%v]", err)
 	}
-	t.Logf("DB info: %v", dbInfo)
+	t.Logf("DB info: %v", dbInfo.String())
 
 	tests := []struct {
 		name  string
@@ -428,7 +428,7 @@ func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, ex
 	//TODO : waiting to have access right on V_$CPOOL_CC_INFO
 	//dumpActivePooledConnections(privdb, t)
 
-	t.Logf("isDrcpAttached looking for class=[%q], pool=[%q], purity=[%q]", expectedClass, expectedPool, expectedPurity)
+	t.Logf("isDrcpAttached looking for class=[%q], pool=[%q], purity=[%q], isAtLeast23=[%v]", expectedClass, expectedPool, expectedPurity, isAtLeast23)
 	var query string
 	if isAtLeast23 {
 		query = `SELECT cclass_name, pool_name, purity, connection_status
@@ -469,15 +469,19 @@ func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, ex
 		if err != nil {
 			t.Fatalf("scan v$cpool_conn_info for attached DRCP class failed: %v", err)
 		}
-
-		t.Logf("DRCP conn info class %q , pool %q , purity %q, status %q",
-			attachedClass.String, poolName.String, purity.String, connection_status.String)
-
+		if isAtLeast23 {
+			t.Logf("DRCP conn info class %q , pool %q , purity %q, status %q",
+				attachedClass.String, poolName.String, purity.String, connection_status.String)
+		} else {
+			t.Logf("DRCP conn info class %q , pool N/A , purity %q, status %q",
+				attachedClass.String, purity.String, connection_status.String)
+		}
 		if attachedClass.Valid && !strings.HasSuffix(attachedClass.String, expectedClass) {
 			continue
 		}
-
-		if len(expectedPool) > 0 && poolName.Valid && !strings.EqualFold(poolName.String, expectedPool) {
+		// TODO : waiting to be grnanted on V_$CPOOL_CC_INFO in the pipeline
+		//  once we are granted , drop the use of isAtLeast23 and use JOIN like in dumpActivePooledConnections
+		if isAtLeast23 && len(expectedPool) > 0 && poolName.Valid && !strings.EqualFold(poolName.String, expectedPool) {
 			continue
 		}
 		if len(expectedPurity) > 0 && purity.Valid && !strings.EqualFold(purity.String, expectedPurity) {
