@@ -430,18 +430,24 @@ func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, ex
 
 	t.Logf("isDrcpAttached looking for class=[%q], pool=[%q], purity=[%q], isAtLeast23=[%v]", expectedClass, expectedPool, expectedPurity, isAtLeast23)
 	var query string
+	//if isAtLeast23 {
+	//	query = `SELECT cclass_name, pool_name, purity, connection_status
+	//	   FROM v$cpool_conn_info
+	//	  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
+	//} else {
+	//	query = `SELECT cclass_name, purity, connection_status
+	//	   FROM v$cpool_conn_info
+	//	  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
+	//}
 	if isAtLeast23 {
-		query = `SELECT cclass_name, pool_name, purity, connection_status
-		   FROM v$cpool_conn_info
-		  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
+		query = `SELECT cclass_name, pool_name, purity, connection_status FROM v$cpool_conn_info`
 	} else {
-		query = `SELECT cclass_name, purity, connection_status
-		   FROM v$cpool_conn_info
-		  WHERE UPPER(cclass_name) LIKE '%.' || UPPER(:1)`
+		query = `SELECT cclass_name, purity, connection_status FROM v$cpool_conn_info`
 	}
-	args := []any{expectedClass}
+	//args := []any{expectedClass}
 
-	rows, err := privdb.QueryContext(context.Background(), query, args...)
+	//rows, err := privdb.QueryContext(context.Background(), query, args...)
+	rows, err := privdb.QueryContext(context.Background(), query)
 	if err != nil {
 		t.Fatalf("query failed: %v", err.Error())
 	}

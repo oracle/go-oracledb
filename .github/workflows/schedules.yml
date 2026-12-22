@@ -49,6 +49,9 @@ jobs:
             - rdbms: base-database-service-26ai-rac
               drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
     timeout-minutes: 60
+    env:
+      ORACLE_GO_LOGGING_DESTINATION: STDOUT
+      ORACLE_GO_LOGGING_LEVEL: DEBUG
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1r
         with:
