@@ -126,7 +126,7 @@ func main() {
 	}
 	defer conn.Close()
 
-	for _, localEndUser := range []string{"ebaker", "manderson"} {
+	for _, localEndUser := range []string{`"ebaker"`, `"manderson"`} {
 		// select the user for this query without changing the connection's settings
 		queryCtx := context.WithValue(ctx, endUserKey{}, localEndUser)
 

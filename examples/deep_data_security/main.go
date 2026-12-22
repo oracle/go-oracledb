@@ -103,7 +103,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	for _, localEndUser := range []string{"ebaker", "manderson"} {
+	for _, localEndUser := range []string{`"ebaker"`, `"manderson"`} {
 		// setting the end-user security context
 		if err := oraConn.SetEndUserSecurityContext(oracle.EndUserSecurityContext{
 			DatabaseAccessToken: databaseToken,
