@@ -501,7 +501,7 @@ func dumpActivePooledConnections(privdb *sql.DB, t *testing.T) {
 
 	allRows, err := privdb.QueryContext(context.Background(),
 		`SELECT ci.con_id, ci.username, ci.service,  ci.cclass_name, ci.connection_status, ci.purity,  cc.pool_name 
-FROM SYS.V_$CPOOL_CONN_INFO ci LEFT JOIN SYS.V_$CPOOL_CC_INFO cc ON cc.cclass_name = ci.cclass_name AND cc.con_id = ci.con_id`)
+FROM V_$CPOOL_CONN_INFO ci LEFT JOIN V_$CPOOL_CC_INFO cc ON cc.cclass_name = ci.cclass_name AND cc.con_id = ci.con_id`)
 	if err != nil {
 		t.Fatalf("select v$cpool_conn_info failed: %v", err.Error())
 	}
