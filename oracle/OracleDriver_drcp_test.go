@@ -196,7 +196,7 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 	}
 	t.Logf("DB info: %v", dbInfo.String())
 
-	if strings.HasPrefix(dbInfo.ProductName,"Oracle AI Database 26ai") {
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle AI Database 26ai") {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
 	}
