@@ -476,7 +476,8 @@ func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, ex
 			t.Logf("DRCP conn info class %q , pool N/A , purity %q, status %q",
 				attachedClass.String, purity.String, connection_status.String)
 		}
-		if attachedClass.Valid && !strings.HasSuffix(attachedClass.String, expectedClass) {
+		if attachedClass.Valid && !strings.HasSuffix(strings.ToUpper(attachedClass.String),
+			strings.ToUpper(expectedClass)) {
 			continue
 		}
 		// TODO : waiting to be grnanted on V_$CPOOL_CC_INFO in the pipeline
