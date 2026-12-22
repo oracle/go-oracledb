@@ -50,13 +50,12 @@ import (
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
-// Set urowid.directory in the selected test JSON profile to an existing Oracle
+// This test rely on urowid.directory test parameter. The default value is DATA_PUMP_DIR.
+// Make sure that the test user has READ/WRITE rights on it.
 // DIRECTORY with READ/WRITE grants and UTL_FILE access. The tests write their
-// own CSVs on the server and remove them after dropping the external tables.
-//
-//	go test -count=1 -v ./oracle -run '^TestCategoryExecutor$/^parallel$/^TestDriver_UROWID_' \
-//	  -args -test.category=functional -driver.config.filename=/path/to/config.json \
-//	  -driver.config.name=urowid_local
+// own CSVs on the server and remove them after dropping the external tables
+// GRANT READ, WRITE ON DIRECTORY DATA_PUMP_DIR TO <schema name>
+
 const urowidBaseCSV = "1,alpha\n2,beta\n3,gamma\n4,delta\n"
 
 // The stream fixture includes IDs up to 257, so its CSV ID field needs three digits.
@@ -307,12 +306,15 @@ func TestDriver_UROWID_005_VariableLengthLocatorRoundTrip(t *testing.T) {
 func openUROWIDTestDB(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	if TestingConfig == nil {
-		t.Skip("no active test database profile. Check -driver.config.filename and -driver.config.name")
+		t.Skip("No configuration available")
 	}
-	if TestingConfig.UROWID == nil {
-		t.Skip("set urowid.directory in the test JSON to enable external-table UROWID tests")
+	var _dir = "DATA_PUMP_DIR"
+	if TestingConfig.UROWID != nil &&
+		len(TestingConfig.UROWID.Directory) > 0 {
+		_dir = TestingConfig.UROWID.Directory
 	}
-	dir := strings.ToUpper(strings.TrimSpace(TestingConfig.UROWID.Directory))
+
+	dir := strings.ToUpper(strings.TrimSpace(_dir))
 	if !urowidDirectoryName.MatchString(dir) {
 		t.Fatal("urowid.directory must be a simple Oracle DIRECTORY identifier")
 	}
@@ -327,7 +329,7 @@ func openUROWIDTestDB(t *testing.T) (*sql.DB, string) {
 		t.Fatalf("get remote database details: %v", err)
 	}
 	if info.Version.Major < 27 {
-		t.Skipf("UROWID test database version < 26")
+		t.Skipf("UROWID test database version < 27")
 	}
 	return db, dir
 }
