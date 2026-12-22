@@ -425,7 +425,8 @@ func checkDrcpAttach(t *testing.T, expectedClass string, expectedPool string, ex
 	}()
 
 	// Note: do not work on 19c as pool_name column is not included in v$cpool_conn_info
-	dumpActivePooledConnections(privdb, t)
+	//TODO : waiting to have access right on V_$CPOOL_CC_INFO
+	//dumpActivePooledConnections(privdb, t)
 
 	t.Logf("isDrcpAttached looking for class=[%q], pool=[%q], purity=[%q]", expectedClass, expectedPool, expectedPurity)
 	var query string
