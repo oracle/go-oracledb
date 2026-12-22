@@ -855,6 +855,12 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 		t.Skip("No configuration available")
 	}
 
+	dbInfo, _ := getRemoteServerDetails()
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle AI Database 26ai") {
+		// waiting for pipeline to be fixed for 26ai
+		t.Skip("test are failing on 26")
+	}
+
 	poolName := TestingConfig.Database.DrcpPoolName
 	if len(poolName) == 0 {
 		poolName = "SYS_DEFAULT_CONNECTION_POOL"
@@ -931,10 +937,6 @@ func TestDriver_DRCP_SessionChangedBindSelect(t *testing.T) {
 	}
 
 	dbInfo, _ := getRemoteServerDetails()
-	if dbInfo.Version.Major < 23 {
-		t.Skip("ADD_POOL API not available prioro to 23ai")
-	}
-
 	if strings.HasPrefix(dbInfo.ProductName, "Oracle AI Database 26ai") {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
