@@ -85,6 +85,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestSecurityContextSetAndClearRestoresStreamer", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextSetAndClearRestoresStreamer},
 	{Name: "TestSecurityContextPoolReturnCleansUpSelection", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextPoolReturnCleansUpSelection},
 	{Name: "TestSecurityContextPoolReturnPreservesProvider", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextPoolReturnPreservesProvider},
+	{Name: "TestSecurityContextPiggybackOrder", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextPiggybackOrder},
 	{Name: "TestSecurityContextRejectsUnsupportedConnections", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextRejectsUnsupportedConnections},
 	{Name: "TestSecurityContextHashNegotiation", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashNegotiation},
 	{Name: "TestSecurityContextHashCalculation", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashCalculation},

@@ -164,6 +164,183 @@ func TestSecurityContextPoolReturnPreservesProvider(t *testing.T) {
 	}
 }
 
+// TestSecurityContextPiggybackOrder verifies the serialized order for fresh, retained, and provider contexts.
+func TestSecurityContextPiggybackOrder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("fresh context keeps its position between piggybacks", func(t *testing.T) {
+		// arrange a supported connection and the context to send
+		ctx := context.Background()
+		selected := common.EndUserSecurityContext{DatabaseAccessToken: "db", NamedUser: common.NamedEndUser{Username: "user"}}
+		conn, _ := newSecurityContextTestConnection(t, true, true, nil)
+		// capture serialized messages in memory instead of using a database
+		buffer := NewArrayDataBuffer(4096)
+		conn.shelf.RegisterMarshaller(NewMarshalEngine(buffer, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal}))
+
+		// queue piggyback 21 before selecting the fresh context
+		if err := conn.shelf.GetMessageStreamer().Push(ctx, &mockMarshalOnlyMessage{msgType: TTIPFN, funcType: 21}); err != nil {
+			t.Fatal(err)
+		}
+		// set queues the security message at this exact position
+		if err := conn.SetEndUserSecurityContext(selected); err != nil {
+			t.Fatal(err)
+		}
+		// fetch the streamer installed by set and queue piggyback 22 after the context
+		streamer := conn.shelf.GetMessageStreamer()
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIPFN, funcType: 22}); err != nil {
+			t.Fatal(err)
+		}
+		// request 42 triggers serialization of the context and queued piggybacks
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIFUN, funcType: 42}); err != nil {
+			t.Fatal(err)
+		}
+		if err := streamer.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		// build the expected security bytes separately from the streamer's ordering logic
+		securityMessage, err := conn.buildOXSCTXMessage(selected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectedBuffer := NewArrayDataBuffer(4096)
+		marshaller := NewMarshalEngine(expectedBuffer, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
+		// the security message consists of a piggyback header followed by its payload
+		header := messageHeader{messageType: TTIPFN}
+		if err := header.MarshalTo(ctx, marshaller); err != nil {
+			t.Fatal(err)
+		}
+		if err := securityMessage.MarshalTo(ctx, marshaller); err != nil {
+			t.Fatal(err)
+		}
+		securityBytes := expectedBuffer.bytes[:expectedBuffer.currentWritePosition]
+
+		// expect piggyback 21, security context, piggyback 22, request 42
+		want := slices.Concat([]byte{byte(TTIPFN), 21}, securityBytes, []byte{byte(TTIPFN), 22}, []byte{byte(TTIFUN), 42})
+		// compare only written bytes to catch missing, extra, or reordered messages
+		if got := buffer.bytes[:buffer.currentWritePosition]; !slices.Equal(got, want) {
+			t.Fatalf("serialized order = %x, want %x", got, want)
+		}
+	})
+
+	t.Run("retained context precedes all queued piggybacks", func(t *testing.T) {
+		// arrange a supported connection and the context to send
+		ctx := context.Background()
+		selected := common.EndUserSecurityContext{DatabaseAccessToken: "db", NamedUser: common.NamedEndUser{Username: "user"}}
+		conn, _ := newSecurityContextTestConnection(t, true, true, nil)
+		// capture serialized messages in memory instead of using a database
+		buffer := NewArrayDataBuffer(4096)
+		conn.shelf.RegisterMarshaller(NewMarshalEngine(buffer, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal}))
+
+		// send an initial request so the selection becomes retained rather than fresh
+		if err := conn.SetEndUserSecurityContext(selected); err != nil {
+			t.Fatal(err)
+		}
+		streamer := conn.shelf.GetMessageStreamer()
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIFUN, funcType: 42}); err != nil {
+			t.Fatal(err)
+		}
+		if err := streamer.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		// discard the first request's bytes while preserving the selected context
+		buffer = NewArrayDataBuffer(4096)
+		conn.shelf.RegisterMarshaller(NewMarshalEngine(buffer, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal}))
+
+		// queue two distinguishable piggybacks for the next request
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIPFN, funcType: 21}); err != nil {
+			t.Fatal(err)
+		}
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIPFN, funcType: 22}); err != nil {
+			t.Fatal(err)
+		}
+		// request 42 triggers serialization of the context and queued piggybacks
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIFUN, funcType: 42}); err != nil {
+			t.Fatal(err)
+		}
+		if err := streamer.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		// build the expected security bytes separately from the streamer's ordering logic
+		securityMessage, err := conn.buildOXSCTXMessage(selected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectedBuffer := NewArrayDataBuffer(4096)
+		marshaller := NewMarshalEngine(expectedBuffer, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
+		// the security message consists of a piggyback header followed by its payload
+		header := messageHeader{messageType: TTIPFN}
+		if err := header.MarshalTo(ctx, marshaller); err != nil {
+			t.Fatal(err)
+		}
+		if err := securityMessage.MarshalTo(ctx, marshaller); err != nil {
+			t.Fatal(err)
+		}
+		securityBytes := expectedBuffer.bytes[:expectedBuffer.currentWritePosition]
+
+		// expect security context, piggyback 21, piggyback 22, request 42
+		want := slices.Concat(securityBytes, []byte{byte(TTIPFN), 21}, []byte{byte(TTIPFN), 22}, []byte{byte(TTIFUN), 42})
+		// compare only written bytes to catch missing, extra, or reordered messages
+		if got := buffer.bytes[:buffer.currentWritePosition]; !slices.Equal(got, want) {
+			t.Fatalf("serialized order = %x, want %x", got, want)
+		}
+	})
+
+	t.Run("provider context precedes all queued piggybacks", func(t *testing.T) {
+		// arrange a supported connection and the context to send
+		ctx := context.Background()
+		selected := common.EndUserSecurityContext{DatabaseAccessToken: "db", NamedUser: common.NamedEndUser{Username: "user"}}
+		// the application provider supplies the context when the request arrives
+		provider := &testSecurityContextProvider{selected: selected}
+		conn, _ := newSecurityContextTestConnection(t, true, true, provider)
+		// capture serialized messages in memory instead of using a database
+		buffer := NewArrayDataBuffer(4096)
+		conn.shelf.RegisterMarshaller(NewMarshalEngine(buffer, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal}))
+
+		// queue two distinguishable piggybacks before the request triggers context selection
+		streamer := conn.shelf.GetMessageStreamer()
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIPFN, funcType: 21}); err != nil {
+			t.Fatal(err)
+		}
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIPFN, funcType: 22}); err != nil {
+			t.Fatal(err)
+		}
+		// request 42 triggers serialization of the context and queued piggybacks
+		if err := streamer.Push(ctx, &mockMarshalOnlyMessage{msgType: TTIFUN, funcType: 42}); err != nil {
+			t.Fatal(err)
+		}
+		if err := streamer.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		// build the expected security bytes separately from the streamer's ordering logic
+		securityMessage, err := conn.buildOXSCTXMessage(selected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectedBuffer := NewArrayDataBuffer(4096)
+		marshaller := NewMarshalEngine(expectedBuffer, driverCommon.BIG_ENDIAN, [5]byte{Native, Universal, Universal, Universal, Universal})
+		// the security message consists of a piggyback header followed by its payload
+		header := messageHeader{messageType: TTIPFN}
+		if err := header.MarshalTo(ctx, marshaller); err != nil {
+			t.Fatal(err)
+		}
+		if err := securityMessage.MarshalTo(ctx, marshaller); err != nil {
+			t.Fatal(err)
+		}
+		securityBytes := expectedBuffer.bytes[:expectedBuffer.currentWritePosition]
+
+		// expect security context, piggyback 21, piggyback 22, request 42
+		want := slices.Concat(securityBytes, []byte{byte(TTIPFN), 21}, []byte{byte(TTIPFN), 22}, []byte{byte(TTIFUN), 42})
+		// compare only written bytes to catch missing, extra, or reordered messages
+		if got := buffer.bytes[:buffer.currentWritePosition]; !slices.Equal(got, want) {
+			t.Fatalf("serialized order = %x, want %x", got, want)
+		}
+	})
+}
+
 // TestSecurityContextRejectsUnsupportedConnections checks that DDS requires server support and TLS.
 func TestSecurityContextRejectsUnsupportedConnections(t *testing.T) {
 	t.Parallel()
