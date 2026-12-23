@@ -35,18 +35,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - rdbms: base-database-service-19c
-          - rdbms: base-database-service-21c
-          - rdbms: base-database-service-26ai
-          - rdbms: autonomous-transaction-processing-serverless-19c
-          - rdbms: autonomous-transaction-processing-serverless-26ai
-          - rdbms: base-database-service-26ai-rac
+         target:
+            - rdbms: 'base-database-service-19c'
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
+            - rdbms: base-database-service-21c
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
+            - rdbms: base-database-service-26ai
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
+            - rdbms: autonomous-transaction-processing-serverless-19c
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
+            - rdbms: autonomous-transaction-processing-serverless-26ai
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
+            - rdbms: base-database-service-26ai-rac
+              drcp_pool_name: 'SYS_DEFAULT_CONNECTION_POOL'
     timeout-minutes: 60
-    env:
-      TEST_CATEGORY: ${{ case(github.event.inputs.test_category == '', 'functional', github.event.inputs.test_category) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1r
+        with:
+          ref: ${{ github.event.inputs.branch }}
       - uses: ./.github/actions/setup-go-env
       - uses: ./.github/actions/list-go-packages
         id: go-packages
@@ -54,7 +60,7 @@ jobs:
         id: create_database
         uses: oracle-actions/setup-testpilot@ad55a0d7294112c44a9cc9a38f4b3d293da8fcf0 # 1.0.31
         with:
-          oci-service: ${{ matrix.rdbms }}
+          oci-service: ${{ matrix.target.rdbms }}
           action: create
           user: ${{ env.VALIDATION_USER_NAME }}
           fully-qualified-names: true
@@ -67,14 +73,15 @@ jobs:
           database-protocol: ${{ steps.create_database.outputs.database_protocol }}
           database-user: ${{ steps.create_database.outputs.database_user }}
           database-password: ${{ steps.create_database.outputs.database_password }}
+          drcp-pool-name: ${{matrix.target.drcp_pool_name}}
       - run: |
           mkdir -p ${{ github.workspace }}/coverage/full_func
       - run: |
-          go test -parallel=10 -timeout=0 -shuffle=on -v ${{ steps.go-packages.outputs.packages }} -coverpkg=./... -cover -run TestCategoryExecutor -test.gocoverdir=${{ github.workspace }}/coverage/full_func -driver.config.filename=${{ github.workspace }}/go-driver-config.json -driver.config.name=pipeline_test  -test.category="sanity" -test.category="${{ env.TEST_CATEGORY }}"
+          go test -parallel=10 -timeout=0 -shuffle=on -v ${{ steps.go-packages.outputs.packages }} -coverpkg=./... -cover -run TestCategoryExecutor -test.gocoverdir=${{ github.workspace }}/coverage/full_func -driver.config.filename=${{ github.workspace }}/go-driver-config.json -driver.config.name=pipeline_test  -test.category="${{ github.event.inputs.test_category }}"
       - uses: oracle-actions/setup-testpilot@ad55a0d7294112c44a9cc9a38f4b3d293da8fcf0 # 1.0.31
         if: always()
         with:
-          oci-service: ${{ matrix.rdbms }}
+          oci-service: ${{ matrix.target.rdbms }}
           action: delete
           user: ${{ env.VALIDATION_USER_NAME }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -85,14 +92,11 @@ jobs:
 
   no_resource_validate_driver:
     runs-on: [ self-hosted, Linux, X64, OracleTestPilot ]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rdbms: base-database-service-26ai
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1r
+        with:
+          ref: ${{ github.event.inputs.branch }}
       - uses: ./.github/actions/setup-go-env
       - uses: ./.github/actions/list-go-packages
         id: go-packages
@@ -114,6 +118,8 @@ jobs:
       runs-on: ubuntu-latest
       steps:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          with:
+            ref: ${{ github.event.inputs.branch }}
         - uses: ./.github/actions/setup-go-env
         - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
           with:
