@@ -132,14 +132,11 @@ func (s *eventService) register(listener eventListener, event eventType) {
 // unregister removes all registrations of listener for event.
 //
 // Parameters:
-//   - listener: the listener to remove. A nil listener is ignored.
+//   - listener: the listener to remove.
 //   - event: the event type to unsubscribe from.
 //
 // Returns: none.
 func (s *eventService) unregister(listener eventListener, event eventType) {
-	if listener == nil {
-		return
-	}
 
 	listeners := s.listeners[event]
 	// Compact the existing slice in place, keeping the order of registrations

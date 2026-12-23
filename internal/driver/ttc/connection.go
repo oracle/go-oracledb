@@ -118,7 +118,10 @@ func (c *connection) cancellationInProgress() bool {
 	}
 }
 
-// waitForCancellation blocks until the current cancellation has completed.
+// waitForCancellation waits for the current statement cancellation to finish.
+// The context bounds how long the caller waits; if it is canceled first, this
+// method returns ctx.Err() while statement cancellation continues in the
+// background. It returns immediately if no cancellation is in progress.
 func (c *connection) waitForCancellation(ctx context.Context) error {
 	c._connectionStateMu.Lock()
 	done := c._cancelDone
@@ -142,6 +145,8 @@ func (c *connection) currentState() connectionState {
 	return c._state
 }
 
+// stateError returns a localized error if the connection's current state does
+// not allow it to be used.
 func (c *connection) stateError() error {
 	err := stateError(c.currentState())
 	if err != nil {
@@ -369,7 +374,7 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	// Start a goroutine to cancel the statement in the background.
 	go func() {
 		// Run the background statement cancellation.
-		cancelErr = backgroundStatementCancellation(c, common.BackgroundContext, ctx.Err())
+		cancelErr = cancelCurrentOperation(c, common.BackgroundContext, ctx.Err())
 		// Publish the result before closing the completion channel. Closing the
 		// channel provides a broadcast notification to all waiters.
 		c._connectionStateMu.Lock()
@@ -396,7 +401,11 @@ func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 
 }
 
-func backgroundStatementCancellation(c *connection, cancelContext context.Context, originalError error) error {
+// cancelCurrentOperation cancels the current database operation and
+// reads the server's cancellation response. It invalidates the connection if
+// cancellation fails or the response is invalid, and returns the cancellation
+// error to the statement.
+func cancelCurrentOperation(c *connection, cancelContext context.Context, originalError error) error {
 	if err := c.ns.CancelOperation(cancelContext); err != nil {
 		// If an error occurs during cancellation, mark the connection as
 		// invalid so that it will be dropped from the pool.
