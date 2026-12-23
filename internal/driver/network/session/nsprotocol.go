@@ -492,6 +492,9 @@ func (ns *networkSession) handleRedirect(ctx context.Context, p *redirectPacket,
 		}
 		ns.ntAdapter = transport.ReconfigureAdapter(ns.ntAdapter, redirectOptions.Protocol, attributes, TCP_DEFAULT_PORT)
 		ns.effectiveConfig = redirectAttempt.GetEffectiveConfig()
+		if ns.attempt != nil {
+			ns.attempt.ReplaceEffectiveConfig(ns.effectiveConfig)
+		}
 		err = ns.transportConnect(ctx, newAddress)
 		if err != nil {
 			return err

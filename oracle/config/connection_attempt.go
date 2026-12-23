@@ -510,6 +510,20 @@ func (attempt *ConnectionAttempt) GetEffectiveConfig() *OracleDriverConfig {
 	return attempt.effectiveConfig.Clone()
 }
 
+// ReplaceEffectiveConfig replaces this attempt's configuration with an
+// independent copy of config.
+//
+// Input:
+//   - config: resolved configuration to store on this attempt.
+//
+// Output: none.
+func (attempt *ConnectionAttempt) ReplaceEffectiveConfig(config *OracleDriverConfig) {
+	if config == nil {
+		return
+	}
+	attempt.effectiveConfig = config.Clone()
+}
+
 // SetNegotiatedSDU updates this attempt with the SDU accepted by the server.
 // It changes the attempt-owned configuration snapshot, not the caller's base
 // configuration.
