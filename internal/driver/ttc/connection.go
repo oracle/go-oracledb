@@ -97,7 +97,19 @@ type connection struct {
 	// _connectionStateMu protects the connection state and cancellation
 	// completion channel.
 	_connectionStateMu sync.Mutex
+
+	// _drcpState keeps track of the configured DRCP pooling mode.
+	_drcpState drcpState
+
+	_logger *common.OracleLogger
 }
+
+type drcpState int
+
+const (
+	_drcpDisabled drcpState = iota // DRCP not used
+	_drcpEnabled                   // DRCP  used
+)
 
 // cancellationInProgress reports whether cancellation is still using the
 // connection's message stream.
@@ -185,6 +197,7 @@ func (c *connection) setState(state connectionState) {
 	c._connectionStateMu.Unlock()
 
 	c.shelf.getEventService().post(connectionStateChangedEvent, state)
+
 }
 
 // newConnection constructs a new Oracle connection wrapping negotiated state.
@@ -206,11 +219,24 @@ func newConnection(
 	ns driverCommon.NetworkSession,
 ) (*connection, error) {
 	conn := &connection{
-		shelf:   shelf,
-		sessCtx: sessCtx,
-		ns:      ns,
-		_state:  valid,
+		shelf:      shelf,
+		sessCtx:    sessCtx,
+		ns:         ns,
+		_state:     valid,
+		_drcpState: _drcpDisabled,
 	}
+
+	var id = sessCtx.GetClientProperties().GetProperty(driverCommon.SessionUuid)
+	if id != nil {
+		conn._logger = common.OdlT(sessCtx.GetClientProperties().GetProperty(driverCommon.SessionUuid).(string))
+	} else {
+		conn._logger = common.OdlT("N/A")
+	}
+
+	if shelf.Shelf.GetDriverConfig().ConnectionProperties.ServerType == common.ServerTypePooled {
+		conn._drcpState = _drcpEnabled
+	}
+
 	conn.registerEventListeners(conn.shelf.getEventService())
 	conn._registerHandleEndOfCallStatus()
 	conn.shelf.registerCancelExecution(conn.cancelCurrentExecution)
@@ -265,11 +291,11 @@ Returns:
 - driver.Stmt: Prepared statement bound to this connection and query.
 - error: Non-nil if the connection is closed/invalid.
 */
-func (c *connection) PrepareContext(_ context.Context, query string) (driver.Stmt, error) {
+func (c *connection) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	if err := c.stateError(); err != nil {
 		return nil, err
 	}
-	common.Odl.Fine("Connection.PrepareContext: creating statement...")
+	c._logger.Fine("Connection.PrepareContext: creating statement...")
 	stmt, err := newStatement(c.shelf, c.sessCtx, query)
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
@@ -283,7 +309,7 @@ func (c *connection) ExecContext(ctx context.Context, query string, args []drive
 	if err := c.stateError(); err != nil {
 		return nil, err
 	}
-	common.Odl.Fine("Connection.ExecContext: creating statement...")
+	c._logger.Fine("Connection.ExecContext: creating statement...")
 	stmt, err := newStatement(c.shelf, c.sessCtx, query)
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
@@ -304,6 +330,7 @@ func (c *connection) QueryContext(ctx context.Context, query string, args []driv
 	if err := c.stateError(); err != nil {
 		return nil, err
 	}
+	c._logger.Fine("Connection.QueryContext: creating statement...")
 	stmt, err := newStatement(c.shelf, c.sessCtx, query)
 	if err != nil {
 		return nil, c.shelf.LocalizeError(err)
@@ -534,7 +561,15 @@ func (c *connection) _handleEndOfCallStatus(msg driverCommon.Message[driverCommo
 //   - string: Human-readable connection state.
 func (c *connection) String() string {
 	state := c.currentState()
-	return fmt.Sprintf("Connection { isOpen: %v, isValid: %v }", state != closed, state != invalid && state != closed)
+	var id = c.sessCtx.GetClientProperties().GetProperty(driverCommon.SessionUuid)
+	if id == nil {
+		id = "N/A"
+	} else {
+		id = id.(string)
+	}
+	return fmt.Sprintf("Connection { id: %v, state: %v }",
+		id,
+		state)
 }
 
 // registerEventListeners registers connection handlers for connection and
@@ -561,10 +596,10 @@ func (c *connection) registerEventListeners(service *eventService) {
 func (c *connection) notify(event eventType, e eventData) {
 	switch event {
 	case streamerStaleEvent:
-		common.Odl.Fine("Connection.notify: streamer stale received")
+		c._logger.Fine("Connection.notify: streamer stale received")
 		c.setState(invalid)
 	case streamerOverFlowEvent:
-		common.Odl.Fine("Connection.notify: streamer overflow received")
+		c._logger.Fine("Connection.notify: streamer overflow received")
 		c.setState(invalid)
 	case sessionPropertiesUpdateEvent:
 		common.Odl.Debug("Connection.notify: session properties changed")
@@ -658,7 +693,12 @@ func (c *connection) _registerServerTimezoneDuration(ctx context.Context) error 
 	if err != nil {
 		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ServerTimeZoneError, err, "query"))
 	}
-	defer rows.Close()
+	defer func() {
+		err := rows.Close()
+		if err != nil {
+			c._logger.Warn("_registerServerTimezoneOffset: failed to close rows", "error", err)
+		}
+	}()
 	values := make([]driver.Value, 1)
 	var serverTimeZone string
 	values[0] = &serverTimeZone
@@ -757,4 +797,36 @@ func (c *connection) handleSessionPropertyChange(eventData eventData) {
 	case sync.isUnset() && sync.isStartSuspendServer():
 		common.Odl.Finest("Server transaction suspended", "global transaction ID", hex.EncodeToString(sync.globalTransactionID))
 	}
+}
+
+// detachFromResidentPool detaches the connection from the DRCP pool
+//
+//	parameter:
+//	 - ctx the context to use
+//	returns:
+//	  error : if detach failed.
+func (c *connection) detachFromResidentPool(ctx context.Context) error {
+	c._logger.Info("detaching the connection from remote DRCP pool")
+
+	function, err := c.shelf.Shelf.GetMessageFactory().GetMessageForFunction(TTIONEWAYFN, ocsessrls)
+	if err != nil {
+		return common.NewOracleError(oracleErrors.DRCPDettachFailed, err)
+	}
+
+	relMsg := function.(*ttiOCSessrel)
+
+	err = c.shelf.GetMessageStreamer().Push(ctx, relMsg)
+	if err != nil {
+		c._logger.Debug("Connection.DetachFromResidentPool failed to send detach request")
+		return common.NewOracleError(oracleErrors.DRCPDettachFailed, err)
+	}
+	err = c.shelf.GetMessageStreamer().Flush(ctx)
+	if err != nil {
+		c._logger.Debug("Connection.DetachFromResidentPool failed to flush detach request")
+		return common.NewOracleError(oracleErrors.DRCPDettachFailed, err)
+	}
+
+	c._logger.Debug("DRCP detach done")
+
+	return nil
 }
