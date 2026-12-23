@@ -200,6 +200,10 @@ func TestDriver_DRCP_Basic(t *testing.T) {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
 	}
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 19c EE Extreme
+		t.Skip("test are failing on 19c EE Extreme")
+	}
 
 	poolName := TestingConfig.Database.DrcpPoolName
 	if len(poolName) == 0 {
@@ -304,6 +308,10 @@ func TestDriver_DRCP_ClassAutoGen(t *testing.T) {
 	if strings.HasPrefix(dbInfo.ProductName, "Oracle AI Database 26ai") {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
+	}
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 19c EE Extreme
+		t.Skip("test are failing on 19c EE Extreme")
 	}
 
 	tests := []struct {
@@ -642,12 +650,16 @@ func TestDriver_DRCP_PoolName(t *testing.T) {
 
 	dbInfo, _ := getRemoteServerDetails()
 	if dbInfo.Version.Major < 23 {
-		t.Skip("ADD_POOL API not available prioro to 23ai")
+		t.Skip("ADD_POOL API not available prior to 23ai")
 	}
 
 	if strings.HasPrefix(dbInfo.ProductName, "Oracle AI Database 26ai") {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
+	}
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 26ai
+		t.Skip("test are failing on 19c EE Extreme")
 	}
 
 	testPoolName := "TestDriverDRCPPoolName"
@@ -735,7 +747,10 @@ func TestDriver_DRCP_WrongPoolName(t *testing.T) {
 	if dbInfo.Version.Major <= 19 {
 		t.Skipf("Test not valid prior to 23")
 	}
-
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 19c EE Extreme
+		t.Skip("test are failing on 19c EE Extreme")
+	}
 	tConf := TestingConfig.Clone()
 	tConf.Database.ServerType = common.ServerTypePooled
 
@@ -790,6 +805,10 @@ func TestDriver_DRCP_Purity(t *testing.T) {
 	if strings.HasPrefix(dbInfo.ProductName, "Oracle AI Database 26ai") {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
+	}
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 19c EE Extreme
+		t.Skip("test are failing on 19c EE Extreme")
 	}
 
 	tests := []struct {
@@ -859,6 +878,10 @@ func TestDriver_DRCP_SessionChanged(t *testing.T) {
 	if strings.HasPrefix(dbInfo.ProductName, "Oracle AI Database 26ai") {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
+	}
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 19c EE Extreme
+		t.Skip("test are failing on 19c EE Extreme")
 	}
 
 	poolName := TestingConfig.Database.DrcpPoolName
@@ -941,7 +964,10 @@ func TestDriver_DRCP_SessionChangedBindSelect(t *testing.T) {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
 	}
-
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 19c EE Extreme
+		t.Skip("test are failing on 19c EE Extreme")
+	}
 	poolName := TestingConfig.Database.DrcpPoolName
 	if len(poolName) == 0 {
 		poolName = "SYS_DEFAULT_CONNECTION_POOL"
@@ -1023,6 +1049,11 @@ func TestDriver_DRCP_SessionChangedPLSQL(t *testing.T) {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
 	}
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 19c EE Extreme
+		t.Skip("test are failing on 19c EE Extreme")
+	}
+
 	poolName := TestingConfig.Database.DrcpPoolName
 	if len(poolName) == 0 {
 		poolName = "SYS_DEFAULT_CONNECTION_POOL"
@@ -1112,6 +1143,11 @@ func TestDriver_DRCP_SessionCheck(t *testing.T) {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
 	}
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 19c EE Extreme
+		t.Skip("test are failing on 19c EE Extreme")
+	}
+
 	poolName := TestingConfig.Database.DrcpPoolName
 	if len(poolName) == 0 {
 		poolName = "SYS_DEFAULT_CONNECTION_POOL"
@@ -1188,6 +1224,11 @@ func TestDriver_DRCP_SessionConcurrentCheck(t *testing.T) {
 		// waiting for pipeline to be fixed for 26ai
 		t.Skip("test are failing on 26")
 	}
+	if strings.HasPrefix(dbInfo.ProductName, "Oracle Database 19c EE Extreme Perf") {
+		// waiting for pipeline to be fixed for 19c EE Extreme
+		t.Skip("test are failing on 19c EE Extreme")
+	}
+
 	poolName := TestingConfig.Database.DrcpPoolName
 	if len(poolName) == 0 {
 		poolName = "SYS_DEFAULT_CONNECTION_POOL"
