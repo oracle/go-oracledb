@@ -204,15 +204,15 @@ func (s *Statement) _closeCursor() error {
 
 // Close implements driver.Stmt.Close.
 func (s *Statement) Close() error {
-	if err := s.checkConnectionState(); err != nil {
-		return err
-	}
-	var finalErr oracleErrors.SQLError
-
 	// unregister the listener
 	s.shelf.getEventService().unregister(s, connectionStateChangedEvent)
 
+	if err := s.checkConnectionState(); err != nil {
+		return err
+	}
+
 	// close cursors
+	var finalErr oracleErrors.SQLError
 	err := s._closeCursor()
 	if err != nil {
 		common.Odl.Debug("Failed to close statement", "error", err)

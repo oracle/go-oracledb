@@ -59,7 +59,7 @@ const (
 func (c *connection) Close() error {
 	if c.cancellationInProgress() {
 		// If cancellation is in progress, force-close the connection.
-		c.close(false)
+		return c.close(false)
 	}
 
 	// gracefully close the connection
