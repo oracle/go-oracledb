@@ -469,7 +469,10 @@ func checkNamedValue(nv *driver.NamedValue) error {
 	// native bind types here instead of giving each type its own checker.
 	switch nv.Value.(type) {
 	case datatype.VectorFloat64, datatype.VectorFloat32,
-		datatype.VectorInt8, datatype.VectorBinary, datatype.Long, datatype.LongRaw, driver.Rows:
+		datatype.VectorInt8, datatype.VectorBinary,
+		datatype.SparseVectorFloat64, datatype.SparseVectorFloat32,
+		datatype.SparseVectorInt8, datatype.SparseVectorBinary,
+		datatype.Long, datatype.LongRaw, driver.Rows:
 		return nil
 	}
 	if out, ok := nv.Value.(sql.Out); ok {

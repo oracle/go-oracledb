@@ -12,7 +12,7 @@ Oracle Database Driver for Go is a native Go driver for Go's [database/sql](http
   - Protocols: TCP and TCPS
   - PL/SQL In/Out parameters (using `sql.Out`)
   - Statements with in parameters and out parameters (using `sql.Out`)
-  - Native dense VECTOR support using `github.com/oracle/go-oracledb/v26/oracle/datatype`
+  - Native dense and sparse VECTOR support using `github.com/oracle/go-oracledb/v26/oracle/datatype`
   - BLOB support using prefetch and returning `[]byte`
   - CLOB support using prefetch and returning `string`
   - [DRCP](documentation/drcp.md)
@@ -337,8 +337,8 @@ conversion options, and null handling. For an example of JSON usage, see the
 #### VECTOR
 
 Oracle Database `VECTOR` support requires Oracle Database 23c or higher. Bind
-vectors with the named types in `oracle/datatype`; fetched values scan into the
-corresponding ordinary Go slice type.
+vectors with the named types in `oracle/datatype`. Dense vectors scan into
+ordinary Go slices; sparse vectors scan into the corresponding sparse types.
 
 ```go
 import "github.com/oracle/go-oracledb/v26/oracle/datatype"
@@ -358,6 +358,42 @@ err = db.QueryRowContext(ctx,
 | `VECTOR(*, FLOAT32)` | `datatype.VectorFloat32` | `[]float32` |
 | `VECTOR(*, INT8)` | `datatype.VectorInt8` | `[]int8` |
 | `VECTOR(*, BINARY)` | `datatype.VectorBinary` | `[]byte` (packed bits) |
+| `VECTOR(*, FLOAT64, SPARSE)` | `datatype.SparseVectorFloat64` | `datatype.SparseVectorFloat64` |
+| `VECTOR(*, FLOAT32, SPARSE)` | `datatype.SparseVectorFloat32` | `datatype.SparseVectorFloat32` |
+| `VECTOR(*, INT8, SPARSE)` | `datatype.SparseVectorInt8` | `datatype.SparseVectorInt8` |
+| `VECTOR(*, BINARY, SPARSE)` | `datatype.SparseVectorBinary` | `datatype.SparseVectorBinary` |
+
+A sparse vector stores only its nonzero values. For example, the dense vector
+`[0, 2.5, 0, -1]` is represented as:
+
+```go
+datatype.SparseVectorFloat32{
+    Dimensions: 4,
+    Indices:    []uint32{1, 3},
+    Values:     []float32{2.5, -1},
+}
+```
+
+`Dimensions` is the full vector length, and `Indices` are zero-based.
+For sparse BINARY vectors, each index represents a set bit, so there is no
+`Values` field.
+
+Use `AsSparse` and `AsDense` to convert between the two representations:
+
+```go
+sparse, err := (datatype.VectorFloat32{0, 2.5, 0, -1}).AsSparse()
+if err != nil {
+    return err
+}
+dense, err := sparse.AsDense()
+if err != nil {
+    return err
+}
+// dense is datatype.VectorFloat32{0, 2.5, 0, -1}
+```
+
+`AsSparse` returns an error for a nil dense vector. `AsDense` validates the
+sparse value and allocates a full-length dense vector.
 
 For a runnable example, see [examples/vector](./examples/vector/main.go).
 
