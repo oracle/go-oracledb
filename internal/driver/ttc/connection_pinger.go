@@ -120,7 +120,6 @@ func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
 		return false
 	}
 
-
 	// Run request-end callbacks. A bad-connection error invalidates the connection.
 	common.Odl.Debug("Running request-end callbacks on IsValid")
 	if err := runRequestBoundaryCallbacks(ctx, c._requestEndCallbacks); err != nil {
@@ -129,6 +128,7 @@ func (c *connection) isValidWithTimeout(timeout time.Duration) bool {
 	}
 
 	return c.currentState() == valid
+}
 
 // checkForInbandNotification invalidates the connection if the server has sent
 // an in-band notification.
