@@ -375,8 +375,8 @@ func (c *connection) GetRows(ctx context.Context, rows driver.Rows) error {
 func (c *connection) cancelCurrentExecution(ctx context.Context) error {
 	common.Odl.Debug("context canceled; starting statement cancellation")
 
-	properties := c.shelf.GetConnectionProperties()
-	statementCancellationTimeout := time.Duration(properties.GetStatementCancellationTimeout()) * time.Second
+	properties := c.shelf.GetDriverConfig().DriverProperties
+	statementCancellationTimeout := time.Duration(properties.StatementCancellationTimeout) * time.Second
 	// If the context was canceled because its deadline expired, continue
 	// cancellation in the background.
 	if ctx.Err() == context.DeadlineExceeded {

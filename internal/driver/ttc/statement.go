@@ -41,6 +41,7 @@ package ttc
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -231,7 +232,8 @@ func (s *Statement) Close() error {
 	// unregister the listener
 	s.shelf.getEventService().unregister(s, connectionStateChangedEvent)
 
-	if err := s.checkConnectionState(); err != nil {
+	// return an error if the connection is invalid
+	if err := s.checkConnectionState(); err != nil && errors.Is(err, driver.ErrBadConn) {
 		return err
 	}
 
