@@ -60,6 +60,9 @@ func TestMain(m *testing.M) {
 }
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestConnectorConcurrentShardingIsolation", Categories: "unitary", Exclusive: false, Fn: TestConnectorConcurrentShardingIsolation},
+	{Name: "TestConnectorShardingRetryAndCleanup", Categories: "unitary", Exclusive: false, Fn: TestConnectorShardingRetryAndCleanup},
+	{Name: "TestShardingGSMIntegration", Categories: "functional", Exclusive: false, Fn: TestShardingGSMIntegration},
 	{Name: "TestDriver_Vector_Basic", Categories: "functional", Exclusive: false, Fn: TestDriver_Vector_Basic},
 	{Name: "TestDriver_Vector_SpecialFloatValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Vector_SpecialFloatValues},
 	{Name: "TestDriver_ConfigurationWithConnectorBasic", Categories: "functional", Exclusive: true, Fn: TestDriver_ConfigurationWithConnectorBasic},
