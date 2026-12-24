@@ -49,6 +49,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"reflect"
@@ -57,6 +58,21 @@ import (
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
+)
+
+// connectionState identifies the lifecycle state of a physical connection.
+type connectionState uint8
+
+const (
+	// valid indicates that the connection can be used.
+	valid connectionState = iota
+	// cancellingExecution indicates that the connection is completing a
+	// cancellation.
+	cancellingExecution
+	// invalid indicates that the connection cannot be reused.
+	invalid
+	// closed indicates that the connection has been closed.
+	closed
 )
 
 // connection implements database/sql/driver.Conn and holds negotiated session
@@ -71,15 +87,16 @@ type connection struct {
 	// _requestEndCallbacks contains callbacks run when the connection is
 	// returned to the pool (IsValid).
 	_requestEndCallbacks []*requestBoundaryCallback
-	// _isClosed is used to know if the connection has been closed. If _isClosed
-	// is set to true the connection cannot be used.
-	_isClosed bool
-	// _isValid will be set to true when the connection is created and should be
-	// set to false when the connection is no longer valid. This can happen when
-	// an operation failed and could not be stopped in the server (break-reset
-	// failure) or when then connectionShouldBeDropped flag is received on an STA
-	// or OER message (TODO).
-	_isValid bool
+	// _state is the connection lifecycle state. State transitions are made
+	// through setState so interested listeners receive the corresponding event.
+	_state connectionState
+	// _cancelDone is closed when statement cancellation has completed. The
+	// cancellation result is stored in a local variable inside
+	// cancelCurrentExecution.
+	_cancelDone chan struct{}
+	// _connectionStateMu protects the connection state and cancellation
+	// completion channel.
+	_connectionStateMu sync.Mutex
 
 	// _drcpState keeps track of the configured DRCP pooling mode.
 	_drcpState drcpState
@@ -93,6 +110,95 @@ const (
 	_drcpDisabled drcpState = iota // DRCP not used
 	_drcpEnabled                   // DRCP  used
 )
+
+// cancellationInProgress reports whether cancellation is still using the
+// connection's message stream.
+func (c *connection) cancellationInProgress() bool {
+	c._connectionStateMu.Lock()
+	defer c._connectionStateMu.Unlock()
+	if c._state == cancellingExecution {
+		return true
+	}
+	if c._cancelDone == nil {
+		return false
+	}
+	select {
+	case <-c._cancelDone:
+		return false
+	default:
+		return true
+	}
+}
+
+// waitForCancellation waits for the current statement cancellation to finish.
+// The context bounds how long the caller waits; if it is canceled first, this
+// method returns ctx.Err() while statement cancellation continues in the
+// background. It returns immediately if no cancellation is in progress.
+func (c *connection) waitForCancellation(ctx context.Context) error {
+	c._connectionStateMu.Lock()
+	done := c._cancelDone
+	if done == nil {
+		c._connectionStateMu.Unlock()
+		return nil
+	}
+	c._connectionStateMu.Unlock()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// currentState returns the connection's current lifecycle state.
+func (c *connection) currentState() connectionState {
+	c._connectionStateMu.Lock()
+	defer c._connectionStateMu.Unlock()
+	return c._state
+}
+
+// stateError returns a localized error if the connection's current state does
+// not allow it to be used.
+func (c *connection) stateError() error {
+	err := stateError(c.currentState())
+	if err != nil {
+		return c.shelf.LocalizeError(err)
+	}
+	return nil
+}
+
+// stateError returns the error appropriate for using the connection in its
+// current state.
+func stateError(state connectionState) error {
+	switch state {
+	case valid:
+		return nil
+	case cancellingExecution:
+		return common.NewOracleError(oracleErrors.ConnectionUnavailable, nil)
+	case invalid:
+		return common.NewOracleError(oracleErrors.ConnectionInvalid, driver.ErrBadConn)
+	case closed:
+		return common.NewOracleError(oracleErrors.ConnectionClosed, driver.ErrBadConn)
+	default:
+		return common.NewOracleError(oracleErrors.InternalError, nil)
+	}
+}
+
+// setState updates the connection lifecycle state and raises a
+// connectionStateChangedEvent carrying the new state.
+func (c *connection) setState(state connectionState) {
+	c._connectionStateMu.Lock()
+	previousState := c._state
+	if previousState == state {
+		c._connectionStateMu.Unlock()
+		return
+	}
+	c._state = state
+	c._connectionStateMu.Unlock()
+
+	c.shelf.getEventService().post(connectionStateChangedEvent, state)
+
+}
 
 // newConnection constructs a new Oracle connection wrapping negotiated state.
 // It returns an error when the server timezone cannot be initialized.
@@ -116,8 +222,7 @@ func newConnection(
 		shelf:      shelf,
 		sessCtx:    sessCtx,
 		ns:         ns,
-		_isClosed:  false,
-		_isValid:   true,
+		_state:     valid,
 		_drcpState: _drcpDisabled,
 	}
 
@@ -187,6 +292,9 @@ Returns:
 - error: Non-nil if the connection is closed/invalid.
 */
 func (c *connection) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	if err := c.stateError(); err != nil {
+		return nil, err
+	}
 	c._logger.Fine("Connection.PrepareContext: creating statement...")
 	stmt, err := newStatement(c.shelf, c.sessCtx, query)
 	if err != nil {
@@ -198,6 +306,9 @@ func (c *connection) PrepareContext(ctx context.Context, query string) (driver.S
 // ExecContext implements driver.ExecerContext.
 // It creates a TTC Statement and delegates the execution.
 func (c *connection) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if err := c.stateError(); err != nil {
+		return nil, err
+	}
 	c._logger.Fine("Connection.ExecContext: creating statement...")
 	stmt, err := newStatement(c.shelf, c.sessCtx, query)
 	if err != nil {
@@ -216,6 +327,9 @@ func (c *connection) ExecContext(ctx context.Context, query string, args []drive
 // QueryContext implements driver.QueryerContext.
 // It creates a TTC Statement and delegates the query.
 func (c *connection) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if err := c.stateError(); err != nil {
+		return nil, err
+	}
 	c._logger.Fine("Connection.QueryContext: creating statement...")
 	stmt, err := newStatement(c.shelf, c.sessCtx, query)
 	if err != nil {
@@ -259,61 +373,103 @@ func (c *connection) GetRows(ctx context.Context, rows driver.Rows) error {
 // cancelCurrentExecution sends a request to the database to cancel the current
 // operation
 func (c *connection) cancelCurrentExecution(ctx context.Context) error {
-	cancelTm := c.shelf.GetDriverConfig().DriverProperties.GetStatementCancellationTimeout()
-	// If a statement cancellation timeout has been set, try to cancel the
-	// current operation
-	if cancelTm > 0 {
-		common.Odl.Debug("context cancelled, start statement cancellation")
+	common.Odl.Debug("context canceled; starting statement cancellation")
 
-		statementCancellationTimeout := time.Duration(cancelTm) * time.Second
-		cancelContext, cancel := context.WithTimeout(context.Background(), statementCancellationTimeout)
-		defer cancel()
-
-		if err := c.ns.CancelOperation(cancelContext); err != nil {
-			// If an error occurs during cancellation, mark the connection as
-			// invalid so that it will be dropped form the pool
-			common.Odl.Debug("Statement cancellation failed, invalidate conection")
-			c._isValid = false
-			e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
-			return c.shelf.LocalizeError(e)
-		}
-
-		msg, err := c.shelf.GetMessageStreamer().Pull(cancelContext, TTIOER)
-		if err != nil {
-			// If an error occurs while retrieving the response, mark the
-			// connection as invalid so that it will be dropped form the pool
-			c._isValid = false
-			if errors.Is(err, cancelContext.Err()) {
-				common.Odl.Debug("The cancellation timed out before the result was received, connection invalidated")
-				// if the context was cancelled, return the original context
-				// cancellation error
-				return ctx.Err()
-			} else {
-				// return the error
-				common.Odl.Debug("An error occurred while reading the results of statement cancellation, connection invalidated")
-				return c.shelf.LocalizeError(err)
-			}
-		}
-		// get the operation cancelled by user error and return it
-		err = msg.(tTIOerIface).getError()
-		if err == nil {
-			common.Odl.Debug("TTIOER message received after statement cancellation was not an error, connection invalidated")
-			// after a cancel execution the TTIOER message should be an errror
-			// if it is not, return a protocol violation and invalidate the
-			// connection
-			c._isValid = false
-			return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, ctx.Err()))
-		}
-		// Return the error to the calling statement
-		common.Odl.Debug("TTIOER message received after statement cancellation, return the message to the statement so that it can be handled")
-		return c.shelf.LocalizeError(err)
+	properties := c.shelf.GetDriverConfig().DriverProperties
+	statementCancellationTimeout := time.Duration(properties.StatementCancellationTimeout) * time.Second
+	// If the context was canceled because its deadline expired, continue
+	// cancellation in the background.
+	if ctx.Err() == context.DeadlineExceeded {
+		statementCancellationTimeout = 0 * time.Second
 	}
-	// cancellation was not attempted, force disconnect
-	common.Odl.Debug("Statement cancellation timeout is 0, do not try to cancel just invalidate the connection")
-	c._isValid = false
-	// ungracefully close the connection
-	c.close(false)
-	return ctx.Err()
+	// This context ensures the caller does not wait indefinitely for statement
+	// cancellation.
+	cancelContext, cancel := context.WithTimeout(common.BackgroundContext, statementCancellationTimeout)
+	defer cancel()
+
+	// Create a completion channel to synchronize statement cancellation.
+	c._connectionStateMu.Lock()
+	c._cancelDone = make(chan struct{})
+	done := c._cancelDone
+	c._connectionStateMu.Unlock()
+
+	// Set the state to cancellingExecution so the connection cannot be used
+	// until cancellation completes.
+	c.setState(cancellingExecution)
+
+	var cancelErr error
+	// Start a goroutine to cancel the statement in the background.
+	go func() {
+		// Run the background statement cancellation.
+		cancelErr = cancelCurrentOperation(c, common.BackgroundContext, ctx.Err())
+		// Publish the result before closing the completion channel. Closing the
+		// channel provides a broadcast notification to all waiters.
+		c._connectionStateMu.Lock()
+		close(done)
+		c._connectionStateMu.Unlock()
+		// If cancellation succeeds and the connection has not been invalidated,
+		// restore its state to valid.
+		if c.currentState() == cancellingExecution {
+			c.setState(valid)
+		}
+	}()
+
+	select {
+	case <-done:
+		common.Odl.Debug("statement cancellation finished before cancellation context timeout")
+		// Return the error from background cancellation.
+		return cancelErr
+	case <-cancelContext.Done():
+		common.Odl.Debug("cancellation context timed out; cancellation is still running in the background")
+		// Return the original context error and let cancellation continue in
+		// the background.
+		return ctx.Err()
+	}
+
+}
+
+// cancelCurrentOperation cancels the current database operation and
+// reads the server's cancellation response. It invalidates the connection if
+// cancellation fails or the response is invalid, and returns the cancellation
+// error to the statement.
+func cancelCurrentOperation(c *connection, cancelContext context.Context, originalError error) error {
+	if err := c.ns.CancelOperation(cancelContext); err != nil {
+		// If an error occurs during cancellation, mark the connection as
+		// invalid so that it will be dropped from the pool.
+		common.Odl.Debug("Statement cancellation failed; invalidating connection")
+		c.setState(invalid)
+		e := common.NewOracleError(oracleErrors.CancelOperationError, err, nil)
+		return c.shelf.LocalizeError(e)
+	}
+
+	msg, err := c.shelf.GetMessageStreamer().Pull(cancelContext, TTIOER)
+	if err != nil {
+		// If an error occurs while retrieving the response, mark the
+		// connection as invalid so that it will be dropped from the pool.
+		c.setState(invalid)
+		if errors.Is(err, cancelContext.Err()) {
+			common.Odl.Debug("The cancellation timed out before a result was received; the connection was invalidated")
+			// If the context was canceled, return the original context
+			// cancellation error.
+			return originalError
+		} else {
+			// Return the error.
+			common.Odl.Debug("An error occurred while reading the statement cancellation result; the connection was invalidated")
+			return c.shelf.LocalizeError(err)
+		}
+	}
+	// Extract and return the error produced by the canceled operation.
+	err = msg.(tTIOerIface).getError()
+	if err == nil {
+		common.Odl.Debug("TTIOER message received after statement cancellation was not an error; the connection was invalidated")
+		// A TTIOER message after statement cancellation should contain an error.
+		// Otherwise, return a protocol violation and invalidate the connection.
+		c.setState(invalid)
+		return c.shelf.LocalizeError(common.NewOracleError(oracleErrors.ProtocolViolation, originalError))
+	}
+	// Return the error to the calling statement
+	common.Odl.Debug("TTIOER message received after statement cancellation; returning it to the statement for handling")
+	return c.shelf.LocalizeError(err)
 }
 
 // connectionStatusProvider is implemented by messages that may receive
@@ -367,8 +523,10 @@ func (c *connection) _registerHandleEndOfCallStatus() {
 func (c *connection) _handleEndOfCallStatus(msg driverCommon.Message[driverCommon.MessageType], _ error) (bool, error) {
 	// If the connectionShouldBeDropped flag was received in TTISTA or TTIOER, it means
 	// that the connection is being drained and it should be closed and not
-	// released to the connection pool
-	c._isValid = !msg.(connectionStatusProvider).isBeingDrained()
+	// released to the connection pool.
+	if msg.(connectionStatusProvider).isBeingDrained() {
+		c.setState(invalid)
+	}
 	// check for active transaction
 	transactionState := msg.(connectionStatusProvider).transactionState()
 	currentTransaction := c.shelf.getTransaction()
@@ -402,15 +560,16 @@ func (c *connection) _handleEndOfCallStatus(msg driverCommon.Message[driverCommo
 // Returns:
 //   - string: Human-readable connection state.
 func (c *connection) String() string {
+	state := c.currentState()
 	var id = c.sessCtx.GetClientProperties().GetProperty(driverCommon.SessionUuid)
 	if id == nil {
 		id = "N/A"
 	} else {
 		id = id.(string)
 	}
-	return fmt.Sprintf("Connection { id: %v, isOpen: %v, isValid: %v }",
+	return fmt.Sprintf("Connection { id: %v, state: %v }",
 		id,
-		!c._isClosed, c._isValid)
+		state)
 }
 
 // registerEventListeners registers connection handlers for connection and
@@ -435,22 +594,18 @@ func (c *connection) registerEventListeners(service *eventService) {
 // Returns:
 //   - None. Connection state and transaction state may be updated in place.
 func (c *connection) notify(event eventType, e eventData) {
-	var wasValid = c._isValid == true
 	switch event {
 	case streamerStaleEvent:
 		c._logger.Fine("Connection.notify: streamer stale received")
-		c._isValid = false
+		c.setState(invalid)
 	case streamerOverFlowEvent:
 		c._logger.Fine("Connection.notify: streamer overflow received")
-		c._isValid = false
+		c.setState(invalid)
 	case sessionPropertiesUpdateEvent:
 		common.Odl.Debug("Connection.notify: session properties changed")
 		c.handleSessionPropertyChange(e)
 	default:
-		c._logger.Fine("Connection.notify: received", "evt", event)
-	}
-	if wasValid == true && c._isValid == false {
-		c.shelf.getEventService().post(connectionInvalidatedEvent, nil)
+		common.Odl.Fine("Connection.notify: received", "evt", event)
 	}
 }
 

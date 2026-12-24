@@ -53,8 +53,8 @@ func (c *connection) ResetSession(ctx context.Context) error {
 
 	c._logger.Debug("ResetSession called", "cnx", (*c).String())
 
-	if c._isClosed || !c._isValid {
-		return driver.ErrBadConn
+	if err := c.stateError(); err != nil {
+		return err
 	}
 
 	// Run request-start callbacks. Return if a callback marks the connection bad.

@@ -55,6 +55,9 @@ import (
 //   - driver.Tx: Started transaction.
 //   - error: Error if the transaction cannot be started.
 func (c *connection) Begin() (driver.Tx, error) {
+	if err := c.stateError(); err != nil {
+		return nil, err
+	}
 	ctx := common.BackgroundContext
 	opts := driver.TxOptions{
 		Isolation: driver.IsolationLevel(sql.LevelReadCommitted),
@@ -73,6 +76,10 @@ func (c *connection) Begin() (driver.Tx, error) {
 //   - driver.Tx: Started transaction.
 //   - error: Error if the transaction cannot be started.
 func (c *connection) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if err := c.stateError(); err != nil {
+		return nil, err
+	}
+
 	common.Odl.Fine("Starting transaction")
 
 	if c.shelf.isInTransaction() {
@@ -254,7 +261,7 @@ func addRollbackEndRequestCallback(callbacks *requestCallbacks, conn *connection
 					// only invalidate the connection if the transaction is not closed after the call
 					// independent on whether there was an error.
 					if transaction.currentTransactionState() != transactionEndedServer {
-						conn._isValid = false
+						conn.setState(invalid)
 					}
 				}
 			}
