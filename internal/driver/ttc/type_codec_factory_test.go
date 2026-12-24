@@ -46,6 +46,7 @@ import (
 	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/oracle/datatype"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -582,5 +583,70 @@ func TestCodecFactory_RegisterEncoderGeneric(t *testing.T) {
 	}
 	if reflect.ValueOf(candidates[0].makeFunc).Pointer() != reflect.ValueOf(encodeString).Pointer() {
 		t.Fatalf("registered encoder function mismatch")
+	}
+}
+
+type nilPointerValuer int
+
+func (*nilPointerValuer) Value() (driver.Value, error) { return "from valuer", nil }
+
+func TestTypedNilInputBinds(t *testing.T) {
+	type id int64
+	type blob []byte
+	type label string
+	type ratio float32
+	type flag bool
+	var nilID *id
+	for _, tc := range []struct {
+		input any
+		dty   DtyType
+	}{
+		{(*int)(nil), DtyNum}, {(*int8)(nil), DtyNum}, {(*int16)(nil), DtyNum},
+		{(*int32)(nil), DtyNum}, {(*int64)(nil), DtyNum}, {(*uint)(nil), DtyNum},
+		{(*uint8)(nil), DtyNum}, {(*uint16)(nil), DtyNum}, {(*uint32)(nil), DtyNum},
+		{(*uint64)(nil), DtyNum}, {(*float32)(nil), DtyNum}, {(*float64)(nil), DtyNum},
+		{(*bool)(nil), DtyBol}, {(*string)(nil), DtyChr}, {(*[]byte)(nil), DtyBin},
+		{(*time.Time)(nil), DtyStz}, {(*datatype.Long)(nil), DtyLng},
+		{(*datatype.LongRaw)(nil), DtyLbi}, {(*datatype.VectorBinary)(nil), DtyVec},
+		{(*datatype.VectorInt8)(nil), DtyVec}, {(*datatype.VectorFloat32)(nil), DtyVec},
+		{(*datatype.VectorFloat64)(nil), DtyVec}, {(*id)(nil), DtyNum},
+		{(*blob)(nil), DtyBin}, {(*label)(nil), DtyChr}, {(*ratio)(nil), DtyNum},
+		{(*flag)(nil), DtyBol}, {(**int)(nil), DtyNum}, {&nilID, DtyNum},
+	} {
+		t.Run(reflect.TypeOf(tc.input).String(), func(t *testing.T) {
+			arg := driver.NamedValue{Ordinal: 1, Value: tc.input}
+			if err := checkNamedValue(&arg); err != nil {
+				t.Fatal(err)
+			}
+			for _, protocol := range []int8{17, 20} {
+				shelf := newShelf[common.MessageType]()
+				shelf.RegisterCodecFactory(NewCodecFactoryForProtocol(protocol))
+				rows, metadata, oacs, err := prepareBindDataForTest(&statementProcessor{shelf: shelf}, []driver.Value{arg.Value})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := tc.dty
+				if want == DtyBol && protocol == 17 {
+					want = DtyNum
+				}
+				descriptor := oacs[0].(*tTIoac)
+				if descriptor.maxLength == 0 {
+					t.Fatalf("protocol %d: empty bind buffer for %T", protocol, tc.input)
+				}
+				if got := DtyType(descriptor.dataType); got != want || !metadata[0].isNull || rows[0][0] != nil {
+					t.Fatalf("protocol %d: got type %v, isNull %v, payload %v; want type %v and NULL", protocol, got, metadata[0].isNull, rows[0][0], want)
+				}
+			}
+		})
+	}
+}
+
+func TestTypedNilInputFallback(t *testing.T) {
+	type recursive *recursive
+	for _, input := range []any{nil, (*any)(nil), (*struct{})(nil), (*datatype.Cursor)(nil), (recursive)(nil), (*nilPointerValuer)(nil), (**nilPointerValuer)(nil), new(int)} {
+		arg := driver.NamedValue{Value: input}
+		if err := checkNamedValue(&arg); err != driver.ErrSkip || arg.Value != input {
+			t.Fatalf("%T: expected unchanged argument and ErrSkip, got %v and %v", input, arg.Value, err)
+		}
 	}
 }

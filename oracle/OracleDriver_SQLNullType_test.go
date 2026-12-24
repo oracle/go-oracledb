@@ -149,6 +149,34 @@ func TestDriver_SQLNullTypes_BindInputs(t *testing.T) {
 	assertSameYMDHMSNanos(t, 0, "TIMESTAMP bind input", gotCreatedAt, expectedTimestamp)
 }
 
+// UNION ALL requires compatible bind types before Oracle can aggregate the rows.
+func TestDriver_SQLNullTypes_TypedNilPointerUnionAll(t *testing.T) {
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	defer db.Close()
+
+	var missing *int
+	present := 1
+	const query = `SELECT COUNT(*), COUNT(n), SUM(n) FROM (
+		SELECT :1 AS n FROM DUAL
+		UNION ALL
+		SELECT :2 AS n FROM DUAL
+	)`
+	var total, nonNull, sum int
+	if err := db.QueryRowContext(t.Context(), query, missing, &present).Scan(&total, &nonNull, &sum); err != nil {
+		t.Fatalf("query with nil and non-nil *int binds: %v", err)
+	}
+	if total != 2 || nonNull != 1 || sum != present {
+		t.Fatalf("got total=%d nonNull=%d sum=%d, want 2, 1, %d", total, nonNull, sum, present)
+	}
+}
+
 func TestDriver_SQLNullTypes_DMLReturning_OutDest(t *testing.T) {
 	t.Parallel()
 	if TestingConfig == nil {
