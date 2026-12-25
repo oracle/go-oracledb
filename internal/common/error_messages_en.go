@@ -689,6 +689,11 @@ func initMessagesEn() {
 	// Action:   Provide a timeout between 0 and 65535 seconds.
 	// Comment:  N/A
 	message.SetString(language.English, string(oracleErrors.SessionlessTransactionTimeoutOutOfRange), "sessionless transaction timeout must be between 0 and 65535 seconds")
+
+	message.SetString(language.English, string(oracleErrors.DeepDataSecurityNotSupported), "database does not support Deep Data Security")
+	message.SetString(language.English, string(oracleErrors.DeepDataSecurityRequiresTLS), "Deep Data Security requires a TLS connection")
+	message.SetString(language.English, string(oracleErrors.InvalidEndUserSecurityContext), "invalid end-user security context")
+	message.SetString(language.English, string(oracleErrors.EndUserSecurityContextProviderRegistered), "the connector supplied an end-user security context provider")
 	// Document: No
 	// Cause:    DRCP is not enabled on the current connection
 	// Action:   Enable DRCP

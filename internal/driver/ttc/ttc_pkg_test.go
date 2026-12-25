@@ -80,6 +80,16 @@ var TestEnvironement TestingEnvironment
 var TestingConfig *TestConfig
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestSecurityContextProviderRejectsSetAndClear", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextProviderRejectsSetAndClear},
+	{Name: "TestSecurityContextSetAndClearRejectLateProvider", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextSetAndClearRejectLateProvider},
+	{Name: "TestSecurityContextSetAndClearRestoresStreamer", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextSetAndClearRestoresStreamer},
+	{Name: "TestSecurityContextPoolReturnCleansUpSelection", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextPoolReturnCleansUpSelection},
+	{Name: "TestSecurityContextPoolReturnPreservesProvider", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextPoolReturnPreservesProvider},
+	{Name: "TestSecurityContextPiggybackOrder", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextPiggybackOrder},
+	{Name: "TestSecurityContextRejectsUnsupportedConnections", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextRejectsUnsupportedConnections},
+	{Name: "TestSecurityContextHashNegotiation", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashNegotiation},
+	{Name: "TestSecurityContextHashCalculation", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashCalculation},
+	{Name: "TestSecurityContextHashInclusion", Categories: "unitary", Exclusive: false, Fn: TestSecurityContextHashInclusion},
 	{Name: "TestCheckNamedValueAcceptsNativeTypes", Categories: "unitary", Exclusive: false, Fn: TestCheckNamedValueAcceptsNativeTypes},
 	{Name: "TestUnmarshalVectorColumn", Categories: "unitary", Exclusive: false, Fn: TestUnmarshalVectorColumn},
 	{Name: "TestPrepareVectorBinds", Categories: "unitary", Exclusive: false, Fn: TestPrepareVectorBinds},
@@ -111,6 +121,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestCapability_toMap", Categories: "unitary", Exclusive: false, Fn: TestCapability_toMap},
 	{Name: "TestConnectionCloser_Close", Categories: "unitary", Exclusive: false, Fn: TestConnectionCloser_Close},
 	{Name: "TestConnectionCloser_CloseWithTimeout", Categories: "unitary", Exclusive: false, Fn: TestConnectionCloser_CloseWithTimeout},
+	{Name: "TestConnectionCloser_CloseUngracefully", Categories: "unitary", Exclusive: false, Fn: TestConnectionCloser_CloseUngracefully},
 	{Name: "TestEventServiceRegisterAndPost", Categories: "unitary", Exclusive: false, Fn: TestEventServiceRegisterAndPost},
 	{Name: "TestEventServicePostPreservesData", Categories: "unitary", Exclusive: false, Fn: TestEventServicePostPreservesData},
 	{Name: "TestAuthenticationFactoryWithNilParameters", Categories: "unitary", Exclusive: false, Fn: TestAuthenticationFactoryWithNilParameters},
@@ -1110,6 +1121,7 @@ type mockStreamer struct {
 	pushedMsg   list.List
 	pushErr     error
 	flushErr    error
+	flushCalls  int
 	flushCalled bool
 	pullCalled  bool
 	pullTypes   []common.MessageType
@@ -1211,6 +1223,7 @@ func (m *mockStreamer) Pull(_ context.Context, types ...common.MessageType) (com
 }
 
 func (m *mockStreamer) Flush(_ context.Context) error {
+	m.flushCalls++
 	m.flushCalled = true
 	return m.flushErr
 }
@@ -1246,6 +1259,7 @@ func (m *mockOer) getError() error                { return m.err }
 func (m *mockOer) GetMsgCode() common.MessageType { return TTIOER }
 
 type mockNetworkSession struct {
+	tls             bool
 	cancelCalls     atomic.Int32 // needed by -race
 	disconnectCalls atomic.Int32 // needed by -race
 	disconnectFlags atomic.Int32
@@ -1277,6 +1291,9 @@ func newTestConnection(
 	conn._logger = &internalCommon.Odl
 	return conn
 }
+
+// IsTLS reports whether the mock session uses TLS.
+func (m *mockNetworkSession) IsTLS() bool { return m.tls }
 
 // CheckInbandNotification implements [common.NetworkSession].
 func (m *mockNetworkSession) CheckInbandNotification() bool {
