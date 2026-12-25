@@ -173,6 +173,11 @@ func TestDateDecode(t *testing.T) {
 			payload: []int{100, 99, 1, 1, 1, 1, 1},
 			want:    time.Date(-1, time.January, 1, 0, 0, 0, 0, serverZone),
 		},
+		{
+			name:    "bc-year-one",
+			payload: []int{100, 99, 1, 1, 1, 1, 1},
+			want:    time.Date(-1, time.January, 1, 0, 0, 0, 0, time.Local),
+		},
 	}
 
 	for _, tt := range tests {

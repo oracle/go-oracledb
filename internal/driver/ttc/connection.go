@@ -657,7 +657,7 @@ func (c *connection) handleSessionPropertyChange(eventData eventData) {
 //	returns:
 //	  error : if detach failed.
 func (c *connection) detachFromResidentPool(ctx context.Context) error {
-	c._logger.Info("detaching the connection from remote DRCP pool")
+	c._logger.Debug("detaching the connection from remote DRCP pool")
 
 	function, err := c.shelf.Shelf.GetMessageFactory().GetMessageForFunction(TTIONEWAYFN, ocsessrls)
 	if err != nil {

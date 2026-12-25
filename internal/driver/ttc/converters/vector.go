@@ -308,7 +308,7 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidLength, "=="+strconv.Itoa(expected))
 	}
 
-	if err := reader.Seek(payloadOffset - reader.Position()); err != nil {
+	if err := reader.Seek(payloadOffset); err != nil {
 		return nil, err
 	}
 	payload, err := reader.ReadBytes(valueBytes)
