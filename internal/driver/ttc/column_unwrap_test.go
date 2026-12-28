@@ -45,6 +45,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
@@ -410,6 +411,36 @@ func TestColumnPayloadDecode(t *testing.T) {
 	value, err = rows.decodeColumnValue(0)
 	if err != nil || value != nil {
 		t.Fatalf("NULL: %v %v", value, err)
+	}
+}
+
+// TestDecodeTimestampColumnDSTGap verifies that TIMESTAMP values with and
+// without fractional seconds retain their wall clock time across a local DST gap.
+func TestDecodeTimestampColumnDSTGap(t *testing.T) {
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := time.Local
+	time.Local = newYork
+	t.Cleanup(func() { time.Local = local })
+
+	ctx := columnContext{serverTimeZoneDuration: 5*time.Hour + 30*time.Minute}
+	// New York skips from 01:59:59 to 03:00:00 on March 8, 2026.
+	for _, tc := range []struct {
+		payload driverCommon.B1Array
+		want    string
+	}{
+		{driverCommon.B1Array{120, 126, 3, 8, 3, 31, 1}, "2026-03-08T02:30:00+05:30"},
+		{driverCommon.B1Array{120, 126, 3, 8, 3, 31, 1, 7, 91, 202, 0}, "2026-03-08T02:30:00.123456+05:30"},
+	} {
+		value, err := DecodeTimestampColumn(ctx, tc.payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := value.(time.Time).Format(time.RFC3339Nano); got != tc.want {
+			t.Errorf("decoded TIMESTAMP = %s, want %s", got, tc.want)
+		}
 	}
 }
 

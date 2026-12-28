@@ -417,11 +417,12 @@ DecodeTimestampColumn decodes a TTC TIMESTAMP payload into a time.Time value.
 
 Description:
 
-	Decodes Oracle TIMESTAMP payloads into time.Time values with sub-second precision maintained.
+	Uses the same fixed server offset as DATE so local daylight saving transitions
+	cannot change the stored wall clock time.
 
 Parameters:
-  - columnContext: Column metadata used for error reporting (name/index).
-  - data: Raw TTC payload bytes for the column.
+  - columnContext: Server time zone offset and column metadata for error reporting.
+  - value: Raw TTC payload bytes for the column.
 
 Returns:
   - driver.Value: time.Time containing the decoded timestamp.
@@ -436,7 +437,8 @@ func DecodeTimestampColumn(columnContext columnContext, value any) (driver.Value
 	if err != nil {
 		return nil, err
 	}
-	tm, err := converters.DecodeTimestamp(data)
+	loc := time.FixedZone("", int(columnContext.serverTimeZoneDuration/time.Second))
+	tm, err := converters.DecodeTimestamp(data, loc)
 	if err != nil {
 		return nil, rowDecodeError(columnContext, err, "TIMESTAMP")
 	}

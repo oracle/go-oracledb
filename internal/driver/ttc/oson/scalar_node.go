@@ -483,7 +483,7 @@ func _decodeScalarValue(scalar *scalarNode, opts drvCommon.JSONConversionOptions
 				"payloadLen", len(raw))
 		}
 		// A standalone OSON DATE shares the 7-byte TIMESTAMP layout and uses local time.
-		return converters.DecodeTimestamp(raw)
+		return converters.DecodeTimestamp(raw, time.Local)
 
 	// TIMESTAMP and TIMESTAMP7 share a decoder with different widths.
 	case opcode == osonOpTimestamp || opcode == osonOpTimestamp7:
@@ -501,7 +501,7 @@ func _decodeScalarValue(scalar *scalarNode, opts drvCommon.JSONConversionOptions
 				"opcode", opcode,
 				"payloadLen", len(raw))
 		}
-		return converters.DecodeTimestamp(raw)
+		return converters.DecodeTimestamp(raw, time.Local)
 
 	// TIMESTAMP WITH TIME ZONE uses a fixed payload.
 	case opcode == osonOpTimestampTZ:
