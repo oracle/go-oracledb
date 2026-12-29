@@ -60,6 +60,7 @@ func TestMain(m *testing.M) {
 }
 
 var testCases = []oracleTest.CategorizedTestCase{
+	{Name: "TestDriver_Vector_SelectDense", Categories: "functional", Exclusive: false, Fn: TestDriver_Vector_SelectDense},
 	{Name: "TestDriver_Vector_Basic", Categories: "functional", Exclusive: false, Fn: TestDriver_Vector_Basic},
 	{Name: "TestDriver_Vector_SpecialFloatValues", Categories: "functional", Exclusive: false, Fn: TestDriver_Vector_SpecialFloatValues},
 	{Name: "TestDriver_ConfigurationWithConnectorBasic", Categories: "functional", Exclusive: true, Fn: TestDriver_ConfigurationWithConnectorBasic},
