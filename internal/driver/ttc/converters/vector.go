@@ -61,9 +61,9 @@ const (
 
 	// vectorMagic identifies a VECTOR envelope.
 	vectorMagic = 0xDB
-	// vectorVersionDense identifies numeric vectors and legacy BINARY vectors.
+	// vectorVersionDense is used when encoding dense numeric vectors.
 	vectorVersionDense = 0
-	// vectorVersionBinary identifies dense BINARY vectors.
+	// vectorVersionBinary is used when encoding dense BINARY vectors.
 	vectorVersionBinary = 1
 	// vectorBaseHeaderLength is the header size without the optional norm field.
 	vectorBaseHeaderLength = 9
@@ -292,10 +292,9 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 		common.Odl.Warn("Sparse VECTOR is not supported", "flags", flags)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "sparse-unsupported")
 	}
-	// Older driver releases also encoded BINARY vectors with version 0.
-	if version != vectorVersionDense && !(version == vectorVersionBinary && typeCode == vectorTypeBinary) {
+	if version > vectorVersionBinary {
 		common.Odl.Warn("Unsupported VECTOR envelope version", "version", version)
-		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidValue, "version=0 or version=1 for BINARY")
+		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidValue, "version=0|1")
 	}
 
 	valueBytes, err := vectorValueLength(byte(typeCode), uint32(dimensionCount))

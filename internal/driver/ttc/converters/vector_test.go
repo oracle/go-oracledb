@@ -151,9 +151,14 @@ func TestVectorDecodeWireVariantsAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	v1 := append([]byte(nil), valid...)
+	v1[1] = 1
+	if got, err := DecodeVector(v1); err != nil || !reflect.DeepEqual(got, []float32{1}) {
+		t.Fatalf("decode FLOAT32 version 1: got %#v, err=%v", got, err)
+	}
 	for _, mutate := range []func([]byte){
 		func(data []byte) { data[2] |= 0x80 },
-		func(data []byte) { data[1] = 1 },
+		func(data []byte) { data[1] = 2 },
 		func(data []byte) { data[4] = 0xFF },
 		func(data []byte) { data[2], data[3] = 0, 0 }, // omitted norm field changes expected length
 	} {
