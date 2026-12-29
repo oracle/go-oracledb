@@ -73,6 +73,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestVectorFloat64RoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorFloat64RoundTrip},
 	{Name: "TestVectorFloat32RoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorFloat32RoundTrip},
 	{Name: "TestVectorInt8RoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorInt8RoundTrip},
+	{Name: "TestVectorBinaryVersions", Categories: "unitary", Exclusive: false, Fn: TestVectorBinaryVersions},
 	{Name: "TestVectorBinaryRoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorBinaryRoundTrip},
 	{Name: "TestVectorSpecialFloatRoundTrip", Categories: "unitary", Exclusive: false, Fn: TestVectorSpecialFloatRoundTrip},
 	{Name: "TestVectorEncodersNil", Categories: "unitary", Exclusive: false, Fn: TestVectorEncodersNil},

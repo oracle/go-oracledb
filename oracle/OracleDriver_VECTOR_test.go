@@ -69,6 +69,39 @@ func requireVectorDatabase(t *testing.T) {
 	}
 }
 
+// TestDriver_Vector_SelectDense verifies server-created dense vectors decode
+// to the expected Go slice type and values without first binding a vector.
+func TestDriver_Vector_SelectDense(t *testing.T) {
+	requireVectorDatabase(t)
+
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	defer db.Close()
+
+	for _, tc := range []struct {
+		name  string
+		query string
+		want  any
+	}{
+		{"float32", "SELECT TO_VECTOR('[1.5,-2.25]', 2, FLOAT32) FROM DUAL", []float32{1.5, -2.25}},
+		{"float64", "SELECT TO_VECTOR('[1.25,-2.5]', 2, FLOAT64) FROM DUAL", []float64{1.25, -2.5}},
+		{"int8", "SELECT TO_VECTOR('[-128,0,127]', 3, INT8) FROM DUAL", []int8{-128, 0, 127}},
+		{"binary", "SELECT TO_VECTOR('[170,15]', 16, BINARY) FROM DUAL", []byte{170, 15}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got any
+			if err := db.QueryRowContext(context.Background(), tc.query).Scan(&got); err != nil {
+				t.Fatalf("select server-created VECTOR: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("VECTOR = %#v (%T), want %#v (%T)", got, got, tc.want, tc.want)
+			}
+		})
+	}
+}
+
 // TestDriver_Vector_Basic inserts and fetches each dense VECTOR type and a
 // typed NULL, verifies an updated vector, and deletes the non-NULL row. The
 // FLOAT64 case also exercises a larger 1,024-dimensional value.

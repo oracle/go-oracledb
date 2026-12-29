@@ -151,9 +151,14 @@ func TestVectorDecodeWireVariantsAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	v1 := append([]byte(nil), valid...)
+	v1[1] = 1
+	if got, err := DecodeVector(v1); err != nil || !reflect.DeepEqual(got, []float32{1}) {
+		t.Fatalf("decode FLOAT32 version 1: got %#v, err=%v", got, err)
+	}
 	for _, mutate := range []func([]byte){
 		func(data []byte) { data[2] |= 0x80 },
-		func(data []byte) { data[1] = 1 },
+		func(data []byte) { data[1] = 2 },
 		func(data []byte) { data[4] = 0xFF },
 		func(data []byte) { data[2], data[3] = 0, 0 }, // omitted norm field changes expected length
 	} {
@@ -336,6 +341,26 @@ func TestVectorInt8RoundTrip(t *testing.T) {
 	}
 }
 
+// TestVectorBinaryVersions checks both BINARY formats independently of the encoder.
+func TestVectorBinaryVersions(t *testing.T) {
+	// 16 packed dimensions with a reserved eight-byte norm field.
+	wire := []byte{0xDB, 1, 0, 0x10, 5, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0xAA, 0x0F}
+	for _, version := range []byte{1, 0} {
+		wire[1] = version
+		got, err := DecodeVector(wire)
+		if err != nil {
+			t.Fatalf("decode BINARY version %d: %v", version, err)
+		}
+		if want := []byte{170, 15}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("BINARY version %d = %#v, want %#v", version, got, want)
+		}
+	}
+	wire[1] = 2
+	if _, err := DecodeVector(wire); err == nil {
+		t.Fatal("accepted dense BINARY version 2")
+	}
+}
+
 // TestVectorBinaryRoundTrip checks packed BINARY dimension bytes and their
 // decoded type and length after encoding and decoding.
 func TestVectorBinaryRoundTrip(t *testing.T) {
@@ -343,6 +368,9 @@ func TestVectorBinaryRoundTrip(t *testing.T) {
 	wire, err := EncodeVectorBinary(input)
 	if err != nil {
 		t.Fatalf("EncodeVectorBinary failed: %v", err)
+	}
+	if wire[1] != 1 {
+		t.Fatalf("BINARY version = %d, want 1", wire[1])
 	}
 
 	got, err := DecodeVector(wire)

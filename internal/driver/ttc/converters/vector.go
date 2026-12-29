@@ -61,8 +61,10 @@ const (
 
 	// vectorMagic identifies a VECTOR envelope.
 	vectorMagic = 0xDB
-	// vectorVersionDense is the dense VECTOR envelope version supported here.
+	// vectorVersionDense is used when encoding dense numeric vectors.
 	vectorVersionDense = 0
+	// vectorVersionBinary is used when encoding dense BINARY vectors.
+	vectorVersionBinary = 1
 	// vectorBaseHeaderLength is the header size without the optional norm field.
 	vectorBaseHeaderLength = 9
 	// vectorFloat64Length is the size of a FLOAT64 value.
@@ -204,7 +206,11 @@ func EncodeVectorBinary(v driver.Value) (driverCommon.B1Array, error) {
 func newVectorEnvelope(payloadBytes int, flags uint16, typeCode byte, dimensions uint32) driverCommon.B1Array {
 	common.Odl.Fine("Encoding VECTOR envelope", "type", typeCode, "dimensions", dimensions, "payloadLength", payloadBytes)
 	out := make(driverCommon.B1Array, VectorHeaderLength+payloadBytes)
-	writeVectorHeader(out, vectorVersionDense, flags, typeCode, dimensions)
+	version := byte(vectorVersionDense)
+	if typeCode == vectorTypeBinary {
+		version = vectorVersionBinary
+	}
+	writeVectorHeader(out, version, flags, typeCode, dimensions)
 	return out
 }
 
@@ -286,9 +292,9 @@ func DecodeVector(data driverCommon.B1Array) (driver.Value, error) {
 		common.Odl.Warn("Sparse VECTOR is not supported", "flags", flags)
 		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidFormat, "sparse-unsupported")
 	}
-	if version != vectorVersionDense {
+	if version > vectorVersionBinary {
 		common.Odl.Warn("Unsupported VECTOR envelope version", "version", version)
-		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidValue, "version=0")
+		return nil, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, vectorTypeName, "Decode", driverCommon.ReasonInvalidValue, "version=0|1")
 	}
 
 	valueBytes, err := vectorValueLength(byte(typeCode), uint32(dimensionCount))
