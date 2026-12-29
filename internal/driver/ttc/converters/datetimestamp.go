@@ -141,8 +141,8 @@ func EncodeTimestamp(v driver.Value) (driverCommon.B1Array, error) {
 	return out, nil
 }
 
-// decodeTimestamp decodes an Oracle 11-byte TIMESTAMP payload into a time.Time (in local time zone).
-func DecodeTimestamp(b driverCommon.B1Array) (time.Time, error) {
+// DecodeTimestamp interprets an Oracle TIMESTAMP without a time zone in loc.
+func DecodeTimestamp(b driverCommon.B1Array, loc *time.Location) (time.Time, error) {
 	var (
 		dt  time.Time
 		err error
@@ -172,7 +172,7 @@ func DecodeTimestamp(b driverCommon.B1Array) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	return time.Date(dt.Year(), dt.Month(), dt.Day(), dt.Hour(), dt.Minute(), dt.Second(), int(ns), time.Local), nil
+	return time.Date(dt.Year(), dt.Month(), dt.Day(), dt.Hour(), dt.Minute(), dt.Second(), int(ns), loc), nil
 }
 
 // TimestampWithTimeZone provides encode/decode for Oracle TIMESTAMP WITH TIME ZONE.

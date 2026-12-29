@@ -99,6 +99,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestColumnPayloadConstructedValues", Categories: "unitary", Exclusive: false, Fn: TestColumnPayloadConstructedValues},
 	{Name: "TestTTIrxdTracksRefCursorRows", Categories: "unitary", Exclusive: false, Fn: TestTTIrxdTracksRefCursorRows},
 	{Name: "TestColumnPayloadDecode", Categories: "unitary", Exclusive: false, Fn: TestColumnPayloadDecode},
+	{Name: "TestDecodeTimestampColumnDSTGap", Categories: "unitary", Exclusive: true, Fn: TestDecodeTimestampColumnDSTGap},
 
 	{Name: "TestCapabilityNew", Categories: "unitary", Exclusive: false, Fn: TestCapabilityNew},
 	{Name: "TestCapabilityNewDefault", Categories: "unitary", Exclusive: false, Fn: TestCapabilityNewDefault},

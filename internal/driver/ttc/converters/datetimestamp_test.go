@@ -340,7 +340,7 @@ func TestTimestampDecode(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := DecodeTimestamp(b1(tt.payload))
+			got, err := DecodeTimestamp(b1(tt.payload), time.Local)
 			if err != nil {
 				t.Fatalf("TIMESTAMP decode error: %v", err)
 			}
