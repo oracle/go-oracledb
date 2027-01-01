@@ -47,6 +47,7 @@ import (
 
 	"github.com/oracle/go-oracledb/v26/internal/common"
 	driverCommon "github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
 	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
@@ -373,11 +374,8 @@ func getKeyValueFromKeyword(nlsKeys [64]string, keyword keywordValuePair) (strin
 			var regionName string
 			// Use region name whenever known to avoid lossy transformation
 			if v[2] > ldiRegIDFlag {
-				// regid: 7 high bits from v[2] (mask 0x7F) shifted by 6,
-				// then 6 low bits from v[3] (mask 0xFC) shifted down by 2
-				regid := (int(v[2]) & 0x7F) << 6
-				regid += (int(v[3]) & 0xFC) >> 2
-				if name, ok := getZoneFromID(regid); ok {
+				regid := converters.DecodeRegionID(v[2], v[3])
+				if name, ok := converters.GetZoneFromID(regid); ok {
 					regionName = name
 				}
 

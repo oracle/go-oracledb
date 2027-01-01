@@ -36,9 +36,24 @@
 ** SOFTWARE.
  */
 
-package ttc
+package converters
 
 import "sync"
+
+const _oracleTZRegionIDMask = 0x7F
+
+// encodeRegionID splits a 13-bit region ID into seven high bits and six low
+// bits, leaving the high marker bit and two trailing flags clear.
+func encodeRegionID(id int) (high, low byte) {
+	high = byte((id >> 6) & _oracleTZRegionIDMask)
+	low = byte((id & 0x3F) << 2)
+	return high, low
+}
+
+// DecodeRegionID unpacks a region ID, ignoring the marker and flag bits.
+func DecodeRegionID(high, low byte) int {
+	return int(high&_oracleTZRegionIDMask)<<6 | int(low>>2)
+}
 
 // zoneIDFromName holds a (partial) mapping of IANA time zone names to Oracle region IDs.
 // This table is seeded with a subset of frequently used zones and those provided in the
@@ -308,9 +323,9 @@ var (
 	zoneNameFromIDCache   = make(map[int]string)
 )
 
-// getZoneFromID returns the IANA time zone name for a given Oracle region id.
+// GetZoneFromID returns the IANA time zone name for a given Oracle region id.
 // The boolean indicates whether a mapping was found.
-func getZoneFromID(id int) (string, bool) {
+func GetZoneFromID(id int) (string, bool) {
 	zoneNameFromIDCacheMu.RLock()
 	if n, exists := zoneNameFromIDCache[id]; exists {
 		zoneNameFromIDCacheMu.RUnlock()

@@ -406,7 +406,7 @@ func decodeIntervalDayToSecondComponents(value driverCommon.B1Array) (intervalDa
 		// Region form repurposes the first two bytes for a biased int16 day
 		// count and the next two bytes for the packed Oracle region ID.
 		days = int64(binary.BigEndian.Uint16(value[:2])) - 0x8000
-		regionID = uint16((int(value[2]&0x7f) << 6) | (int(value[3]&0xfc) >> 2))
+		regionID = uint16(DecodeRegionID(value[2], value[3]))
 		hoursSigned = int64(hb) - _intervalDSRegionHourBias
 		minRegionHourByte := _intervalDSRegionHourBias - (_hoursPerDay - 1)
 		maxRegionHourByte := _intervalDSRegionHourBias + (_hoursPerDay - 1)

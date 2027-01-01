@@ -43,6 +43,7 @@ import (
 	"testing"
 
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
+	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
 )
 
 func TestTTISPF_New(t *testing.T) {
@@ -222,7 +223,7 @@ func TestGetKeyValueFromKeyword_Timezone_WithRegionID_NameUsed(t *testing.T) {
 	if !ok {
 		t.Fatalf("value type = %T, want string", val)
 	}
-	want, ok := getZoneFromID(regid)
+	want, ok := converters.GetZoneFromID(regid)
 	if !ok {
 		t.Fatalf("regid %d not found in zone map", regid)
 	}

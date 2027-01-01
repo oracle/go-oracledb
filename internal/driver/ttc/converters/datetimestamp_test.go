@@ -453,12 +453,36 @@ func TestTimestampWithTimeZoneDecode(t *testing.T) {
 // offsets and fractional second representations.
 func TestTimestampWithTimeZoneEncode(t *testing.T) {
 	t.Parallel()
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name string
 		when time.Time
 		want []int
 	}{
+		{
+			name: "Paris region 382 in winter",
+			when: time.Date(2024, time.January, 15, 10, 30, 0, 0, paris),
+			want: []int{120, 124, 1, 15, 11, 31, 1, 0, 0, 0, 0, 0x85, 0xf9},
+		},
+		{
+			name: "Paris region 382 in summer",
+			when: time.Date(2024, time.July, 15, 10, 30, 0, 0, paris),
+			want: []int{120, 124, 7, 15, 11, 31, 1, 0, 0, 0, 0, 0x85, 0xfb},
+		},
+		{
+			name: "recognized name takes precedence over fixed offset",
+			when: time.Date(2024, time.January, 15, 10, 30, 0, 0, time.FixedZone("Europe/Paris", 7200)),
+			want: []int{120, 124, 1, 15, 11, 31, 1, 0, 0, 0, 0, 0x85, 0xf9},
+		},
+		{
+			name: "unknown name falls back to numeric offset",
+			when: time.Date(2024, time.January, 15, 10, 30, 0, 0, time.FixedZone("Custom", 7200)),
+			want: []int{120, 124, 1, 15, 11, 31, 1, 0, 0, 0, 0, 86, 60},
+		},
 		{
 			name: "positive offset full fractional",
 			when: time.Date(2024, time.January, 15, 10, 20, 30, 123456000, time.FixedZone("", 5*_timestampSecondsPerHour+30*_timestampSecondsPerMinute)),
