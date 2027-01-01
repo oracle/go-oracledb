@@ -181,7 +181,8 @@ func DecodeTimestamp(b driverCommon.B1Array) (time.Time, error) {
 // Encoding format (13 bytes total):
 //   - First 7 bytes: same as DATE
 //   - Next 4 bytes: fractional seconds (nanoseconds) big-endian
-//   - Last 2 bytes: packed region ID and flags or numeric offset (TZH + 20, TZM + 60)
+//   - Next 1 byte: timezone hour offset encoded as (TZH + 20)
+//   - Next 1 byte: timezone minute offset encoded as (TZM + 60)
 //
 // Offsets are derived from time.Time.Zone() (seconds east of UTC).
 

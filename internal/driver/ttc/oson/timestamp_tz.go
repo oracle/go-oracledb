@@ -41,10 +41,8 @@ package oson
 import (
 	"time"
 
-	oraCommon "github.com/oracle/go-oracledb/v26/internal/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/common"
 	"github.com/oracle/go-oracledb/v26/internal/driver/ttc/converters"
-	oracleErrors "github.com/oracle/go-oracledb/v26/oracle/errors"
 )
 
 // OSON TIMESTAMP WITH TIME ZONE offset biases.
@@ -69,12 +67,7 @@ func encodeTimestampTZ(value time.Time) (common.B1Array, error) {
 
 // decodeTimestampTZ decodes an OSON TIMESTAMP WITH TIME ZONE value.
 func decodeTimestampTZ(payload common.B1Array) (time.Time, error) {
-	// This OSON decoder only supports numeric offsets.
-	// TODO: Verify how OSON stores the clock for region IDs before decoding them.
-	if len(payload) == int(converters.MaxTimeStampLength) && converters.HasRegionID(payload[len(payload)-2]) {
-		regionID := converters.DecodeRegionID(payload[len(payload)-2], payload[len(payload)-1])
-		return time.Time{}, oraCommon.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "TIMESTAMP WITH TIME ZONE", "Decode", common.ReasonInvalidValue, regionID)
-	}
+	// TODO: Verify the OSON region ID format and avoid applying the time zone offset twice.
 	value, err := converters.DecodeTimestampWithTimeZone(payload)
 	if err != nil {
 		return time.Time{}, err
