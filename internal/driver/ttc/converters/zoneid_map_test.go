@@ -36,9 +36,21 @@
 ** SOFTWARE.
  */
 
-package ttc
+package converters
 
 import "testing"
+
+func TestRegionIDBytes(t *testing.T) {
+	t.Parallel()
+	// Europe/Paris is region 382. Only the caller sets the three flags.
+	high, low := encodeRegionID(382)
+	if high != 0x05 || low != 0xF8 {
+		t.Fatalf("encoded region 382 as %02x %02x, want 05 f8", high, low)
+	}
+	if id := DecodeRegionID(0x85, 0xFB); id != 382 {
+		t.Fatalf("decoded 85 fb as region %d, want 382", id)
+	}
+}
 
 func TestGetIDFromZone_Found(t *testing.T) {
 	t.Parallel()
@@ -66,7 +78,7 @@ func TestGetZoneFromID_Found(t *testing.T) {
 	// ID 103 is mapped to "America/Los_Angeles" in zoneIDFromName.
 	// Reverse map keeps the first encountered name for an ID.
 	const id = 103
-	name, ok := getZoneFromID(id)
+	name, ok := GetZoneFromID(id)
 	if !ok {
 		t.Fatalf("expected id %d to be found", id)
 	}
@@ -78,7 +90,7 @@ func TestGetZoneFromID_Found(t *testing.T) {
 func TestGetZoneFromID_NotFound(t *testing.T) {
 	t.Parallel()
 	const id = 999999
-	if name, ok := getZoneFromID(id); ok {
+	if name, ok := GetZoneFromID(id); ok {
 		t.Fatalf("expected id %d to be not found, got name=%q", id, name)
 	}
 }

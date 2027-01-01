@@ -449,16 +449,71 @@ func TestTimestampWithTimeZoneDecode(t *testing.T) {
 	}
 }
 
+// TestTimestampRegionDecode checks both occurrences of a repeated local time.
+func TestTimestampRegionDecode(t *testing.T) {
+	tests := []struct {
+		name, region    string
+		hour, high, low byte
+		utcHour         int
+	}{
+		{"Paris daylight", "Europe/Paris", 2, 0x85, 0xfb, 0},
+		{"Paris standard", "Europe/Paris", 2, 0x85, 0xf9, 1},
+		{"Paris UTC clock", "Europe/Paris", 0, 0x85, 0xf8, 0},
+		{"Troll daylight", "Antarctica/Troll", 2, 0x85, 0x27, 0},
+		{"Troll standard", "Antarctica/Troll", 2, 0x85, 0x25, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			payload := common.B1Array{120, 124, 10, 27, tt.hour + 1, 31, 1, 0, 0, 0, 42, tt.high, tt.low}
+			got, err := DecodeTimestampWithTimeZone(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := time.Date(2024, 10, 27, tt.utcHour, 30, 0, 42, time.UTC)
+			if !got.Equal(want) || got.Location().String() != tt.region {
+				t.Fatalf("got %v in %v, want %v in %s", got, got.Location(), want, tt.region)
+			}
+		})
+	}
+	if _, err := DecodeTimestampWithTimeZone(common.B1Array{120, 124, 10, 27, 3, 31, 1, 0, 0, 0, 0, 0xff, 0xff}); err == nil {
+		t.Fatal("expected an error for an unknown region ID")
+	}
+}
+
 // TestTimestampWithTimeZoneEncode ensures Encode emits the correct payload for a range of
 // offsets and fractional second representations.
 func TestTimestampWithTimeZoneEncode(t *testing.T) {
 	t.Parallel()
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name string
 		when time.Time
 		want []int
 	}{
+		{
+			name: "Paris region 382 in winter",
+			when: time.Date(2024, time.January, 15, 10, 30, 0, 0, paris),
+			want: []int{120, 124, 1, 15, 11, 31, 1, 0, 0, 0, 0, 0x85, 0xf9},
+		},
+		{
+			name: "Paris region 382 in summer",
+			when: time.Date(2024, time.July, 15, 10, 30, 0, 0, paris),
+			want: []int{120, 124, 7, 15, 11, 31, 1, 0, 0, 0, 0, 0x85, 0xfb},
+		},
+		{
+			name: "recognized name takes precedence over fixed offset",
+			when: time.Date(2024, time.January, 15, 10, 30, 0, 0, time.FixedZone("Europe/Paris", 7200)),
+			want: []int{120, 124, 1, 15, 11, 31, 1, 0, 0, 0, 0, 0x85, 0xf9},
+		},
+		{
+			name: "unknown name falls back to numeric offset",
+			when: time.Date(2024, time.January, 15, 10, 30, 0, 0, time.FixedZone("Custom", 7200)),
+			want: []int{120, 124, 1, 15, 11, 31, 1, 0, 0, 0, 0, 86, 60},
+		},
 		{
 			name: "positive offset full fractional",
 			when: time.Date(2024, time.January, 15, 10, 20, 30, 123456000, time.FixedZone("", 5*_timestampSecondsPerHour+30*_timestampSecondsPerMinute)),

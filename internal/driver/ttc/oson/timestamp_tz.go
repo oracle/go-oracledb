@@ -67,6 +67,7 @@ func encodeTimestampTZ(value time.Time) (common.B1Array, error) {
 
 // decodeTimestampTZ decodes an OSON TIMESTAMP WITH TIME ZONE value.
 func decodeTimestampTZ(payload common.B1Array) (time.Time, error) {
+	// TODO: Verify the OSON region ID format and avoid applying the time zone offset twice.
 	value, err := converters.DecodeTimestampWithTimeZone(payload)
 	if err != nil {
 		return time.Time{}, err

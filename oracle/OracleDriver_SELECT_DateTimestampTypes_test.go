@@ -1009,6 +1009,42 @@ func TestDriver_Select_TimestampWithLocalTimeZone_Prepared_Named(t *testing.T) {
 	}
 }
 
+// TestDriver_Select_TimestampWithTimeZone_RuleMismatch checks each direction separately.
+// A round trip can hide a one-hour shift when Oracle uses -04:00 and Go uses -03:00.
+func TestDriver_Select_TimestampWithTimeZone_RuleMismatch(t *testing.T) {
+	t.Skip("Issue #223: review America/Asuncion with Oracle time zone file 43 and Go rules using -03:00")
+	t.Parallel()
+	if TestingConfig == nil {
+		t.Skip("No configuration available")
+	}
+	loc, err := time.LoadLocation("America/Asuncion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := openTestDBWithConfig(TestingConfig)
+	if err != nil {
+		t.Fatalf("failed to open test DB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	// Ask Oracle to report the bound instant and independently create the same instant.
+	const query = `SELECT TO_CHAR(SYS_EXTRACT_UTC(CAST(:1 AS TIMESTAMP WITH TIME ZONE)), 'YYYY-MM-DD HH24:MI:SS'),
+	                      FROM_TZ(TIMESTAMP '2026-07-15 12:00:00', '+00:00') AT TIME ZONE 'America/Asuncion'
+	                 FROM dual`
+	want := time.Date(2026, time.July, 15, 12, 0, 0, 0, time.UTC)
+	var oracleUTC string
+	var got time.Time
+	if err := db.QueryRowContext(context.Background(), query, want.In(loc)).Scan(&oracleUTC, &got); err != nil {
+		t.Fatal(err)
+	}
+	if oracleUTC != want.Format(time.DateTime) {
+		t.Errorf("bind: Oracle received %s UTC, want %v", oracleUTC, want)
+	}
+	if !got.Equal(want) {
+		t.Errorf("fetch: Go received %v, want %v", got.UTC(), want)
+	}
+}
+
 // TestDriver_Select_TimestampWithTimeZone_Prepared_LoadLocation_And_Offset
 // Purpose: Prepared statement with TIMESTAMP WITH TIME ZONE using:
 //   - One input built with time.LoadLocation (region name, e.g. Asia/Kolkata)

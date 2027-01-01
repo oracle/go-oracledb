@@ -66,10 +66,12 @@ const (
 	_timestampSecondsPerMinute = 60
 	_tzTrailingBytes           = 2
 	_tzPayloadLength           = _timestampLength + _tzTrailingBytes
-	_oracleTZRegionMask        = 0x80
-	_oracleTZExtendedBit       = 0x40
-	_oracleTZRegionIDMask      = 0x7F
-	_oracleTZHourMask          = 0x3F
+	_oracleTZRegionMask        = 0x80 // Byte 11 marks a region ID.
+	_oracleTZRegionIDMask      = 0x7F // Byte 11 holds the upper seven bits of the region ID.
+	_oracleTZRegionLocal       = 0x01 // Byte 12 marks local clock time for a region.
+	_oracleTZRegionDaylight    = 0x02 // Byte 12 indicates daylight saving time.
+	_oracleTZExtendedBit       = 0x40 // Byte 11 marks local clock time for a numeric offset.
+	_oracleTZHourMask          = 0x3F // Byte 11 holds the offset hours plus 20.
 )
 
 // Oracle DATE is a 7-byte encoding:
@@ -202,35 +204,42 @@ func EncodeTimestampWithTimeZone(v driver.Value) (driverCommon.B1Array, error) {
 		copy(padded[_timestampLength-len(frac):], frac)
 		base = padded
 	}
-	_, off := t.Zone() // seconds east of UTC (may be negative)
-	h := off / _timestampSecondsPerHour
-	m := (off - (h * _timestampSecondsPerHour)) / _timestampSecondsPerMinute
-	if m < -59 || m > 59 {
-		// Adjust when integer division leaves hours truncated toward zero for negative offsets.
-		if off < 0 {
-			h--
-			m = (off - (h * _timestampSecondsPerHour)) / _timestampSecondsPerMinute
-		} else {
-			h++
-			m = (off - (h * _timestampSecondsPerHour)) / _timestampSecondsPerMinute
+
+	var high, low byte
+	// TODO: Handle time.FixedZone values whose name matches a region but whose
+	// offset differs. Encoding the region ID can change the instant.
+	if id, ok := getIDFromZone(t.Location().String()); ok {
+		// Region ID       byte 11    byte 12
+		//                 1RRRRRRR   RRRRRRDL
+		// R = region ID, D = daylight saving, L = local clock.
+		high, low = encodeRegionID(id)
+		high |= _oracleTZRegionMask
+		low |= _oracleTZRegionLocal
+		if t.IsDST() { // Distinguish repeated local times during daylight saving transitions.
+			low |= _oracleTZRegionDaylight
 		}
+	} else {
+		// Numeric offset  byte 11    byte 12
+		//                 0LHHHHHH   MMMMMMMM
+		// H = hours + 20, M = minutes + 60, L = local clock.
+		// Valid offsets leave the region bit clear.
+		_, off := t.Zone() // seconds east of UTC (may be negative)
+		// Split the offset into whole hours and remaining minutes.
+		h := off / _timestampSecondsPerHour
+		m := (off % _timestampSecondsPerHour) / _timestampSecondsPerMinute
+		// Oracle stores TZ as hour+20, minute+60.
+		high = byte(h + _tzHourBias)
+		low = byte(m + _tzMinuteBias)
+		high |= _oracleTZExtendedBit // KPCCAP_RTB_TTC_TZLT
 	}
-	// Oracle stores TZ as hour+20, minute+60.
-	tzh := byte(h + _tzHourBias)
-	tzm := byte(m + _tzMinuteBias)
-	out := make(driverCommon.B1Array, 0, _tzPayloadLength) // // _timestampLength already count len(base) and len(tzh + tzm)
+
+	out := make(driverCommon.B1Array, 0, _tzPayloadLength)
 	out = append(out, base...)
-	out = append(out, tzh, tzm)
-
-	// we are setting the capability, kpccapRtbTtcTzlt (KPCCAP_RTB_TTC_TZLT).
-	// with this capability set, the extended bit is to be sent.
-	out[11] |= _oracleTZExtendedBit
-
-	return out, nil
+	return append(out, high, low), nil
 }
 
 // Decode converts a common.B1Array containing a TIMESTAMP WITH TIME ZONE encoding into a time.Time value (expects 13-byte value)
-// The time.Time is returned in a FixedZone matching the encoded offset.
+// The time.Time is returned in a FixedZone matching the encoded offset or in the named region matching the encoded region ID.
 func DecodeTimestampWithTimeZone(b driverCommon.B1Array) (time.Time, error) {
 
 	if len(b) < _dateLength+2 {
@@ -255,10 +264,25 @@ func DecodeTimestampWithTimeZone(b driverCommon.B1Array) (time.Time, error) {
 	hourIdx := len(b) - 2
 	hourByte := b[hourIdx]
 	minuteByte := b[hourIdx+1]
-	if hourByte&_oracleTZRegionMask != 0 {
-		// Region ID encoded time zones are not yet supported by this decoder.
-		regionID := (int(hourByte&_oracleTZRegionIDMask) << 8) | int(minuteByte)
-		return time.Time{}, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "TIMESTAMP WITH TIME ZONE", "Decode", driverCommon.ReasonInvalidValue, regionID)
+	if HasRegionID(hourByte) {
+		regionID := DecodeRegionID(hourByte, minuteByte)
+		name, ok := GetZoneFromID(regionID)
+		if !ok {
+			return time.Time{}, common.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "TIMESTAMP WITH TIME ZONE", "Decode", driverCommon.ReasonInvalidValue, regionID)
+		}
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			return time.Time{}, common.NewOracleError(oracleErrors.ConverterExpectedFormat, err, "TIMESTAMP WITH TIME ZONE", "Decode", driverCommon.ReasonInvalidValue, name)
+		}
+
+		if minuteByte&_oracleTZRegionLocal == 0 {
+			// DecodeDate read the clock fields with a zero offset.
+			return dt.Add(time.Duration(ns)).In(loc), nil
+		}
+		t := time.Date(dt.Year(), dt.Month(), dt.Day(), dt.Hour(), dt.Minute(), dt.Second(), int(ns), loc)
+		// When clocks move back, time.Date may pick either occurrence of a repeated local time.
+		// If the daylight bit disagrees, use the offset change to find the other occurrence.
+		return resolveDSTOverlap(t, minuteByte&_oracleTZRegionDaylight != 0), nil
 	}
 	// servers sets _oracleTZExtendedBit
 	// to signal extended time zone metadata when the capability is kpccapRtbTtcTzlt (KPCCAP_RTB_TTC_TZLT).
@@ -272,6 +296,31 @@ func DecodeTimestampWithTimeZone(b driverCommon.B1Array) (time.Time, error) {
 	offset := tzh*_timestampSecondsPerHour + tzm*_timestampSecondsPerMinute
 	loc := time.FixedZone("", offset)
 	return time.Date(dt.Year(), dt.Month(), dt.Day(), dt.Hour(), dt.Minute(), dt.Second(), int(ns), loc), nil
+}
+
+// resolveDSTOverlap selects the occurrence of a repeated local time matching Oracle's daylight bit.
+func resolveDSTOverlap(t time.Time, isDST bool) time.Time {
+	if t.IsDST() == isDST {
+		return t
+	}
+
+	start, end := t.ZoneBounds()
+	if !start.IsZero() {
+		start = start.Add(-time.Nanosecond) // Just before the current zone began.
+	}
+	_, offset := t.Zone()
+	for _, adjacent := range []time.Time{start, end} {
+		if adjacent.IsZero() {
+			continue
+		}
+		_, otherOffset := adjacent.Zone()
+		candidate := t.Add(time.Duration(offset-otherOffset) * time.Second)
+		// The offset change must exactly cancel the shift to preserve the clock.
+		if _, actual := candidate.Zone(); actual == otherOffset && candidate.IsDST() == isDST {
+			return candidate
+		}
+	}
+	return t
 }
 
 // TimestampWithLocalTimeZone provides encode/decode for Oracle TIMESTAMP WITH LOCAL TIME ZONE (TSLTZ).
