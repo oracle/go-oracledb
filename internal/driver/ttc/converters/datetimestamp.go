@@ -66,11 +66,12 @@ const (
 	_timestampSecondsPerMinute = 60
 	_tzTrailingBytes           = 2
 	_tzPayloadLength           = _timestampLength + _tzTrailingBytes
-	_oracleTZRegionMask        = 0x80
-	_oracleTZRegionLocal       = 0x01
-	_oracleTZRegionDaylight    = 0x02
-	_oracleTZExtendedBit       = 0x40
-	_oracleTZHourMask          = 0x3F
+	_oracleTZRegionMask        = 0x80 // Byte 11 marks a region ID.
+	_oracleTZRegionIDMask      = 0x7F // Byte 11 holds the upper seven bits of the region ID.
+	_oracleTZRegionLocal       = 0x01 // Byte 12 marks local clock time for a region.
+	_oracleTZRegionDaylight    = 0x02 // Byte 12 indicates daylight saving time.
+	_oracleTZExtendedBit       = 0x40 // Byte 11 marks local clock time for a numeric offset.
+	_oracleTZHourMask          = 0x3F // Byte 11 holds the offset hours plus 20.
 )
 
 // Oracle DATE is a 7-byte encoding:

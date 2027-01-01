@@ -40,8 +40,6 @@ package converters
 
 import "sync"
 
-const _oracleTZRegionIDMask = 0x7F
-
 // encodeRegionID splits a 13-bit region ID into seven high bits and six low
 // bits, leaving the high marker bit and two trailing flags clear.
 func encodeRegionID(id int) (high, low byte) {
