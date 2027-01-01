@@ -170,6 +170,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestDriver_Select_TIMESTAMP_Prepared_Named", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_TIMESTAMP_Prepared_Named},
 	{Name: "TestDriver_Select_TimestampWithTimeZone_Prepared_Named", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_TimestampWithTimeZone_Prepared_Named},
 	{Name: "TestDriver_Select_TimestampWithLocalTimeZone_Prepared_Named", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_TimestampWithLocalTimeZone_Prepared_Named},
+	{Name: "TestDriver_Select_TimestampWithTimeZone_RuleMismatch", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_TimestampWithTimeZone_RuleMismatch},
 	{Name: "TestDriver_Select_TimestampWithTimeZone_Prepared_LoadLocation_And_Offset", Categories: "functional", Exclusive: false, Fn: TestDriver_Select_TimestampWithTimeZone_Prepared_LoadLocation_And_Offset},
 	{Name: "TestDriver_Prepared_InsertAndSelect_AllTypes", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_InsertAndSelect_AllTypes},
 	{Name: "TestDriver_Prepared_InsertAndSelect_AllTypes_StrictNulls", Categories: "functional", Exclusive: false, Fn: TestDriver_Prepared_InsertAndSelect_AllTypes_StrictNulls},
