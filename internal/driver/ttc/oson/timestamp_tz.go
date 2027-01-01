@@ -70,6 +70,7 @@ func encodeTimestampTZ(value time.Time) (common.B1Array, error) {
 // decodeTimestampTZ decodes an OSON TIMESTAMP WITH TIME ZONE value.
 func decodeTimestampTZ(payload common.B1Array) (time.Time, error) {
 	// This OSON decoder only supports numeric offsets.
+	// TODO: Verify how OSON stores the clock for region IDs before decoding them.
 	if len(payload) == int(converters.MaxTimeStampLength) && converters.HasRegionID(payload[len(payload)-2]) {
 		regionID := converters.DecodeRegionID(payload[len(payload)-2], payload[len(payload)-1])
 		return time.Time{}, oraCommon.NewOracleError(oracleErrors.ConverterExpectedFormat, nil, "TIMESTAMP WITH TIME ZONE", "Decode", common.ReasonInvalidValue, regionID)

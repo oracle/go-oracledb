@@ -205,6 +205,8 @@ func EncodeTimestampWithTimeZone(v driver.Value) (driverCommon.B1Array, error) {
 	}
 
 	var high, low byte
+	// TODO: Handle time.FixedZone values whose name matches a region but whose
+	// offset differs. Encoding the region ID can change the instant.
 	if id, ok := getIDFromZone(t.Location().String()); ok {
 		// Region ID       byte 11    byte 12
 		//                 1RRRRRRR   RRRRRRDL

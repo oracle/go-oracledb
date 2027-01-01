@@ -372,6 +372,8 @@ func getKeyValueFromKeyword(nlsKeys [64]string, keyword keywordValuePair) (strin
 			v := binaryValue.value
 
 			var regionName string
+			// TODO: Reuse the interval decoder. Checking v[2] misses region IDs below 64,
+			// and subtracting 64 instead of 181 gives the wrong fallback hour.
 			// Use region name whenever known to avoid lossy transformation
 			if v[2] > ldiRegIDFlag {
 				regid := converters.DecodeRegionID(v[2], v[3])
