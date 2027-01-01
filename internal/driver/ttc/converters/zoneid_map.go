@@ -50,6 +50,11 @@ func encodeRegionID(id int) (high, low byte) {
 	return high, low
 }
 
+// HasRegionID reports whether the high timezone byte marks a named region.
+func HasRegionID(high byte) bool {
+	return high&_oracleTZRegionMask != 0
+}
+
 // DecodeRegionID unpacks a region ID, ignoring the marker and flag bits.
 func DecodeRegionID(high, low byte) int {
 	return int(high&_oracleTZRegionIDMask)<<6 | int(low>>2)

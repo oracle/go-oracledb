@@ -260,6 +260,7 @@ func TestDecodeMalformedScalarPayload(t *testing.T) {
 		{"truncated TIMESTAMP", drvCommon.B1Array{osonOpTimestamp, 1, 2}, oracleErrors.InternalError},
 		{"truncated TIMESTAMP7", drvCommon.B1Array{osonOpTimestamp7, 1, 2}, oracleErrors.InternalError},
 		{"truncated TIMESTAMP WITH TIME ZONE", drvCommon.B1Array{osonOpTimestampTZ, 1, 2}, oracleErrors.InternalError},
+		{"unsupported region ID", drvCommon.B1Array{osonOpTimestampTZ, 120, 124, 10, 27, 1, 31, 1, 0, 0, 0, 0, 0x85, 0xf8}, oracleErrors.ConverterExpectedFormat},
 		{"truncated INTERVAL YEAR TO MONTH", drvCommon.B1Array{osonOpIntervalYM, 1, 2}, oracleErrors.InternalError},
 		{"truncated INTERVAL DAY TO SECOND", drvCommon.B1Array{osonOpIntervalDS, 1, 2}, oracleErrors.InternalError},
 		{"truncated binary UB2", drvCommon.B1Array{osonOpBinaryUB2, 0, 3, 1}, oracleErrors.InternalError},

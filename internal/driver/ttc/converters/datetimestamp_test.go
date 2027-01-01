@@ -449,6 +449,37 @@ func TestTimestampWithTimeZoneDecode(t *testing.T) {
 	}
 }
 
+// TestTimestampRegionDecode checks both occurrences of a repeated local time.
+func TestTimestampRegionDecode(t *testing.T) {
+	tests := []struct {
+		name, region    string
+		hour, high, low byte
+		utcHour         int
+	}{
+		{"Paris daylight", "Europe/Paris", 2, 0x85, 0xfb, 0},
+		{"Paris standard", "Europe/Paris", 2, 0x85, 0xf9, 1},
+		{"Paris UTC clock", "Europe/Paris", 0, 0x85, 0xf8, 0},
+		{"Troll daylight", "Antarctica/Troll", 2, 0x85, 0x27, 0},
+		{"Troll standard", "Antarctica/Troll", 2, 0x85, 0x25, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			payload := common.B1Array{120, 124, 10, 27, tt.hour + 1, 31, 1, 0, 0, 0, 42, tt.high, tt.low}
+			got, err := DecodeTimestampWithTimeZone(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := time.Date(2024, 10, 27, tt.utcHour, 30, 0, 42, time.UTC)
+			if !got.Equal(want) || got.Location().String() != tt.region {
+				t.Fatalf("got %v in %v, want %v in %s", got, got.Location(), want, tt.region)
+			}
+		})
+	}
+	if _, err := DecodeTimestampWithTimeZone(common.B1Array{120, 124, 10, 27, 3, 31, 1, 0, 0, 0, 0, 0xff, 0xff}); err == nil {
+		t.Fatal("expected an error for an unknown region ID")
+	}
+}
+
 // TestTimestampWithTimeZoneEncode ensures Encode emits the correct payload for a range of
 // offsets and fractional second representations.
 func TestTimestampWithTimeZoneEncode(t *testing.T) {

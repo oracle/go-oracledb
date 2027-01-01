@@ -109,6 +109,7 @@ var testCases = []oracleTest.CategorizedTestCase{
 	{Name: "TestGetZoneFromID_NotFound", Categories: "unitary", Exclusive: false, Fn: TestGetZoneFromID_NotFound},
 	{Name: "TestZoneMaps_Sanity", Categories: "unitary", Exclusive: false, Fn: TestZoneMaps_Sanity},
 	{Name: "TestRegionIDBytes", Categories: "unitary", Exclusive: false, Fn: TestRegionIDBytes},
+	{Name: "TestTimestampRegionDecode", Categories: "unitary", Exclusive: false, Fn: TestTimestampRegionDecode},
 	{Name: "TestTimestampWithTimeZoneDecode", Categories: "unitary", Exclusive: false, Fn: TestTimestampWithTimeZoneDecode},
 	{Name: "TestTimestampWithTimeZoneEncode", Categories: "unitary", Exclusive: false, Fn: TestTimestampWithTimeZoneEncode},
 	{Name: "TestTimestampWithLocalTimeZoneDecode", Categories: "unitary", Exclusive: false, Fn: TestTimestampWithLocalTimeZoneDecode},
